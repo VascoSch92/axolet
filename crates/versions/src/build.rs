@@ -297,9 +297,17 @@ fn sweep(kept: &Path) {
 /// Writes a new file and the directories above it. A file that is there
 /// already is another of the commit that this file system gives the same
 /// name, as `A.rs` and `a.rs`: neither is written over the other.
+///
+/// Only you may write it, whatever your umask says: a build script that
+/// copies it gives the copy the same mode, and held it may not let others
+/// write a file.
 fn write(file: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut new = fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o644);
     let wrote = fs::create_dir_all(file.parent().expect("a file in a directory"))
-        .and_then(|()| fs::File::create_new(file))
+        .and_then(|()| new.open(file))
         .and_then(|mut new| new.write_all(bytes));
     wrote.map_err(|e| format!("{}: {e}", file.display()))
 }

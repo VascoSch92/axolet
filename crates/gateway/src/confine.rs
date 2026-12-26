@@ -21,12 +21,15 @@
 //!
 //! On Linux a kernel with no Landlock, or with one that can't keep a
 //! program from emptying your files, starts nothing: [`confined`] says why.
-//! Landlock leaves open what no rule of it covers:
+//! Landlock has no rule for some calls. The filter refuses those that
+//! reach beyond the program, but for these, see `linux::filter`:
 //!
-//! - whether a file is there and how large it is, for a path that the
-//!   program knows;
-//! - the mode of a file of yours at such a path. It can be taken from you,
-//!   and never given to others: see `linux::filter`;
+//! - whether a file is there, its size, times and mode, and where a link
+//!   leads, for a path that the program knows;
+//! - the times of a file of yours at such a path, and its mode, which can
+//!   be taken from you and never given to others;
+//! - which process numbers are in use, how each is scheduled, and how much
+//!   it ran;
 //! - signals to your other programs, before Linux 6.12.
 //!
 //! No other system has a sandbox here yet: there [`confined`] gives
@@ -65,9 +68,13 @@ pub struct Reach<'a> {
 pub fn confined(reach: &Reach<'_>, program: &Path) -> Result<Option<Command>, String> {
     #[cfg(target_os = "macos")]
     {
+        use std::os::unix::process::CommandExt;
         let mut held = Command::new("/usr/bin/sandbox-exec");
         held.arg("-p").arg(seatbelt::profile(reach)).arg(program);
         held.env_clear().env("DEVELOPER_DIR", seatbelt::TOOLS);
+        // SAFETY: between fork and exec it makes system calls only: it
+        // allocates nothing and takes no lock.
+        unsafe { held.pre_exec(seatbelt::close_files) };
         Ok(Some(held))
     }
     #[cfg(target_os = "linux")]
@@ -132,6 +139,20 @@ mod seatbelt {
 
     /// Where the system answers a lookup of a host's name.
     const NAMES: &str = "/private/var/run/mDNSResponder";
+
+    /// Has each file that is open but the first three closed when this
+    /// process starts another program. One that eft was started with may
+    /// be a file of yours, and no rule holds for a file that is open.
+    pub fn close_files() -> std::io::Result<()> {
+        // SAFETY: they take numbers alone. One with no file is an error
+        // that says nothing.
+        unsafe {
+            for file in 3..libc::getdtablesize() {
+                libc::fcntl(file, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
+        }
+        Ok(())
+    }
 
     /// The rules of `reach`, as Seatbelt reads them.
     pub fn profile(reach: &Reach<'_>) -> OsString {
@@ -322,6 +343,12 @@ mod linux {
         // allocates nothing and takes no lock.
         unsafe {
             held.pre_exec(move || {
+                // One that eft was started with may be a file of yours,
+                // and no rule holds for a file that is open.
+                let cloexec = libc::CLOSE_RANGE_CLOEXEC;
+                if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, cloexec) != 0 {
+                    return Err(Error::last_os_error());
+                }
                 hold(&rules, &filter).map_err(|(_, e)| e)?;
                 // What it makes is yours alone: see `filter`.
                 libc::umask(0o077);
@@ -346,11 +373,18 @@ mod linux {
             filter: filter.as_ptr().cast_mut(),
         };
         let (yes, no): (libc::c_ulong, libc::c_ulong) = (1, 0);
-        // SAFETY: `program` and the filter it points to outlive the calls,
+        // `linux/capability.h`: a version and a process, then three sets
+        // of capabilities in two halves. No capability at all, for itself.
+        let (whose, none) = ([0x2008_0522u32, 0], [0u32; 6]);
+        // SAFETY: `program`, the filter it points to, and what `capset` reads
+        // in the sizes of its version outlive the calls,
         // and the kernel only reads them.
         unsafe {
             let done = libc::prctl(libc::PR_SET_NO_NEW_PRIVS, yes, no, no, no);
             ok("no_new_privs", done.into())?;
+            // Root could stop the machine, and Landlock has no rule for it.
+            let done = libc::syscall(libc::SYS_capset, whose.as_ptr(), none.as_ptr());
+            ok("capset", done)?;
             let done = libc::syscall(libc::SYS_landlock_restrict_self, rules.as_raw_fd(), 0u32);
             ok("landlock_restrict_self", done)?;
             let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
@@ -455,16 +489,23 @@ mod linux {
     }
 
     /// The newest call that the filter knows, `rseq_slice_yield` of Linux
-    /// 7.0. Raise it once those after it were looked at: does one open a
-    /// connection, or change a file that is not open?
+    /// 7.0. Raise it once those after it were looked at: does one reach
+    /// another program, or a file that is not open, with no rule of
+    /// Landlock for it?
     pub const NEWEST: u32 = 471;
 
     // Calls that `libc` does not have for each C library. New calls have
     // one number on every machine.
     const FCHMODAT2: c_long = 452;
+    const STATMOUNT: c_long = 457;
+    const LISTMOUNT: c_long = 458;
     const SETXATTRAT: c_long = 463;
+    const GETXATTRAT: c_long = 464;
+    const LISTXATTRAT: c_long = 465;
     const REMOVEXATTRAT: c_long = 466;
+    const OPEN_TREE_ATTR: c_long = 467;
     const FILE_SETATTR: c_long = 469;
+    const LISTNS: c_long = 470;
 
     /// The kind of machine, as a filter sees it: `linux/audit.h`.
     #[cfg(target_arch = "x86_64")]
@@ -514,14 +555,20 @@ mod linux {
     ///   them is: cargo starts programs with one. Not a pair for
     ///   datagrams, which can send to another socket by its path.
     /// - `io_uring` does what other calls do, past this filter.
-    /// - The kernel's keyring may hold keys of yours.
-    /// - No file gets another owner, attribute or time by its path. Its
-    ///   mode may be set by its path, as a linker does, but only to one
-    ///   that gives nothing to others: with the umask of [`held`] that is
-    ///   what a program asks for. An open file is one that Landlock let it
-    ///   open, and gets no mode that lets everyone write.
-    ///   So `chmod +x` works, and `install -m 755`, `tar x` and `cp -a` of
-    ///   a directory fail.
+    /// - Your other programs are left alone: their shared memory, their
+    ///   queues, their limits, and when they run.
+    /// - What tells of the machine is refused: the kernel's log and its
+    ///   keyring, which may hold keys of yours, the file systems it has,
+    ///   and which files are opened in a directory.
+    /// - No file system is made. One can lie over a directory of yours,
+    ///   and a user namespace gives leave to make it.
+    /// - No file gets another owner or attribute. Its mode may be set by
+    ///   its path, as a linker does, but only to one that gives nothing to
+    ///   others: with the umask of [`held`] that is what a program asks
+    ///   for. An open file is one that Landlock let it open, such as one
+    ///   of the compiler, and gets no mode that lets others write. So
+    ///   `chmod +x` and `install -m 700` work, and `install` and
+    ///   `chmod 644` fail.
     /// - A call that is newer than this list is one that the kernel does
     ///   not have, and a program does what it does on an older kernel.
     pub(super) fn filter(network: bool, newest: u32) -> Result<Vec<sock_filter>, String> {
@@ -558,14 +605,53 @@ mod linux {
         on(libc::SYS_socketpair, &pair);
         for call in [
             libc::SYS_io_uring_setup,
+            libc::SYS_shmget,
+            libc::SYS_shmat,
+            libc::SYS_shmctl,
+            libc::SYS_semget,
+            libc::SYS_semop,
+            libc::SYS_semtimedop,
+            libc::SYS_semctl,
+            libc::SYS_msgget,
+            libc::SYS_msgsnd,
+            libc::SYS_msgrcv,
+            libc::SYS_msgctl,
+            libc::SYS_mq_open,
+            libc::SYS_mq_unlink,
+            libc::SYS_setpriority,
+            libc::SYS_ioprio_set,
+            libc::SYS_perf_event_open,
+            libc::SYS_bpf,
+            libc::SYS_syslog,
             libc::SYS_add_key,
             libc::SYS_request_key,
             libc::SYS_keyctl,
+            libc::SYS_inotify_add_watch,
+            libc::SYS_fanotify_init,
+            libc::SYS_fsopen,
+            libc::SYS_fspick,
+            libc::SYS_open_tree,
+            OPEN_TREE_ATTR,
+            libc::SYS_mount_setattr,
             libc::SYS_fchown,
             libc::SYS_fchownat,
             FILE_SETATTR,
         ] {
             on(call, &[REFUSE]);
+        }
+        // As on a kernel that does not have them.
+        for call in [STATMOUNT, LISTMOUNT, LISTNS] {
+            on(call, &[fails(libc::ENOSYS)]);
+        }
+        // For the program that calls, which is process 0, and no other.
+        for call in [
+            libc::SYS_prlimit64,
+            libc::SYS_sched_setparam,
+            libc::SYS_sched_setscheduler,
+            libc::SYS_sched_setaffinity,
+            libc::SYS_sched_setattr,
+        ] {
+            on(call, &[load(arg(0)), is(0, 1, 0), REFUSE, ALLOW]);
         }
         // As on a file system that has no attributes.
         for call in [
@@ -573,6 +659,12 @@ mod linux {
             libc::SYS_lsetxattr,
             libc::SYS_fsetxattr,
             SETXATTRAT,
+            libc::SYS_getxattr,
+            libc::SYS_lgetxattr,
+            GETXATTRAT,
+            libc::SYS_listxattr,
+            libc::SYS_llistxattr,
+            LISTXATTRAT,
             libc::SYS_removexattr,
             libc::SYS_lremovexattr,
             libc::SYS_fremovexattr,
@@ -585,32 +677,15 @@ mod linux {
             let has = libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K;
             [load(arg(n)), op(has, not, 0, 1), REFUSE, ALLOW]
         };
-        on(libc::SYS_fchmod, &mode(1, 0o7002));
+        on(libc::SYS_fchmod, &mode(1, 0o7022));
         on(libc::SYS_fchmodat, &mode(2, 0o7077));
         on(FCHMODAT2, &mode(2, 0o7077));
-        // With no path it is for an open file.
-        let times = [
-            load(arg(1)),
-            is(0, 0, 2),
-            load(arg(1) + 4),
-            is(0, 1, 0),
-            REFUSE,
-            ALLOW,
-        ];
-        on(libc::SYS_utimensat, &times);
         // The calls of old that newer machines do not have.
         #[cfg(target_arch = "x86_64")]
         {
             on(libc::SYS_chmod, &mode(1, 0o7077));
-            for call in [
-                libc::SYS_chown,
-                libc::SYS_lchown,
-                libc::SYS_utime,
-                libc::SYS_utimes,
-                libc::SYS_futimesat,
-            ] {
-                on(call, &[REFUSE]);
-            }
+            on(libc::SYS_chown, &[REFUSE]);
+            on(libc::SYS_lchown, &[REFUSE]);
         }
         all.push(ALLOW);
         Ok(all)
@@ -621,6 +696,7 @@ mod linux {
 mod tests {
     use std::fs;
     use std::net::TcpListener;
+    use std::os::unix::ffi::OsStringExt;
     use std::path::Path;
     use std::process::{Command, Output};
 
@@ -801,6 +877,37 @@ mod tests {
         }
     }
 
+    /// eft may be started with a file open that is not its own.
+    #[test]
+    fn a_file_that_eft_was_started_with_is_closed() {
+        each(closes_files);
+    }
+
+    fn closes_files(way: Way) {
+        let (_tmp, dir) = dirs();
+        let own = dir.join("own");
+        let path = std::ffi::CString::new(dir.join("kept/file").into_os_string().into_vec());
+        // SAFETY: the path ends with a NUL.
+        let open = unsafe { libc::open(path.unwrap().as_ptr(), libc::O_RDONLY) };
+        assert!(open > 2);
+        let script = format!("cat <&{open}");
+        let args = ["-c", &script];
+        // Any other program gets it.
+        let out = Command::new("/bin/bash").args(args).output().unwrap();
+        assert_eq!(said(&out), "kept");
+        let reach = Reach {
+            read: &[],
+            write: &[&own],
+            network: false,
+        };
+        let mut held = way(&reach, "/bin/bash");
+        let out = held.args(args).current_dir(&own).output().unwrap();
+        // SAFETY: it was opened above.
+        unsafe { libc::close(open) };
+        assert!(!out.status.success(), "{}", said(&out));
+        assert!(said(&out).contains("Bad file descriptor"), "{}", said(&out));
+    }
+
     #[test]
     fn a_path_with_a_quote_is_one_path() {
         each(quotes_a_path);
@@ -885,20 +992,59 @@ mod tests {
             (libc::SYS_removexattr, EOPNOTSUPP),
             (libc::SYS_lremovexattr, EOPNOTSUPP),
             (libc::SYS_fremovexattr, EOPNOTSUPP),
-            // `setxattrat`, `removexattrat` and `file_setattr`.
+            (libc::SYS_getxattr, EOPNOTSUPP),
+            (libc::SYS_lgetxattr, EOPNOTSUPP),
+            (libc::SYS_listxattr, EOPNOTSUPP),
+            (libc::SYS_llistxattr, EOPNOTSUPP),
+            // `setxattrat`, `getxattrat`, `listxattrat`, `removexattrat`.
             (463, EOPNOTSUPP),
+            (464, EOPNOTSUPP),
+            (465, EOPNOTSUPP),
             (466, EOPNOTSUPP),
+            // `open_tree_attr` and `file_setattr`.
+            (467, EPERM),
             (469, EPERM),
+            // `statmount`, `listmount` and `listns`.
+            (457, ENOSYS),
+            (458, ENOSYS),
+            (470, ENOSYS),
+            (libc::SYS_shmget, EPERM),
+            (libc::SYS_shmat, EPERM),
+            (libc::SYS_shmctl, EPERM),
+            (libc::SYS_semget, EPERM),
+            (libc::SYS_semop, EPERM),
+            (libc::SYS_semtimedop, EPERM),
+            (libc::SYS_semctl, EPERM),
+            (libc::SYS_msgget, EPERM),
+            (libc::SYS_msgsnd, EPERM),
+            (libc::SYS_msgrcv, EPERM),
+            (libc::SYS_msgctl, EPERM),
+            (libc::SYS_mq_open, EPERM),
+            (libc::SYS_mq_unlink, EPERM),
+            (libc::SYS_setpriority, EPERM),
+            (libc::SYS_ioprio_set, EPERM),
+            (libc::SYS_perf_event_open, EPERM),
+            (libc::SYS_bpf, EPERM),
+            (libc::SYS_syslog, EPERM),
+            (libc::SYS_inotify_add_watch, EPERM),
+            (libc::SYS_fanotify_init, EPERM),
+            (libc::SYS_fsopen, EPERM),
+            (libc::SYS_fspick, EPERM),
+            (libc::SYS_open_tree, EPERM),
+            (libc::SYS_mount_setattr, EPERM),
             #[cfg(target_arch = "x86_64")]
             (libc::SYS_chown, EPERM),
             #[cfg(target_arch = "x86_64")]
             (libc::SYS_lchown, EPERM),
-            #[cfg(target_arch = "x86_64")]
-            (libc::SYS_utime, EPERM),
-            #[cfg(target_arch = "x86_64")]
-            (libc::SYS_utimes, EPERM),
-            #[cfg(target_arch = "x86_64")]
-            (libc::SYS_futimesat, EPERM),
+        ];
+
+        /// Calls that a program gets through for itself alone.
+        const OWN: [libc::c_long; 5] = [
+            libc::SYS_prlimit64,
+            libc::SYS_sched_setparam,
+            libc::SYS_sched_setscheduler,
+            libc::SYS_sched_setaffinity,
+            libc::SYS_sched_setattr,
         ];
 
         /// Run by itself this tests nothing. Held by the tests below it
@@ -954,6 +1100,39 @@ mod tests {
                     tell(&call.to_string(), libc::syscall(*call, -1, 0, 0, 0, 0, 0));
                 }
 
+                for call in OWN {
+                    tell(&format!("{call} own"), libc::syscall(call, 0, 0, 0, 0));
+                    tell(
+                        &format!("{call} of another"),
+                        libc::syscall(call, pid, 0, 0, 0),
+                    );
+                }
+                // The kernel lets anyone do this, where the call above has
+                // it refuse for a reason of its own.
+                const REPORT_FID: u32 = 0x200;
+                let made = libc::syscall(libc::SYS_fanotify_init, REPORT_FID, 0);
+                tell("fanotify", made);
+                // In a user namespace it has every capability.
+                let mut made = 0;
+                match libc::fork() {
+                    0 => {
+                        libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS);
+                        let made = libc::syscall(libc::SYS_fsopen, c"tmpfs".as_ptr(), 0);
+                        let other = libc::syscall(libc::SYS_fspick, at, c"/".as_ptr(), 0);
+                        let made = made.max(other);
+                        libc::_exit(if made < 0 {
+                            *libc::__errno_location()
+                        } else {
+                            0
+                        })
+                    }
+                    child => assert_eq!(libc::waitpid(child, &mut made, 0), child),
+                }
+                println!("\n= file system = {}", libc::WEXITSTATUS(made));
+                let (whose, mut has) = ([0x2008_0522u32, 0], [0u32; 6]);
+                libc::syscall(libc::SYS_capget, whose.as_ptr(), has.as_mut_ptr());
+                println!("\n= capabilities = {}", i32::from(has != [0; 6]));
+
                 tell("emptied", libc::truncate(yours, 0).into());
                 tell("open to all", libc::chmod(yours, 0o644).into());
                 tell("fchmodat", libc::fchmodat(at, yours, 0o644, 0).into());
@@ -961,6 +1140,7 @@ mod tests {
                 tell("own mode", libc::chmod(own, 0o700).into());
                 tell("fchmodat2", libc::syscall(452, at, yours, 0o604, 0));
                 tell("fchmod", libc::fchmod(fd, 0o755).into());
+                tell("fchmod for the group", libc::fchmod(fd, 0o775).into());
                 tell("fchmod for all", libc::fchmod(fd, 0o666).into());
                 let now = std::ptr::null();
                 tell("times", libc::utimensat(at, yours, now, 0).into());
@@ -1031,7 +1211,7 @@ mod tests {
         }
 
         /// What is refused with and without the network, on each kernel.
-        const ALWAYS: [(&str, i32); 21] = [
+        const ALWAYS: [(&str, i32); 25] = [
             ("datagram to a path", EPERM),
             ("datagram pair", EPERM),
             ("raw pair", EPERM),
@@ -1046,8 +1226,12 @@ mod tests {
             ("own mode", 0),
             ("fchmodat2", EPERM),
             ("fchmod", 0),
+            ("fchmod for the group", EPERM),
             ("fchmod for all", EPERM),
-            ("times", EPERM),
+            ("fanotify", EPERM),
+            ("file system", EPERM),
+            ("capabilities", 0),
+            ("times", 0),
             ("times by an open file", 0),
             ("newer", ENOSYS),
             ("openat2", 0),
@@ -1063,6 +1247,10 @@ mod tests {
                     let tried = tried(network, abi, NEWEST);
                     let mut expected = BTreeMap::from(ALWAYS.map(|(k, v)| (k.to_string(), v)));
                     expected.extend(REFUSED.iter().map(|(call, e)| (call.to_string(), *e)));
+                    for call in OWN {
+                        expected.insert(format!("{call} of another"), EPERM);
+                        assert_ne!(tried[&format!("{call} own")], EPERM, "{call}");
+                    }
                     // A departure: Landlock holds back signals from
                     // version 6 on.
                     expected.insert("signal".into(), if abi < 6 { 0 } else { EPERM });
@@ -1102,7 +1290,10 @@ mod tests {
                 };
                 let script = "set -e; mkdir a; echo x > a/b; cp a/b a/c; chmod +x a/c; \
                               ls a | cat | grep c; ln -s b a/l; mv a d; test -x d/c; \
-                              touch d/b; find d -type f | sort; rm -r d";
+                              touch d/b; find d -type f | sort; \
+                              touch -d 2001-02-03 d; tar cf t d; mkdir x; tar xof t -C x; \
+                              cp -r --preserve=mode,timestamps d y; test ! x/d -nt d; test ! y -nt d; \
+                              install -m 700 d/b z; rm -r d x y";
                 for newest in [clone3 - 1, NEWEST] {
                     let mut sh = held(&reach, Path::new("/bin/bash"), 3, newest).unwrap();
                     let out = sh.args(["-c", script]).current_dir(&own).output().unwrap();

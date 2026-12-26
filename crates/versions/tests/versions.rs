@@ -882,6 +882,35 @@ fn a_build_reaches_nothing_outside_its_directory() {
     assert!(listener.accept().is_err());
 }
 
+/// With the umask of many systems, your group may write what you make. A
+/// build script can still copy a file of its crate.
+#[cfg(unix)]
+#[test]
+fn a_build_copies_a_file_of_its_crate() {
+    let name = "a_build_copies_a_file_of_its_crate";
+    if std::env::var_os("UMASK_IS_SET").is_none() {
+        let this = std::env::current_exe().unwrap();
+        let script = "umask 002; exec \"$0\" --exact \"$1\"";
+        let mut again = Command::new("/bin/sh");
+        again.args(["-c", script]).arg(this).arg(name);
+        let out = again.env("UMASK_IS_SET", "").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        return;
+    }
+    let (tmp, source) = source();
+    let versions = Versions::open(&source).unwrap();
+    let host = host(&tmp.path().join("store"));
+    interfaces(&source);
+    bare(&source, "");
+    let script = "fn main() {\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    \
+                  std::fs::copy(\"src/lib.rs\", out + \"/lib.rs\").unwrap();\n}\n";
+    fs::write(source.join("plugins/bare/build.rs"), script).unwrap();
+    let kept = tmp.path().join("kept");
+    let e = versions.plugins(&commit(&source, BARE), &host, &kept, &[]);
+    let e = e.err().unwrap();
+    assert!(matches!(&e, Error::Plugin(..)), "{e}");
+}
+
 /// Yours is above the crate, for what eft keeps is below your home.
 #[test]
 fn a_build_does_not_read_how_your_cargo_is_set_up() {
