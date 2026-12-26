@@ -474,6 +474,7 @@ fn start(d: &Dirs, port: u16, s: Setup) -> (AgentLoop, Arc<JsonlStore>) {
             url: Some(format!("http://127.0.0.1:{port}/v1/chat/completions")),
         },
         commit: types::Commit("test".into()),
+        capped: false,
     };
     let refusing = Arc::new(Refusing {
         inner: blobs,
