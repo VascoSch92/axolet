@@ -153,6 +153,60 @@ pub struct Config {
     pub model: Model,
     /// The harness commit the turns run (I6).
     pub commit: Commit,
+    /// Whether the tokens of `budget` are what is left of somebody else's, so
+    /// that a reply may be no longer than they are.
+    pub capped: bool,
+}
+
+impl Config {
+    /// How long a reply may be with `left`.
+    fn max_tokens(&self, left: &Budget) -> u32 {
+        let most = self.model.max_tokens;
+        match self.capped {
+            true => u32::try_from(left.tokens).map_or(most, |left| most.min(left)),
+            false => most,
+        }
+    }
+}
+
+/// What the model's provider did in a turn, for the agent, its sub-agents and
+/// the questions of its tools.
+#[derive(Default)]
+struct Heard {
+    /// The outage that a sub-agent or a question met.
+    outage: Option<Failure>,
+    /// The longest wait that ended with something of a reply.
+    longest: Duration,
+    /// See [`AgentLoop::cut`].
+    cut: bool,
+}
+
+/// How long one request has waited for the next piece of its reply.
+struct Waiting<'a> {
+    heard: &'a Mutex<Heard>,
+    since: Cell<Instant>,
+}
+
+impl Waiting<'_> {
+    fn new(heard: &Mutex<Heard>) -> Waiting<'_> {
+        Waiting {
+            heard,
+            since: Cell::new(Instant::now()),
+        }
+    }
+
+    /// A piece of the reply came, or all of it.
+    fn heard(&self) {
+        let now = Instant::now();
+        let waited = now - self.since.replace(now);
+        let mut heard = lock(self.heard);
+        heard.longest = heard.longest.max(waited);
+    }
+
+    /// Whether the model is to blame if the request is ended now.
+    fn silent(&self) -> bool {
+        kernel::silent(self.since.get().elapsed(), lock(self.heard).longest)
+    }
 }
 
 /// A turn in progress: the seq and time of its first event, its last
@@ -328,8 +382,8 @@ pub struct AgentLoop {
     tool_index: HashMap<String, usize>,
     /// See [`unanswered`](Self::unanswered).
     unanswered: Mutex<Option<Failure>>,
-    /// The same of a sub-agent of the turn, if the provider was to blame.
-    agent_unanswered: Arc<Mutex<Option<Failure>>>,
+    /// Of the last turn. A sub-agent has that of the turn it works for.
+    heard: Arc<Mutex<Heard>>,
     /// For a sub-agent, the claims of the call that started it, which all
     /// its calls lie inside of (W3).
     within: Option<Claims>,
@@ -384,7 +438,7 @@ impl AgentLoop {
             tool_list: Value::from(tools).to_string(),
             tool_index,
             unanswered: Mutex::default(),
-            agent_unanswered: Arc::default(),
+            heard: Arc::default(),
             within: None,
         })
     }
@@ -450,7 +504,9 @@ impl AgentLoop {
             }
         };
         *lock(&self.unanswered) = None;
-        *lock(&self.agent_unanswered) = None;
+        if self.within.is_none() {
+            *lock(&self.heard) = Heard::default();
+        }
         let (reason, error) = self.steps(c, inbox, open)?;
         let commit = self.config.commit.clone();
         self.append(
@@ -471,12 +527,20 @@ impl AgentLoop {
 
     /// How the last model call of the last turn failed, if it did: it gave no
     /// reply that could be used, whatever its status. One that you stopped
-    /// failed too, unless the model had begun to stream its reply.
+    /// failed too, if the model had been silent for longer than it was before
+    /// anything that it said in this turn. One that the provider cut for its
+    /// length did not.
     ///
-    /// An outage that ended a sub-agent stays, whatever came after it: the
-    /// turn went on without the answer.
+    /// An outage that ended a sub-agent or a question of a tool stays, whatever
+    /// came after it: the turn went on without the answer.
     pub fn unanswered(&self) -> Option<Failure> {
-        lock(&self.agent_unanswered).or(*lock(&self.unanswered))
+        lock(&self.heard).outage.or(*lock(&self.unanswered))
+    }
+
+    /// Whether [`Config::capped`] cut something in the last turn: a reply, or
+    /// the work of a sub-agent.
+    pub fn cut(&self) -> bool {
+        lock(&self.heard).cut
     }
 
     /// Logs what you allow that is still in the inbox, outside a turn: for
@@ -820,7 +884,8 @@ impl AgentLoop {
     /// the gate, and proposes the calls it parsed.
     fn start_step(&self, run: &mut Run) -> Result<StepStart, Error> {
         self.load_files(run)?;
-        let (req, http) = match self.assemble(run.c)? {
+        let max_tokens = self.config.max_tokens(&self.left(run));
+        let (req, http) = match self.assemble(run.c, max_tokens)? {
             Ok(assembled) => assembled,
             Err(error) => return Ok(StepStart::End(EndReason::Failed, Some(error))),
         };
@@ -835,6 +900,11 @@ impl AgentLoop {
         if self.call_model(run, &req, http, host)? {
             return Ok(StepStart::End(EndReason::StoppedByYou, None));
         }
+        // With no reply, too: a provider can refuse so low a number.
+        let whole = |r: &types::ModelResponse| r.tokens.output < u64::from(max_tokens);
+        let whole = run.reply.as_ref().is_some_and(|(r, _)| whole(r));
+        let outage = lock(&self.unanswered).is_some_and(|f| kernel::outage(&f));
+        lock(&self.heard).cut |= max_tokens < self.config.model.max_tokens && !whole && !outage;
         // The model call's final state says why it did not end Done.
         let failure = run.failure.take();
         let Some((response, calls)) = run.reply.take() else {
@@ -882,6 +952,7 @@ impl AgentLoop {
     fn assemble(
         &self,
         c: &ConversationId,
+        max_tokens: u32,
     ) -> Result<Result<(ModelRequest, HttpRequest), String>, Error> {
         let m = &self.config.model;
         let adapter = self.adapter();
@@ -920,7 +991,7 @@ impl AgentLoop {
             model: m.name.clone(),
             messages,
             tools: self.tool_list.clone(),
-            max_tokens: m.max_tokens,
+            max_tokens,
             effort: m.effort.clone(),
             streaming: m.stream,
         };
@@ -1173,7 +1244,7 @@ impl AgentLoop {
                     config: self.config.clone(),
                     allowed: lock(&self.allowed)[run.c].clone(),
                     nested: self.within.is_some(),
-                    unanswered: self.agent_unanswered.clone(),
+                    heard: self.heard.clone(),
                     live: live.clone(),
                     asked: Mutex::new((run.open.clone(), None)),
                 });
@@ -1206,10 +1277,10 @@ impl AgentLoop {
                 left.model_calls = left.model_calls.saturating_add(1);
                 let key = self.config.model.key.as_ref();
                 let adapter = &self.adapter().plugin;
-                let began = Cell::new(false);
+                let waiting = Waiting::new(&self.heard);
                 let (sent, came) = (req.body.len(), Cell::new(0));
                 let read = |events| {
-                    began.set(true);
+                    waiting.heard();
                     let piece = piece(adapter, events)?;
                     came.set(came.get() + piece.text.len() + piece.reasoning.len());
                     Ok(piece)
@@ -1237,7 +1308,9 @@ impl AgentLoop {
                             GatewayError::BrokeOff(_) => Some((failure, took())),
                             _ => None,
                         };
-                        if began.get() && run.inbox.stopping() {
+                        // After one that failed, it is still the provider.
+                        let failing = run.open.retries > 0;
+                        if run.inbox.stopping() && !failing && !waiting.silent() {
                             *lock(&self.unanswered) = None;
                         }
                         return Ok(Err(e.to_string()));
@@ -1252,6 +1325,9 @@ impl AgentLoop {
                 let reply = match adapter.decode(&resp.into()) {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(e)) => {
+                        if e.starts_with(CUT) {
+                            *lock(&self.unanswered) = None;
+                        }
                         if let Some(status) = broke_off(&e) {
                             failure.status = status;
                             *lock(&self.unanswered) = Some(failure);
@@ -1281,6 +1357,7 @@ impl AgentLoop {
                 let response = response(&*self.blobs, model, output.clone(), &reply)?;
                 run.reply = Some((response, parsed));
                 *lock(&self.unanswered) = None;
+                waiting.heard();
                 Ok(Ok(ToolOutput {
                     output,
                     retention: Retention::Summarizable,
@@ -1352,8 +1429,7 @@ struct Asker {
     allowed: (Allow, String),
     /// The conversation is a sub-agent's.
     nested: bool,
-    /// Where the outage of a sub-agent goes.
-    unanswered: Arc<Mutex<Option<Failure>>>,
+    heard: Arc<Mutex<Heard>>,
     live: Arc<Running>,
     /// The turn with what the call spent on them, and why something could
     /// not be logged, which ends the turn.
@@ -1396,6 +1472,7 @@ impl Asker {
             return Ok(Err("the turn's budget is spent".into()));
         }
         let m = &self.config.model;
+        let max_tokens = self.config.max_tokens(&left);
         let adapter = &self.plugins.models[&m.adapter];
         let messages = json!([
             {"role": "system", "content": instructions},
@@ -1405,7 +1482,7 @@ impl Asker {
             model: m.name.clone(),
             messages: messages.to_string(),
             tools: "[]".into(),
-            max_tokens: m.max_tokens,
+            max_tokens,
             effort: m.effort.clone(),
             streaming: m.stream,
         };
@@ -1419,12 +1496,26 @@ impl Asker {
         };
         self.append(open, g, self.tool.clone(), Body::ModelRequest(request))?;
         // Nothing of the answer is shown as it comes: it is not the agent's.
+        let waiting = Waiting::new(&self.heard);
         let read = |events| {
+            waiting.heard();
             piece(&adapter.plugin, events).map(|p| Piece {
                 text: String::new(),
                 reasoning: String::new(),
                 keep: p.keep,
             })
+        };
+        let cut = || lock(&self.heard).cut |= max_tokens < m.max_tokens;
+        // The tool has no answer, whatever it makes of that.
+        let failed = |status| {
+            let failure = Failure {
+                status,
+                retry_after_ms: None,
+            };
+            match kernel::outage(&failure) {
+                true => lock(&self.heard).outage = Some(failure),
+                false => cut(),
+            }
         };
         let key = m.key.as_ref();
         let resp = match self
@@ -1432,13 +1523,32 @@ impl Asker {
             .side_model(&*self.live, g, &left, http, key, &read)
         {
             Ok(resp) => resp,
-            Err(e) => return Ok(Err(e.to_string())),
+            Err(e) => {
+                if self.live.live(g) || waiting.silent() {
+                    failed(None);
+                }
+                return Ok(Err(e.to_string()));
+            }
         };
+        let status = Some(resp.status);
         let reply = match adapter.plugin.decode(&resp.into()) {
             Ok(Ok(reply)) => reply,
-            Ok(Err(e)) => return Ok(Err(e)),
-            Err(crash) => return Ok(Err(format!("the model adapter crashed: {crash}"))),
+            Ok(Err(e)) => {
+                match e.starts_with(CUT) {
+                    true => cut(),
+                    false => failed(broke_off(&e).unwrap_or(status)),
+                }
+                return Ok(Err(e));
+            }
+            Err(crash) => {
+                failed(status);
+                return Ok(Err(format!("the model adapter crashed: {crash}")));
+            }
         };
+        waiting.heard();
+        if reply.output_tokens >= max_tokens {
+            cut();
+        }
         let content = json!({"content": reply.content, "tool_calls": []}).to_string();
         let output = self.blobs.put(content.as_bytes())?;
         let answer = response(&*self.blobs, &m.name, output, &reply)?;
@@ -1493,6 +1603,9 @@ fn encode(
     }
     Ok(http)
 }
+
+/// How the error of an adapter's `decode` starts if the provider cut the reply.
+const CUT: &str = "the reply was cut";
 
 /// Whether `error`, of an adapter's `decode`, says that only a part of the
 /// reply came, in the words that the WIT gives, and the status it names.
