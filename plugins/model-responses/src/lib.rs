@@ -180,7 +180,7 @@ impl Guest for ModelResponses {
             Some("incomplete") => {
                 let reason = v["incomplete_details"]["reason"].as_str().unwrap_or("");
                 return Err(match reason {
-                    "max_output_tokens" => "the reply, reasoning included, was cut at max_tokens: \
+                    "max_output_tokens" => "the reply was cut at max_tokens, reasoning included: \
                                             raise it, or lower the effort"
                         .into(),
                     _ => format!("the reply was cut: {reason}"),

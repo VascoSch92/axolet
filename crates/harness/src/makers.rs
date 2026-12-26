@@ -25,8 +25,9 @@ use versions::Versions;
 use crate::contents::Contents;
 use crate::fresh::may_hold_secret;
 use crate::harness::{loader, store};
+use crate::snapshot::{self, Lost};
 use crate::trainer::Asks;
-use crate::{Error, shipped, snapshot};
+use crate::{Error, shipped};
 
 /// What one call may read of its inputs, in bytes. Its memory holds no more.
 const READS: u64 = 64 << 20;
@@ -287,6 +288,7 @@ impl Makers {
             asked: AtomicBool::new(false),
             spent: AtomicBool::new(false),
             unanswered: AtomicBool::new(false),
+            unread: AtomicBool::new(false),
         });
         let proposed = match &maker.plugin {
             Kind::Transformer(t) => t.transform(call.clone(), &inputs[0], seed),
@@ -303,6 +305,8 @@ impl Makers {
                 Unmade::Spent
             } else if call.unanswered.load(Relaxed) {
                 Unmade::Unanswered
+            } else if call.unread.load(Relaxed) {
+                Unmade::Unread
             } else {
                 Unmade::Failed
             };
@@ -342,6 +346,8 @@ pub(crate) enum Unmade {
     Spent,
     /// The model's provider gave no reply.
     Unanswered,
+    /// git could not read the files that a conversation started from.
+    Unread,
     /// All else. The reason can have what the plugin read in it.
     Failed,
 }
@@ -387,9 +393,18 @@ struct Call {
     spent: AtomicBool,
     /// Whether it did, and the provider gave no reply.
     unanswered: AtomicBool,
+    /// Whether git could not read a snapshot that it asked for.
+    unread: AtomicBool,
 }
 
 impl Call {
+    /// What the plugin gets for files of a snapshot that are not there.
+    fn lost(&self, lost: Lost) -> String {
+        self.unread
+            .fetch_or(matches!(lost, Lost::Unread(_)), Relaxed);
+        lost.into()
+    }
+
     /// Notes why something was kept back, for the owner. The plugin is not
     /// told.
     fn keeps_back(&self, why: String) {
@@ -444,7 +459,7 @@ pub(crate) fn seen(a: train::Artifact) -> host::Artifact {
 }
 
 /// The files as a plugin sees them, or `None` if they are not known.
-pub(crate) fn listed(root: &Path, files: Files) -> Result<Option<Vec<FileEntry>>, String> {
+pub(crate) fn listed(root: &Path, files: Files) -> Result<Option<Vec<FileEntry>>, Lost> {
     Ok(match files {
         Files::Kept(files) => {
             let entry = |f: train::SourceFile| FileEntry {
@@ -475,7 +490,7 @@ pub(crate) fn started_from(
     commit: &Commit,
     allowed: &[String],
     path: &str,
-) -> Result<Result<Vec<u8>, ArtifactError>, String> {
+) -> Result<Result<Vec<u8>, ArtifactError>, Lost> {
     let files = snapshot::list(registry.root(), commit)?;
     let shown = |f: &&snapshot::Kept| f.path == path && !f.link;
     let shown = files.iter().find(shown);
@@ -541,7 +556,7 @@ impl host::Reading for Call {
 
     fn files(&self, r: &ArtifactRef) -> Result<Option<Vec<FileEntry>>, String> {
         let files = match self.making.files(r) {
-            Ok(files) => Ok(listed(&self.root, files)?),
+            Ok(files) => Ok(listed(&self.root, files).map_err(|e| self.lost(e))?),
             Err(e) => Err(e),
         };
         let size = |files: &Option<Vec<FileEntry>>| {
@@ -560,7 +575,8 @@ impl host::Reading for Call {
     ) -> Result<Option<Vec<u8>>, String> {
         let whole = match self.making.files(r) {
             Ok(Files::Snapshot(commit)) => {
-                started_from(&self.registry, &commit, self.contents.allowed(), path)?
+                let read = started_from(&self.registry, &commit, self.contents.allowed(), path);
+                read.map_err(|e| self.lost(e))?
             }
             Ok(_) => self.making.read_file(r, path, 0, usize::MAX),
             Err(e) => Err(e),
