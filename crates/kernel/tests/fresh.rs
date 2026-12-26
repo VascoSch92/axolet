@@ -1,8 +1,11 @@
 //! Where an environment may run, whatever a resolver answers, when a check
 //! can be trusted, and how a run ended.
 
+use std::time::Duration;
+
 use kernel::{
-    Capabilities, Exclusion, Grade, Offer, RunBudget, admit, cut_short, run_end, trusted, unmet,
+    Capabilities, Exclusion, Grade, Offer, RunBudget, admit, cut_short, run_end, silent, trusted,
+    unmet,
 };
 use types::{EndReason, RunEnd};
 
@@ -179,19 +182,35 @@ fn a_spent_budget_starts_no_run() {
 #[test]
 fn only_a_run_that_the_budget_stopped_was_cut_short() {
     use RunEnd::*;
-    for (end, used, left, own, is) in [
-        (Limit, 100, 100, 500, CutShort),
-        (Limit, 120, 100, 500, CutShort),
+    for (end, cut, used, left, own, is) in [
+        (Limit, false, 100, 100, 500, CutShort),
+        (Limit, false, 120, 100, 500, CutShort),
+        // It ended a reply or a sub-agent, and the turn went on, or failed.
+        (Finished, true, 90, 100, 500, CutShort),
+        (Limit, true, 90, 100, 500, CutShort),
         // Its time was up, or its calls.
-        (Limit, 90, 100, 500, Limit),
+        (Limit, false, 90, 100, 500, Limit),
         // Its own limit was the lower one, or the same.
-        (Limit, 120, 100, 80, Limit),
-        (Limit, 100, 100, 100, Limit),
+        (Limit, false, 120, 100, 80, Limit),
+        (Limit, false, 100, 100, 100, Limit),
         // It was done by then.
-        (Finished, 120, 100, 500, Finished),
-        (SetupFailed, 0, 0, 500, SetupFailed),
+        (Finished, false, 120, 100, 500, Finished),
+        (SetupFailed, false, 0, 0, 500, SetupFailed),
     ] {
-        let said = cut_short(end, used, left, own);
+        let said = cut_short(end, cut, used, left, own);
         assert_eq!(said, is, "{end:?} after {used} of {left}, own {own}");
+    }
+}
+
+#[test]
+fn a_model_is_silent_if_it_never_took_that_long_to_answer() {
+    let s = Duration::from_secs;
+    for (silence, longest, is) in [
+        (60, 10, true),
+        (5, 10, false),
+        (10, 10, false),
+        (1, 0, true),
+    ] {
+        assert_eq!(silent(s(silence), s(longest)), is, "{silence} {longest}");
     }
 }

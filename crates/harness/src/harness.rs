@@ -410,6 +410,7 @@ impl Harness {
                 url: m.model.url,
             },
             commit,
+            capped: false,
         };
         Ok(Harness {
             shared: Arc::new(Shared {
