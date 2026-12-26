@@ -239,6 +239,7 @@ impl Maker {
             // With all of them it was not enough: it never is.
             Err((Unmade::Spent, ..)) if !whole => return Ok(None),
             Err((Unmade::Unanswered, _, why)) => return Err(Error::Unanswered(why)),
+            Err((Unmade::Unread, _, why)) => return Err(Error::Snapshot(why)),
             Err((kind, name, why)) => {
                 tell(format!("plugin `{name}`: {why}"));
                 let why = match kind {
