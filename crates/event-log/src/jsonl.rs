@@ -584,7 +584,7 @@ impl LogStore for JsonlStore {
             .ok()
             .and_then(|t| t.trim().parse().ok());
         let fence = Fence(match last {
-            Some(last) => next_token(last),
+            Some(last) => last + 1,
             None if new => 1,
             // Older versions emptied the file before they wrote it, and a
             // crash could leave it so. What it had is lost, but no count gets
@@ -595,8 +595,7 @@ impl LogStore for JsonlStore {
                 .as_nanos() as u64,
         });
         stop("before the token");
-        lease.0.rewind()?;
-        lease.0.write_all(format!("{}\n", fence.0).as_bytes())?;
+        write_token(&mut lease.0, last, fence.0)?;
         stop("after the token");
         lease.0.sync_all()?;
 
@@ -651,16 +650,20 @@ impl LogStore for JsonlStore {
     }
 }
 
-/// The token after `last`. It is written over `last`, and a crash can leave
-/// the first bytes of the one and the last of the other. Where both have as
-/// many digits that is never less than `last`. So where one more would add a
-/// digit, as from 9 to 10, only a zero is added: 90.
-fn next_token(last: u64) -> u64 {
-    let next = last + 1;
-    match last > 0 && next.ilog10() > last.ilog10() {
-        true => last * 10,
-        false => next,
+/// Writes the token `next` over the one before it. A crash can leave the
+/// first bytes of the new one and the last of the old one. Where both have as
+/// many digits that is never less than the old one. So where `next` has one
+/// more, as 10 after 9, the old one gets a zero first: 9, 90, 10.
+fn write_token(lease: &mut File, last: Option<u64>, next: u64) -> io::Result<()> {
+    let next = format!("{next}\n");
+    let longer = last.map(|last| format!("{last}0\n"));
+    if let Some(longer) = longer.filter(|longer| longer.len() == next.len()) {
+        lease.rewind()?;
+        lease.write_all(longer.as_bytes())?;
+        stop("within the token");
     }
+    lease.rewind()?;
+    lease.write_all(next.as_bytes())
 }
 
 /// The lease of the conversation in `dir`, to delete it: not with `acquire`,
@@ -1115,13 +1118,25 @@ mod tests {
                 let new = store.acquire(&conv).unwrap();
                 assert!(new > old, "{at}: {new:?} after {old:?}");
                 // It lost no count, or it would go on from the time.
-                assert!(new.0 < 1_000_000, "{at}: {new:?}");
+                assert!(new.0 <= old.0 + 3, "{at}: {new:?} after {old:?}");
                 let stale = store.append(&conv, ev(0), old);
                 assert!(matches!(stale, Err(Error::StaleFence)), "{at}");
                 store.append(&conv, ev(0), new).unwrap();
                 store.release(&conv, new).unwrap();
                 old = new;
             }
+        }
+        // One that gets longer is written in two steps.
+        let dir = tempfile::tempdir().unwrap();
+        let store = JsonlStore::new(dir.path());
+        store.acquire(&conv).unwrap();
+        drop(store);
+        for last in [9, 99, 999] {
+            let lease = dir.path().join("conversations/c/lease");
+            fs::write(lease, format!("{last}\n")).unwrap();
+            Child::stopped(test, dir.path(), "within the token").dies();
+            let store = JsonlStore::new(dir.path());
+            assert!(store.acquire(&conv).unwrap().0 > last);
         }
     }
 
@@ -1135,7 +1150,10 @@ mod tests {
             store.release(&conv, fence).unwrap();
             fence.0
         };
-        assert_eq!((next(), next()), (1, 2));
+        // One more each time, also where the number gets longer.
+        for k in 1..=120 {
+            assert_eq!(next(), k);
+        }
         for last in [
             1, 8, 9, 10, 19, 89, 90, 99, 109, 199, 999, 1099, 9999, 129_999,
         ] {
@@ -1143,16 +1161,25 @@ mod tests {
             fs::write(&lease, &old).unwrap();
             assert!(next() > last);
             let new = fs::read(&lease).unwrap();
-            for cut in 0..=new.len() {
-                let mut torn = new[..cut].to_vec();
-                torn.extend(old.iter().skip(cut));
-                fs::write(&lease, &torn).unwrap();
-                let after = next();
-                assert!(after > last, "{after} after {last}, cut at {cut}");
+            // What the file has after each write of it.
+            let mut stages = vec![old];
+            if new.len() > stages[0].len() {
+                stages.push(format!("{last}0\n").into_bytes());
+            }
+            stages.push(new);
+            for pair in stages.windows(2) {
+                for cut in 0..=pair[1].len() {
+                    let mut torn = pair[1][..cut].to_vec();
+                    torn.extend(pair[0].iter().skip(cut));
+                    fs::write(&lease, &torn).unwrap();
+                    let after = next();
+                    assert!(after > last, "{after} after {last}, from {torn:?}");
+                }
             }
         }
         // As an older version left it, or a power cut.
-        let mut last = 1_000_000;
+        // The time in nanoseconds, and not in anything longer than a lease takes.
+        let mut last = 1_000_000_000_000_000_000;
         for lost in ["", "\n", "12\0\0", "x"] {
             fs::write(&lease, lost).unwrap();
             let after = next();
