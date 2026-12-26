@@ -1062,6 +1062,14 @@ fn a_spent_budget_starts_no_more_runs() {
     assert_eq!(all[2], never);
     assert_eq!(told[1], json!("budget-spent"));
     assert_eq!(w.asked_in_runs(), 3);
+
+    // Its last reply could be no longer than the 5 that were left.
+    let w = World::tasks(9, 15);
+    let case = w.case("old", true);
+    let (trained, told) = w.does(vec![evaluate(json!([three(&case)]))]);
+    no_crash(trained, &told);
+    let run = &told[0]["ok"][0];
+    assert_eq!((&run["end"], &run["tokens"]), (&cut, &json!(20)));
 }
 
 /// Whether the files under `dir` may be written.

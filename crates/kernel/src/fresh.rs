@@ -3,6 +3,7 @@
 //! "Fresh runs").
 
 use std::fmt;
+use std::time::Duration;
 
 use types::{EndReason, RunEnd};
 
@@ -122,11 +123,20 @@ impl RunBudget {
     }
 }
 
+/// Whether a model that said nothing for `silence` is to blame if the time of a
+/// run ends then. It is not if it answered in the same run after a wait of
+/// `longest`: then the run was slow, and that is its own.
+pub fn silent(silence: Duration, longest: Duration) -> bool {
+    silence > longest
+}
+
 /// How a run ended that ended with `end` after `used` tokens. It had `left` of
 /// a budget, and `own` as its own limit: where what is left was less and is
-/// spent, that is what stopped it, and the run says nothing of its version.
-pub fn cut_short(end: RunEnd, used: u64, left: u64, own: u64) -> RunEnd {
+/// spent, or `cut` a reply or a sub-agent on the way, that is what stopped it,
+/// and the run says nothing of its version.
+pub fn cut_short(end: RunEnd, cut: bool, used: u64, left: u64, own: u64) -> RunEnd {
     match end {
+        RunEnd::Limit | RunEnd::Finished if cut => RunEnd::CutShort,
         RunEnd::Limit if left < own && used >= left => RunEnd::CutShort,
         end => end,
     }
