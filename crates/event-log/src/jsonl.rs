@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use types::{ConversationId, Digest, ENVELOPE_VERSION, Event, Seq};
+use types::{Body, ConversationId, Digest, ENVELOPE_VERSION, Event, Redacted, Seq};
 
 use crate::blobs::{LocalBlobStore, remove};
 use crate::{
@@ -125,12 +125,14 @@ pub enum Problem {
     NoHead,
 }
 
-/// The fields of a line that the chain needs.
+/// The fields of a line that the chain needs, and its kind.
 #[derive(Deserialize)]
 struct Link {
     seq: Seq,
     #[serde(default)]
     prev: Option<Digest>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -588,7 +590,13 @@ impl LogStore for JsonlStore {
         lease.0.write_all(format!("{}\n", fence.0).as_bytes())?;
         lease.0.sync_all()?;
 
-        let writer = Arc::new(Mutex::new(recover(lease, dir, &log_dir)?));
+        let (writer, redacted) = recover(lease, dir, &log_dir)?;
+        // Of one that a crash cut short, the bytes may still be there.
+        let blobs = LocalBlobStore::new(&self.root);
+        for (seq, r) in redacted {
+            blobs.gone(conversation, seq, &r.blob, &r.reason)?;
+        }
+        let writer = Arc::new(Mutex::new(writer));
         self.slots()
             .insert(conversation.clone(), Slot { fence, writer });
         Ok(fence)
@@ -692,8 +700,9 @@ fn rotate(w: &mut Writer, first: Seq) -> Result<()> {
 }
 
 /// Cut off an incomplete last line, rebuild `.idx` files, rewrite the head
-/// file, and open the last segment for appending.
-fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
+/// file, and open the last segment for appending. Also gives the redactions
+/// in that segment.
+fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<(Writer, Vec<(Seq, Redacted)>)> {
     let mut segments = segments(log_dir)?;
     rebuild_indexes(log_dir, &segments)?;
     let (first, path, scan) = loop {
@@ -731,7 +740,7 @@ fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
     if let Some(hash) = &scan.last_hash {
         write_head(&dir, last_seq, Some(hash), true)?;
     }
-    Ok(Writer {
+    let writer = Writer {
         _lease: lease,
         live: true,
         dir,
@@ -740,7 +749,8 @@ fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
         index: OpenOptions::new().append(true).open(&index).ok(),
         last_seq,
         last_hash: scan.last_hash,
-    })
+    };
+    Ok((writer, scan.redacted))
 }
 
 /// Rebuild the `.idx` of each segment but the last whose length doesn't
@@ -862,6 +872,7 @@ struct Scan {
     /// Bytes up to the end of the last complete line.
     valid_len: u64,
     last_hash: Option<Digest>,
+    redacted: Vec<(Seq, Redacted)>,
 }
 
 /// Read a segment's complete lines and check that they are numbered from `first`.
@@ -882,6 +893,12 @@ fn scan_segment(path: &Path, first: Seq) -> Result<Scan> {
         scan.offsets.push(scan.valid_len);
         scan.valid_len += buf.len() as u64 + 1;
         scan.last_hash = Some(line_digest(&buf));
+        if link.kind.as_deref() == Some("redacted") {
+            let event: Event = serde_json::from_slice(&buf).map_err(|e| corrupt(path, e))?;
+            if let Body::Redacted(r) = event.body {
+                scan.redacted.push((event.seq, r));
+            }
+        }
     }
     Ok(scan)
 }

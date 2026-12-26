@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use types::{BlobRef, Body, By, ConversationId, Digest, Event, Redacted, Seq, Timestamp};
 
 use crate::jsonl::sync_dir;
+use crate::stops::stop;
 use crate::{Error, EventDraft, Fence, LogStore, Result, line_digest};
 
 /// Storage for payloads, addressed by the SHA-256 of their bytes.
@@ -56,7 +57,8 @@ pub trait BlobStore {
     /// conversation that shares it, then deletes the bytes. Returns the
     /// event's seq. The log line comes first, so a crash after it leaves a
     /// record and a blob that replay of this conversation already treats as
-    /// gone; running `redact` again finishes the job.
+    /// gone; running `redact` again finishes the job, and so does the next
+    /// lease on the conversation.
     fn redact(
         &self,
         log: &dyn LogStore,
@@ -121,6 +123,30 @@ impl LocalBlobStore {
         Ok(Content::Present(bytes))
     }
 
+    /// Does what the `redacted` event `seq` of `conversation` says: leaves a
+    /// marker, if there is none yet, and deletes the bytes.
+    pub(crate) fn gone(
+        &self,
+        conversation: &ConversationId,
+        seq: Seq,
+        blob: &Digest,
+        reason: &str,
+    ) -> Result<()> {
+        let path = self.path(blob)?;
+        let marker = marker_path(&path);
+        if !marker.exists() {
+            let marker_bytes = serde_json::to_vec(&Marker {
+                reason: reason.to_owned(),
+                conversation: conversation.clone(),
+                seq,
+            })
+            .expect("a marker serializes");
+            write_file(&marker, &marker_bytes)?;
+        }
+        stop("marked");
+        remove(&path)
+    }
+
     /// Where tests make a redaction race a `put`.
     fn race_point(&self) {
         #[cfg(test)]
@@ -177,7 +203,7 @@ impl BlobStore for LocalBlobStore {
         blob: &Digest,
         reason: &str,
     ) -> Result<Seq> {
-        let path = self.path(blob)?;
+        self.path(blob)?;
         let event = EventDraft {
             ts,
             call: None,
@@ -189,17 +215,8 @@ impl BlobStore for LocalBlobStore {
             }),
         };
         let seq = log.append(conversation, event, fence)?.seq;
-        let marker = marker_path(&path);
-        if !marker.exists() {
-            let marker_bytes = serde_json::to_vec(&Marker {
-                reason: reason.to_owned(),
-                conversation: conversation.clone(),
-                seq,
-            })
-            .expect("a marker serializes");
-            write_file(&marker, &marker_bytes)?;
-        }
-        remove(&path)?;
+        stop("logged");
+        self.gone(conversation, seq, blob, reason)?;
         Ok(seq)
     }
 }
@@ -294,6 +311,68 @@ fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::JsonlStore;
+    use crate::stops::{self, Child};
+
+    #[test]
+    fn the_next_lease_finishes_a_redaction_that_was_cut_short() {
+        let conv = |id: &str| ConversationId(id.into());
+        let ts = || "2026-12-03T10:15:02.123Z".parse().unwrap();
+        let blob = line_digest(b"a key");
+        if let Some(root) = stops::root() {
+            let (log, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
+            let fence = log.acquire(&conv("a")).unwrap();
+            blobs
+                .redact(&log, &conv("a"), fence, ts(), &blob, "leaked")
+                .unwrap();
+            return;
+        }
+        let test = "blobs::tests::the_next_lease_finishes_a_redaction_that_was_cut_short";
+        for at in ["logged", "marked"] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let (log, blobs) = (JsonlStore::new(dir.path()), LocalBlobStore::new(dir.path()));
+            // Two conversations have the same bytes.
+            for id in ["a", "b"] {
+                let fence = log.acquire(&conv(id)).unwrap();
+                let message = blobs.put(b"a key").unwrap();
+                let draft = EventDraft {
+                    ts: ts(),
+                    call: None,
+                    cand: None,
+                    by: By::Kernel,
+                    body: Body::InputUser(types::InputBody { message }),
+                };
+                log.append(&conv(id), draft, fence).unwrap();
+                log.release(&conv(id), fence).unwrap();
+            }
+            Child::stopped(test, dir.path(), at).dies();
+            assert!(blobs.path(&blob).unwrap().exists(), "{at}");
+
+            // The lease that finishes it may be cut short too.
+            Child::stopped(test, dir.path(), "marked").dies();
+            for _ in 0..2 {
+                let fence = log.acquire(&conv("a")).unwrap();
+                log.release(&conv("a"), fence).unwrap();
+                assert!(!blobs.path(&blob).unwrap().exists(), "{at}");
+                let reason = "leaked".into();
+                assert_eq!(blobs.get(&blob).unwrap(), Content::Redacted { reason });
+                assert!(matches!(blobs.put(b"a key"), Err(Error::Redacted(_))));
+            }
+            // It wrote nothing more to a log: only the one event says so.
+            let events = log.read(&conv("a"), 1, 9).unwrap();
+            assert_eq!(events.len(), 2, "{at}");
+            assert_eq!(log.head(&conv("b")).unwrap(), 1);
+        }
+        // Nobody waits for one that goes on: it is gone for all by its marker.
+        let dir = tempfile::TempDir::new().unwrap();
+        let blobs = LocalBlobStore::new(dir.path());
+        blobs.put(b"a key").unwrap();
+        let child = Child::stopped(test, dir.path(), "marked");
+        let read = || blobs.get(&blob).unwrap();
+        assert!(matches!(read(), Content::Redacted { .. }));
+        child.goes_on();
+        assert!(matches!(read(), Content::Redacted { .. }));
+        assert!(!blobs.path(&blob).unwrap().exists());
+    }
 
     #[test]
     fn a_put_racing_a_redaction_does_not_bring_the_bytes_back() {
