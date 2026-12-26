@@ -237,7 +237,7 @@ struct Lost {
 fn lost_blob(store: &JsonlStore, conv: &ConversationId) -> Result<Option<Lost>, Failure> {
     let inliner = Inliner::new(store, conv)?;
     let (mut seen, mut lost) = (HashSet::new(), None);
-    each_event(store, conv, 1, Seq::MAX, |event, line| {
+    each_event(store, conv, 1, |event, line| {
         let mut blobs = Vec::new();
         // The line, and not the event: a newer eft may have written fields that
         // this one does not know.
