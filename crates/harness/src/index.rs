@@ -294,7 +294,7 @@ impl host::Reading for Index {
 
     fn files(&self, r: &ArtifactRef) -> Result<Option<Vec<FileEntry>>, String> {
         match answer(self.registry.files(&self.search, r))? {
-            Some(files) => listed(self.registry.root(), files),
+            Some(files) => Ok(listed(self.registry.root(), files)?),
             None => Ok(None),
         }
     }

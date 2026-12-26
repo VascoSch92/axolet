@@ -68,6 +68,7 @@ impl Asker {
             .tools
             .retain(|t| tools.contains(&t.plugin.spec().name));
         let mut config = self.config.clone();
+        let most = budget.tokens;
         config.budget = budget;
         // Nobody is there to answer.
         config.gate.ask_ms = 0;
@@ -87,6 +88,7 @@ impl Asker {
             config,
         )?;
         agent.within = Some(g.claims().clone());
+        agent.heard = self.heard.clone();
         let inbox = Inbox::default();
         if allow != Allow::Ask {
             inbox.send(InboxItem::Allow(allow));
@@ -107,12 +109,15 @@ impl Asker {
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         })?;
         if let Some(outage) = agent.unanswered().filter(kernel::outage) {
-            *lock(&self.unanswered) = Some(outage);
+            lock(&self.heard).outage = Some(outage);
         }
         // It gives up the lease.
         drop(agent);
         let reason = reason.unwrap_or(EndReason::Failed);
         let ended = ended(&*self.log, id.clone(), reason)?;
+        let spent = ended.tokens.input + ended.tokens.output >= most;
+        lock(&self.heard).cut |=
+            self.config.capped && spent && reason == EndReason::BudgetExhausted;
         self.append(open, g, By::Kernel, Body::AgentEnded(ended))?;
         Ok(match reason {
             EndReason::Completed => self.said(&id)?,

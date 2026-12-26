@@ -31,7 +31,8 @@ pub use compare::{
 };
 pub use decide::{admits, counts_as, decide, meet};
 pub use fresh::{
-    Capabilities, Exclusion, Grade, Offer, RunBudget, admit, cut_short, run_end, trusted, unmet,
+    Capabilities, Exclusion, Grade, Offer, RunBudget, admit, cut_short, run_end, silent, trusted,
+    unmet,
 };
 pub use gate::{Judged, Measured, Rule, Spent, Verdict, WindowBudget, broken, fixed, gate, passes};
 pub use params::{FrozenBy, Lists, Param, frozen, frozen_unknown, is_name, reviewed, tiers};

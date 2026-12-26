@@ -312,7 +312,8 @@ pub struct Report {
     /// Its log in the store of the runs, if the agent began.
     pub trajectory: Option<ConversationId>,
     pub plan: Digest,
-    /// In and out.
+    /// In and out. Of a run that had to stop for the tokens that were left, it
+    /// is all of those at least: a reply that was cut may not say what it took.
     pub tokens: u64,
     pub wall_ms: u64,
 }
@@ -838,6 +839,7 @@ impl Runs {
         config.gate.ask_ms = 0;
         let own = config.budget.tokens;
         config.budget.tokens = own.min(left);
+        config.capped = left < own;
         let mut agent = AgentLoop::new(
             shared.plugins.clone(),
             shared.log.clone(),
@@ -874,6 +876,7 @@ impl Runs {
         let took = began.elapsed();
         let reason = ended?.expect("a message opens a turn");
         let outage = agent.unanswered().is_some_and(|f| kernel::outage(&f));
+        let cut = agent.cut();
         // It gives up the lease.
         drop(agent);
 
@@ -887,13 +890,17 @@ impl Runs {
         };
         append(Body::RunEnded(ended.clone()))?;
         Ok(Report {
-            end: kernel::cut_short(ended.end, ended.tokens, left, own),
+            end: kernel::cut_short(ended.end, cut, ended.tokens, left, own),
             outage,
             why: None,
             grade: None,
             trajectory: Some(id.clone()),
             plan: plan.digest(),
-            tokens: ended.tokens,
+            tokens: if cut {
+                ended.tokens.max(left)
+            } else {
+                ended.tokens
+            },
             wall_ms: ended.wall_ms,
         })
     }
