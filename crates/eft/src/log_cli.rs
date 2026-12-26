@@ -237,12 +237,12 @@ struct Lost {
 fn lost_blob(store: &JsonlStore, conv: &ConversationId) -> Result<Option<Lost>, Failure> {
     let inliner = Inliner::new(store, conv)?;
     let (mut seen, mut lost) = (HashSet::new(), None);
-    each_event(store, conv, 1, Seq::MAX, |event, _| {
+    each_event(store, conv, 1, Seq::MAX, |event, line| {
         let mut blobs = Vec::new();
-        blobs_in(
-            &serde_json::to_value(event).map_err(encode)?["body"],
-            &mut blobs,
-        );
+        // The line, and not the event: a newer eft may have written fields that
+        // this one does not know.
+        let line: Value = serde_json::from_slice(line).map_err(encode)?;
+        blobs_in(&line["body"], &mut blobs);
         for blob in blobs {
             if lost.is_some() || !seen.insert(blob.clone()) {
                 continue;

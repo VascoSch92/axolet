@@ -610,6 +610,16 @@ fn verify_names_the_event_whose_blob_was_changed_or_is_missing() {
     assert_eq!(verdict["seq"], 2);
     assert_eq!(verdict["problem"], "blob_changed");
     assert_eq!(verdict["blob"], line_digest(b"hello world").0);
+
+    // Also in a field that only a newer eft knows.
+    fs::write(path(b"hello world"), "hello world").unwrap();
+    fs::write(path(&output), output).unwrap();
+    let gone = line_digest(b"gone").0;
+    let body = format!(r#"{{"state":"Idle","new":{{"blob":"{gone}","size":4}}}}"#);
+    append_by_hand(dir.path(), "conversation.state", "1.1", &body);
+    let (_, verdict) = verify();
+    assert_eq!(verdict["problem"], "blob_missing");
+    assert_eq!(verdict["blob"], gone);
 }
 
 #[test]

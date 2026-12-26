@@ -74,9 +74,9 @@ pub trait BlobStore {
 /// The local [`BlobStore`]: one file per blob under `<root>/blobs/sha256/`.
 pub struct LocalBlobStore {
     root: PathBuf,
-    /// Tests set this to run between `put`'s check for a redaction and its write.
+    /// Tests set this to run after the look for a redaction of a `put` or a read.
     #[cfg(test)]
-    before_write: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    after_look: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl LocalBlobStore {
@@ -85,7 +85,7 @@ impl LocalBlobStore {
         LocalBlobStore {
             root: root.into(),
             #[cfg(test)]
-            before_write: std::sync::Mutex::new(None),
+            after_look: std::sync::Mutex::new(None),
         }
     }
 
@@ -113,13 +113,20 @@ impl LocalBlobStore {
                 reason: marker.reason,
             });
         }
+        self.race_point();
         let read = match max {
             0 => fs::metadata(&path).map(|_| Vec::new()),
             _ => fs::read(&path),
         };
         let mut bytes = match read {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Content::Missing),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // It may have been redacted since.
+                let marker = read_marker(&path)?;
+                return Ok(
+                    marker.map_or(Content::Missing, |m| Content::Redacted { reason: m.reason })
+                );
+            }
             Err(e) => return Err(e.into()),
         };
         if max > 0 && line_digest(&bytes) != *blob {
@@ -131,11 +138,11 @@ impl LocalBlobStore {
         Ok(Content::Present(bytes))
     }
 
-    /// Where tests make a redaction race a `put`.
+    /// Where tests make a redaction race a `put` or a read.
     fn race_point(&self) {
         #[cfg(test)]
         {
-            let f = self.before_write.lock().unwrap().take();
+            let f = self.after_look.lock().unwrap().take();
             if let Some(f) = f {
                 f();
             }
@@ -348,14 +355,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_put_racing_a_redaction_does_not_bring_the_bytes_back() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let blobs = LocalBlobStore::new(dir.path());
-        let blob = line_digest(b"a key");
-        // `put` finds no marker, then this redaction runs before it writes.
-        let (root, target) = (dir.path().to_owned(), blob.clone());
-        *blobs.before_write.lock().unwrap() = Some(Box::new(move || {
+    /// Redacts `text` once a call of `blobs` has looked for that.
+    fn redact_meanwhile(blobs: &LocalBlobStore, text: &[u8]) {
+        let (root, target) = (blobs.root.clone(), line_digest(text));
+        *blobs.after_look.lock().unwrap() = Some(Box::new(move || {
             let log = JsonlStore::new(&root);
             let conv = ConversationId("c".into());
             let fence = log.acquire(&conv).unwrap();
@@ -364,7 +367,15 @@ mod tests {
                 .redact(&log, &conv, fence, ts, &target, "leaked")
                 .unwrap();
         }));
+    }
 
+    #[test]
+    fn a_put_racing_a_redaction_does_not_bring_the_bytes_back() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let blobs = LocalBlobStore::new(dir.path());
+        let blob = line_digest(b"a key");
+        // `put` finds no marker, then this redaction runs before it writes.
+        redact_meanwhile(&blobs, b"a key");
         assert!(matches!(blobs.put(b"a key"), Err(Error::Redacted(d)) if d == blob));
         assert!(!blobs.path(&blob).unwrap().exists());
         assert_eq!(
@@ -373,5 +384,21 @@ mod tests {
                 reason: "leaked".into()
             }
         );
+    }
+
+    #[test]
+    fn a_read_racing_a_redaction_says_why_it_is_gone() {
+        for max in [0, 9] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let blobs = LocalBlobStore::new(dir.path());
+            let blob = blobs.put(b"a key").unwrap().blob;
+            redact_meanwhile(&blobs, b"a key");
+            assert_eq!(
+                blobs.get_prefix(&blob, max).unwrap(),
+                Content::Redacted {
+                    reason: "leaked".into()
+                }
+            );
+        }
     }
 }

@@ -350,7 +350,7 @@ impl Registry {
     /// The bytes that `blob` names.
     fn bytes(&self, blobs: &LocalBlobStore, blob: &Digest) -> Result<Vec<u8>> {
         match blobs.get(blob)? {
-            Content::Present(bytes) if line_digest(&bytes) == *blob => Ok(bytes),
+            Content::Present(bytes) => Ok(bytes),
             _ => Err(Changed(blob.clone())),
         }
     }
