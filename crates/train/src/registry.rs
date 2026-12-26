@@ -89,7 +89,10 @@ impl std::error::Error for ArtifactError {}
 
 impl From<event_log::Error> for ArtifactError {
     fn from(e: event_log::Error) -> ArtifactError {
-        ArtifactError::Store(e)
+        match e {
+            event_log::Error::Changed(digest) => Changed(digest),
+            e => ArtifactError::Store(e),
+        }
     }
 }
 

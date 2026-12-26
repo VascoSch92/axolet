@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,17 +24,20 @@ use crate::{Error, EventDraft, Fence, LogStore, Result, line_digest};
 
 /// Storage for payloads, addressed by the SHA-256 of their bytes.
 pub trait BlobStore {
-    /// Store `bytes` once; storing the same bytes again only returns the same ref.
+    /// Store `bytes` once; storing the same bytes again only returns the same
+    /// ref, and puts back what was changed.
     /// Fails with [`Error::Redacted`] if these bytes were redacted, so
     /// redacted content can't come back.
     fn put(&self, bytes: &[u8]) -> Result<BlobRef>;
 
     /// A blob's bytes, or why they are gone: redacted (through any
-    /// conversation), or missing.
+    /// conversation), or missing. Fails with [`Error::Changed`] if they are not
+    /// those that were stored.
     fn get(&self, blob: &Digest) -> Result<Content>;
 
     /// Like [`get`](BlobStore::get), but at most the first `max` bytes, for a
-    /// reader that needs no more.
+    /// reader that needs no more. All of them are checked, but for a `max` of
+    /// 0, which only asks whether the blob is there.
     fn get_prefix(&self, blob: &Digest, max: usize) -> Result<Content>;
 
     /// Like [`get_prefix`](BlobStore::get_prefix), from byte `start` on.
@@ -101,23 +104,30 @@ impl LocalBlobStore {
             .join(hex))
     }
 
-    /// At most `max` bytes of a blob from byte `start` on, or why they are gone.
-    fn read(&self, blob: &Digest, start: u64, max: u64) -> Result<Content> {
+    /// At most `max` bytes of a blob from byte `start` on, or why they are
+    /// gone. Only the whole blob can be checked against its digest.
+    fn read(&self, blob: &Digest, start: u64, max: usize) -> Result<Content> {
         let path = self.path(blob)?;
         if let Some(marker) = read_marker(&path)? {
             return Ok(Content::Redacted {
                 reason: marker.reason,
             });
         }
-        let mut file = match File::open(&path) {
-            Ok(file) => file,
+        let read = match max {
+            0 => fs::metadata(&path).map(|_| Vec::new()),
+            _ => fs::read(&path),
+        };
+        let mut bytes = match read {
+            Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Content::Missing),
             Err(e) => return Err(e.into()),
         };
-        let len = file.metadata()?.len();
-        file.seek(SeekFrom::Start(start.min(len)))?;
-        let mut bytes = Vec::with_capacity(len.saturating_sub(start).min(max) as usize);
-        file.take(max).read_to_end(&mut bytes)?;
+        if max > 0 && line_digest(&bytes) != *blob {
+            return Err(Error::Changed(blob.clone()));
+        }
+        let start = usize::try_from(start).unwrap_or(usize::MAX);
+        bytes.drain(..start.min(bytes.len()));
+        bytes.truncate(max);
         Ok(Content::Present(bytes))
     }
 
@@ -143,7 +153,7 @@ impl BlobStore for LocalBlobStore {
         if marker_path(&path).exists() {
             return Err(Error::Redacted(blob.blob));
         }
-        if !path.exists() {
+        if !fs::read(&path).is_ok_and(|had| had == bytes) {
             self.race_point();
             write_file(&path, bytes)?;
         }
@@ -157,15 +167,15 @@ impl BlobStore for LocalBlobStore {
     }
 
     fn get(&self, blob: &Digest) -> Result<Content> {
-        self.read(blob, 0, u64::MAX)
+        self.read(blob, 0, usize::MAX)
     }
 
     fn get_prefix(&self, blob: &Digest, max: usize) -> Result<Content> {
-        self.read(blob, 0, max as u64)
+        self.read(blob, 0, max)
     }
 
     fn get_range(&self, blob: &Digest, start: u64, max: usize) -> Result<Content> {
-        self.read(blob, start, max as u64)
+        self.read(blob, start, max)
     }
 
     fn redact(
@@ -294,6 +304,49 @@ fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::JsonlStore;
+
+    #[test]
+    fn changed_bytes_are_not_given_out_and_a_put_brings_back_what_was_stored() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let blobs = LocalBlobStore::new(dir.path());
+        let blob = blobs.put(b"abcdef").unwrap().blob;
+        let path = blobs.path(&blob).unwrap();
+        for bad in ["abcdeg", "abc", "abcdefg", ""] {
+            fs::write(&path, bad).unwrap();
+            // Also a part that is as it was, or that is not there any more.
+            let reads = [
+                blobs.get(&blob),
+                blobs.get_prefix(&blob, 2),
+                blobs.get_range(&blob, 1, 2),
+                blobs.get_range(&blob, 9, 2),
+            ];
+            for read in reads {
+                assert!(
+                    matches!(&read, Err(Error::Changed(d)) if *d == blob),
+                    "{read:?}"
+                );
+            }
+            // This only asks whether it is there.
+            assert_eq!(
+                blobs.get_prefix(&blob, 0).unwrap(),
+                Content::Present(vec![])
+            );
+
+            assert_eq!(blobs.put(b"abcdef").unwrap().blob, blob);
+            assert_eq!(
+                blobs.get(&blob).unwrap(),
+                Content::Present(b"abcdef".into())
+            );
+        }
+        assert_eq!(
+            blobs.get_range(&blob, 4, 9).unwrap(),
+            Content::Present(b"ef".into())
+        );
+        assert_eq!(
+            blobs.get_range(&blob, 9, 9).unwrap(),
+            Content::Present(vec![])
+        );
+    }
 
     #[test]
     fn a_put_racing_a_redaction_does_not_bring_the_bytes_back() {

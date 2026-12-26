@@ -1,6 +1,6 @@
 //! `eft log`: show, verify and tail a conversation log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -8,9 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use event_log::{
-    BlobStore, Break, Content, Integrity, JsonlStore, LocalBlobStore, Problem, line_digest,
-};
+use event_log::{BlobStore, Break, Content, Integrity, JsonlStore, LocalBlobStore, Problem};
 use serde_json::{Value, json};
 use types::{Body, ConversationId, Digest, Event, Seq};
 
@@ -68,7 +66,8 @@ enum LogCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Re-hash the chain and check the head file. Exits 4 if the log is broken.
+    /// Re-hash the chain, check the head file, and check each blob that the
+    /// events refer to. Exits 4 if something was changed or is missing.
     #[command(after_help = concat!(
         "Example:\n  eft log verify conv_01JE7Q --json\n\n",
         exit_codes!()
@@ -205,14 +204,102 @@ fn show(
 /// Exits 4 on a broken log, even when stdout is already closed.
 fn verify(store: &JsonlStore, conv: &ConversationId, json: bool) -> Result<ExitCode, Failure> {
     let integrity = store.verify(conv)?;
-    let code = match integrity {
-        Integrity::Intact { .. } => ExitCode::SUCCESS,
-        Integrity::Broken(_) => ExitCode::from(BROKEN),
+    let lost = match integrity {
+        Integrity::Intact { .. } => lost_blob(store, conv)?,
+        // Which events there are is not sure.
+        Integrity::Broken(_) => None,
     };
-    match print_integrity(&integrity, json) {
+    let code = match (&integrity, &lost) {
+        (Integrity::Intact { .. }, None) => ExitCode::SUCCESS,
+        _ => ExitCode::from(BROKEN),
+    };
+    let printed = match &lost {
+        Some(lost) => print_lost(lost, json),
+        None => print_integrity(&integrity, json),
+    };
+    match printed {
         Ok(()) | Err(Failure::Pipe) => Ok(code),
         Err(e) => Err(e),
     }
+}
+
+/// A blob that is not as it was stored.
+struct Lost {
+    /// The first event that refers to it.
+    seq: Seq,
+    blob: Digest,
+    /// Its bytes are others now. Else it is missing.
+    changed: bool,
+}
+
+/// The first blob that an event refers to and that was changed or is missing.
+/// One that was redacted is neither.
+fn lost_blob(store: &JsonlStore, conv: &ConversationId) -> Result<Option<Lost>, Failure> {
+    let inliner = Inliner::new(store, conv)?;
+    let (mut seen, mut lost) = (HashSet::new(), None);
+    each_event(store, conv, 1, Seq::MAX, |event, _| {
+        let mut blobs = Vec::new();
+        blobs_in(
+            &serde_json::to_value(event).map_err(encode)?["body"],
+            &mut blobs,
+        );
+        for blob in blobs {
+            if lost.is_some() || !seen.insert(blob.clone()) {
+                continue;
+            }
+            let changed = match inliner.show(&blob) {
+                Shown::Corrupt => true,
+                Shown::Missing => false,
+                Shown::Unreadable(e) => {
+                    let why = format!("blob `{}` can't be read: {e}", blob.0);
+                    return Err(Failure::Message(why));
+                }
+                Shown::Text(_) | Shown::Binary(_) | Shown::Redacted(_) => continue,
+            };
+            lost = Some(Lost {
+                seq: event.seq,
+                blob,
+                changed,
+            });
+        }
+        Ok(())
+    })?;
+    Ok(lost)
+}
+
+fn blobs_in(value: &Value, out: &mut Vec<Digest>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|v| blobs_in(v, out)),
+        Value::Object(map) => match blob_ref(value) {
+            Some(blob) => out.push(blob),
+            None => map.values().for_each(|v| blobs_in(v, out)),
+        },
+        _ => {}
+    }
+}
+
+fn print_lost(lost: &Lost, json: bool) -> Result<(), Failure> {
+    let (seq, blob) = (lost.seq, &lost.blob.0);
+    let (name, reason) = match lost.changed {
+        true => (
+            "blob_changed",
+            format!("its blob `{blob}` was changed: the bytes do not match the digest"),
+        ),
+        false => (
+            "blob_missing",
+            format!("its blob `{blob}` is missing, and no redaction says why"),
+        ),
+    };
+    let mut out = io::stdout().lock();
+    if json {
+        let v = json!({
+            "intact": false, "seq": seq, "problem": name, "blob": blob, "reason": reason,
+        });
+        writeln!(out, "{v}")?;
+    } else {
+        writeln!(out, "broken at seq {seq}: {reason}")?;
+    }
+    Ok(())
 }
 
 fn print_integrity(integrity: &Integrity, json: bool) -> Result<(), Failure> {
@@ -224,9 +311,10 @@ fn print_integrity(integrity: &Integrity, json: bool) -> Result<(), Failure> {
             json!({"intact": true, "head": head, "anchored": anchored})
         )?,
         Integrity::Intact { head: 0, .. } => writeln!(out, "intact: the log is empty")?,
-        Integrity::Intact { head, anchored } if anchored == head => {
-            writeln!(out, "intact: {head} events, the head file matches")?
-        }
+        Integrity::Intact { head, anchored } if anchored == head => writeln!(
+            out,
+            "intact: {head} events, the head file and all blobs match"
+        )?,
         Integrity::Intact { head, anchored } => writeln!(
             out,
             "intact: {head} events, but the head file only anchors up to seq {anchored}: \
@@ -456,13 +544,13 @@ impl Inliner {
             return Shown::Redacted(reason.clone());
         }
         match self.blobs.get(blob) {
-            Ok(Content::Present(bytes)) if line_digest(&bytes) != *blob => Shown::Corrupt,
             Ok(Content::Present(bytes)) => match String::from_utf8(bytes) {
                 Ok(text) => Shown::Text(cut(text)),
                 Err(e) => Shown::Binary(e.as_bytes().len() as u64),
             },
             Ok(Content::Redacted { reason }) => Shown::Redacted(reason),
             Ok(Content::Missing) => Shown::Missing,
+            Err(event_log::Error::Changed(_)) => Shown::Corrupt,
             Err(e) => Shown::Unreadable(e.to_string()),
         }
     }
