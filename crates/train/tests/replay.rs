@@ -73,7 +73,10 @@ impl Log {
         let declared = CallDeclared {
             tool: tool.into(),
             claims: claims(args),
-            args: self.blobs.put(args.as_bytes()).unwrap(),
+            args: self
+                .blobs
+                .put(&self.blobs.hold().unwrap(), args.as_bytes())
+                .unwrap(),
         };
         let body = Body::CallDeclared(declared.clone());
         self.push(Some(call), By::Kernel, body);
@@ -258,7 +261,7 @@ fn a_replay_is_scored_against_what_you_answered() {
     let log = Log::new();
     let model = ModelResponse {
         model: "m".into(),
-        response: log.blobs.put(b"reply").unwrap(),
+        response: log.blobs.put(&log.blobs.hold().unwrap(), b"reply").unwrap(),
         tokens: Tokens {
             input: 10,
             output: 5,

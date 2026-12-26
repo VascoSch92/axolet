@@ -40,7 +40,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use event_log::{BlobStore, EventDraft, Fence, LogStore};
+use event_log::{BlobStore, EventDraft, Fence, Hold, LogStore};
 use gateway::{Gateway, GatewayError, HttpRequest, Live, Piece, SecretHeader};
 use host::{
     Messages, ModelAdapter, ModelRequest, ModelResponse, Policy, Projection, SideModel, Tool,
@@ -340,6 +340,9 @@ struct Run<'a> {
     /// How the model call of this step failed, if the model gave no whole
     /// reply, and about what the part that came took.
     failure: Option<(Failure, Option<Tokens>)>,
+    /// From the first put to when the events that name what was put are
+    /// appended.
+    hold: Option<Hold>,
 }
 
 impl Run<'_> {
@@ -581,7 +584,8 @@ impl AgentLoop {
     }
 
     fn wake(&self, c: &ConversationId, text: &str) -> Result<Event, Error> {
-        let message = self.blobs.put(text.as_bytes())?;
+        let hold = self.blobs.hold()?;
+        let message = self.blobs.put(&hold, text.as_bytes())?;
         self.append(
             c,
             None,
@@ -710,6 +714,7 @@ impl AgentLoop {
             open,
             reply: None,
             failure: None,
+            hold: None,
         };
         loop {
             // A step boundary: a stop ends the turn, and steers land (L5).
@@ -751,7 +756,9 @@ impl AgentLoop {
             let made_calls = !proposals.is_empty();
             if made_calls {
                 let actions = run.on(TurnInput::Propose(proposals))?;
-                if self.drive(&mut run, actions)? {
+                let stopped = self.drive(&mut run, actions)?;
+                run.hold = None;
+                if stopped {
                     return Ok((EndReason::StoppedByYou, None));
                 }
             }
@@ -767,7 +774,8 @@ impl AgentLoop {
     }
 
     fn steer(&self, run: &mut Run, text: &str) -> Result<Event, Error> {
-        let message = self.blobs.put(text.as_bytes())?;
+        let hold = self.blobs.hold()?;
+        let message = self.blobs.put(&hold, text.as_bytes())?;
         let body = Body::InputSteer(types::InputBody { message });
         self.log(run.c, &mut run.open, None, By::Kernel, body)
     }
@@ -792,7 +800,8 @@ impl AgentLoop {
         let workspace = lock(&self.allowed)
             .get(run.c)
             .map_or_else(String::new, |(_, workspace)| workspace.clone());
-        let mut files = Vec::new();
+        // What they have is put once all are read.
+        let (mut files, mut texts) = (Vec::new(), Vec::new());
         let (patterns, exact): (Vec<String>, Vec<String>) = paths
             .iter()
             .cloned()
@@ -813,7 +822,7 @@ impl AgentLoop {
                     file.error = Some(format!("{path} is not UTF-8 text"));
                 }
                 Ok(Some((data, left_out))) => {
-                    file.content = Some(self.blobs.put(&data)?);
+                    texts.push((files.len(), data));
                     file.left_out = left_out;
                 }
                 Ok(None) => {}
@@ -822,7 +831,11 @@ impl AgentLoop {
             files.push(file);
         }
         for pattern in &patterns {
-            self.load_matching(&workspace, pattern, &mut files)?;
+            self.load_matching(&workspace, pattern, &mut files, &mut texts);
+        }
+        let hold = self.blobs.hold()?;
+        for (k, text) in texts {
+            files[k].content = Some(self.blobs.put(&hold, &text)?);
         }
         let body = Body::ContextFiles(types::ContextFiles { files, patterns });
         self.log(run.c, &mut run.open, None, By::Kernel, body)?;
@@ -833,13 +846,15 @@ impl AgentLoop {
         Ok(())
     }
 
-    /// Adds to `files` those that `pattern` matches.
+    /// Adds to `files` those that `pattern` matches, and what they have to
+    /// `texts`, each with its place in `files`.
     fn load_matching(
         &self,
         workspace: &str,
         pattern: &str,
         files: &mut Vec<types::ContextFile>,
-    ) -> Result<(), Error> {
+        texts: &mut Vec<(usize, Vec<u8>)>,
+    ) {
         let failed = |path: &str, error: String| types::ContextFile {
             path: path.into(),
             real: None,
@@ -852,7 +867,7 @@ impl AgentLoop {
             Ok(found) => found,
             Err(e) => {
                 files.push(failed(pattern, e.to_string()));
-                return Ok(());
+                return;
             }
         };
         for file in found.files {
@@ -861,13 +876,16 @@ impl AgentLoop {
                 Ok(start) if !is_text(&start.data, start.left_out > 0) => {
                     failed(&path, format!("{path} is not UTF-8 text"))
                 }
-                Ok(start) => types::ContextFile {
-                    path,
-                    real: Some(start.real),
-                    content: Some(self.blobs.put(&start.data)?),
-                    left_out: start.left_out,
-                    error: None,
-                },
+                Ok(start) => {
+                    texts.push((files.len(), start.data));
+                    types::ContextFile {
+                        path,
+                        real: Some(start.real),
+                        content: None,
+                        left_out: start.left_out,
+                        error: None,
+                    }
+                }
                 Err(e) => failed(&path, e.to_string()),
             });
         }
@@ -877,7 +895,6 @@ impl AgentLoop {
                 format!("only the first {most} files that match {pattern} are read"),
             ));
         }
-        Ok(())
     }
 
     /// Starts a step: assembles the context, runs the model call through
@@ -897,7 +914,10 @@ impl AgentLoop {
                 return Ok(StepStart::End(EndReason::Failed, Some(error)));
             }
         };
-        if self.call_model(run, &req, http, host)? {
+        let stopped = self.call_model(run, &req, http, host)?;
+        // The response names the reasoning of a reply.
+        let hold = run.hold.take();
+        if stopped {
             return Ok(StepStart::End(EndReason::StoppedByYou, None));
         }
         // With no reply, too: a provider can refuse so low a number.
@@ -916,6 +936,7 @@ impl AgentLoop {
         let by = self.adapter().by();
         let body = Body::ModelResponse(response);
         self.log(run.c, &mut run.open, None, by, body)?;
+        drop(hold);
         Ok(StepStart::Calls(self.propose(run, calls)?))
     }
 
@@ -1018,7 +1039,7 @@ impl AgentLoop {
         let proposal = Proposal {
             call: id.clone(),
             tool: MODEL_TOOL.into(),
-            args: self.blobs.put(args.as_bytes())?,
+            args: self.put(&mut run.hold, args.as_bytes())?,
             claims: Some(claims.clone()),
         };
         run.calls.insert(
@@ -1036,18 +1057,23 @@ impl AgentLoop {
 
     /// The model's calls, as proposals with the claims each tool declares.
     fn propose(&self, run: &mut Run, calls: Vec<(String, String)>) -> Result<Vec<Proposal>, Error> {
-        let mut proposals = Vec::new();
-        for (k, (tool, args)) in calls.into_iter().enumerate() {
-            let id = run.open.call_id(k + 1);
+        // The plugins first, and then the puts: a deletion waits for those.
+        let mut declared = Vec::new();
+        for (tool, args) in calls {
             let target = self
                 .tool_index
                 .get(&tool)
                 .map_or(Target::Unknown, |&i| Target::Tool(i));
             let claims = self.declare(run.c, &target, &args);
+            declared.push((tool, args, target, claims));
+        }
+        let mut proposals = Vec::new();
+        for (k, (tool, args, target, claims)) in declared.into_iter().enumerate() {
+            let id = run.open.call_id(k + 1);
             proposals.push(Proposal {
                 call: id.clone(),
                 tool: tool.clone(),
-                args: self.blobs.put(args.as_bytes())?,
+                args: self.put(&mut run.hold, args.as_bytes())?,
                 claims: claims.clone(),
             });
             let call = Call {
@@ -1076,6 +1102,11 @@ impl AgentLoop {
         let mut stopped = false;
         let mut queue = VecDeque::from(actions);
         while let Some(action) = queue.pop_front() {
+            // The events that name what was put come before anything that can
+            // take its time.
+            if !matches!(action, Action::Append { .. }) {
+                run.hold = None;
+            }
             let more = match action {
                 Action::Append { call, body } => {
                     let by = match (&body, run.calls.get(&call).map(|x| &x.target)) {
@@ -1203,7 +1234,7 @@ impl AgentLoop {
                             let claims = self.declare(run.c, &call.target, &args);
                             call.claims = claims.clone().unwrap_or_else(kernel::undeclared);
                             call.args = args;
-                            let args = self.blobs.put(call.args.as_bytes())?;
+                            let args = self.put(&mut run.hold, call.args.as_bytes())?;
                             Answer::Edit { args, claims }
                         }
                     };
@@ -1263,7 +1294,7 @@ impl AgentLoop {
                 }
                 Ok(match ran {
                     Ok(Ok(out)) => Ok(ToolOutput {
-                        output: self.blobs.put(out.content.as_bytes())?,
+                        output: self.put(&mut run.hold, out.content.as_bytes())?,
                         retention: out.retention,
                     }),
                     Ok(Err(e)) => Err(e),
@@ -1352,9 +1383,10 @@ impl AgentLoop {
                     }
                 }
                 let text = text.to_string();
-                let output = self.blobs.put(text.as_bytes())?;
+                let output = self.put(&mut run.hold, text.as_bytes())?;
                 let model = &self.config.model.name;
-                let response = response(&*self.blobs, model, output.clone(), &reply)?;
+                let hold = run.hold.as_ref().expect("it was put just now");
+                let response = response(&*self.blobs, hold, model, output.clone(), &reply)?;
                 run.reply = Some((response, parsed));
                 *lock(&self.unanswered) = None;
                 waiting.heard();
@@ -1365,6 +1397,15 @@ impl AgentLoop {
             }
             Target::Unknown => Ok(Err(format!("no tool is named `{}`", call.tool))),
         }
+    }
+
+    /// Puts `bytes`, and keeps `hold` from then on.
+    fn put(&self, hold: &mut Option<Hold>, bytes: &[u8]) -> Result<BlobRef, Error> {
+        let hold = match hold {
+            Some(hold) => hold,
+            none => none.insert(self.blobs.hold()?),
+        };
+        Ok(self.blobs.put(hold, bytes)?)
     }
 
     /// The model's adapter, which `new` found loaded.
@@ -1490,11 +1531,13 @@ impl Asker {
             Ok(http) => http,
             Err(e) => return Ok(Err(e)),
         };
+        let hold = self.blobs.hold()?;
         let request = types::ModelRequest {
             model: m.name.clone(),
-            request: self.blobs.put(record(&req).as_bytes())?,
+            request: self.blobs.put(&hold, record(&req).as_bytes())?,
         };
         self.append(open, g, self.tool.clone(), Body::ModelRequest(request))?;
+        drop(hold);
         // Nothing of the answer is shown as it comes: it is not the agent's.
         let waiting = Waiting::new(&self.heard);
         let read = |events| {
@@ -1550,8 +1593,9 @@ impl Asker {
             cut();
         }
         let content = json!({"content": reply.content, "tool_calls": []}).to_string();
-        let output = self.blobs.put(content.as_bytes())?;
-        let answer = response(&*self.blobs, &m.name, output, &reply)?;
+        let hold = self.blobs.hold()?;
+        let output = self.blobs.put(&hold, content.as_bytes())?;
+        let answer = response(&*self.blobs, &hold, &m.name, output, &reply)?;
         self.append(open, g, adapter.by(), Body::ModelAnswer(answer))?;
         Ok(match reply.content.trim() {
             "" => Err("the model gave no text".into()),
@@ -1635,13 +1679,14 @@ fn piece(adapter: &ModelAdapter, events: Vec<String>) -> Result<Piece, String> {
 /// The event body of `reply`, whose text is in the blob `response`.
 fn response(
     blobs: &dyn BlobStore,
+    hold: &Hold,
     model: &str,
     response: BlobRef,
     reply: &ModelResponse,
 ) -> Result<types::ModelResponse, Error> {
     let reasoning = match reply.reasoning.as_str() {
         "" => None,
-        text => Some(blobs.put(text.as_bytes())?),
+        text => Some(blobs.put(hold, text.as_bytes())?),
     };
     Ok(types::ModelResponse {
         model: model.into(),

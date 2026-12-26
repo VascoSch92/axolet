@@ -1092,8 +1092,10 @@ impl Registry {
                 new.push(Made { artifact, content });
             }
         }
+        // This has the registry alone, so nothing here waits for it.
+        let hold = self.blobs.hold()?;
         for bytes in writes {
-            self.blobs.put(&bytes)?;
+            self.blobs.put(&hold, &bytes)?;
         }
         if let (Some(family), false) = (family, new.is_empty()) {
             let by = maker.map_or(By::Kernel, |m| By::Plugin {

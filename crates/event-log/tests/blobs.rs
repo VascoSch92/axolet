@@ -87,8 +87,8 @@ fn the_same_payload_is_stored_once() {
     let dir = TempDir::new().unwrap();
     let blobs = LocalBlobStore::new(dir.path());
 
-    let a = blobs.put(b"hello").unwrap();
-    let again = blobs.put(b"hello").unwrap();
+    let a = blobs.put(&blobs.hold().unwrap(), b"hello").unwrap();
+    let again = blobs.put(&blobs.hold().unwrap(), b"hello").unwrap();
     assert_eq!(a, again);
     assert_eq!(a.size, 5);
     // sha256("hello")
@@ -98,7 +98,7 @@ fn the_same_payload_is_stored_once() {
     assert_eq!(files(&dir.path().join("blobs")), vec![path.clone()]);
     assert_eq!(fs::read(&path).unwrap(), b"hello");
 
-    let b = blobs.put(b"world").unwrap();
+    let b = blobs.put(&blobs.hold().unwrap(), b"world").unwrap();
     assert_ne!(a.blob, b.blob);
     assert_eq!(files(&dir.path().join("blobs")).len(), 2);
     assert_eq!(
@@ -129,7 +129,10 @@ fn an_unknown_blob_is_gone_and_a_malformed_digest_is_an_error() {
 fn a_prefix_reads_at_most_its_bytes() {
     let dir = TempDir::new().unwrap();
     let blobs = LocalBlobStore::new(dir.path());
-    let blob = blobs.put(b"hello world").unwrap().blob;
+    let blob = blobs
+        .put(&blobs.hold().unwrap(), b"hello world")
+        .unwrap()
+        .blob;
     assert_eq!(
         blobs.get_prefix(&blob, 5).unwrap(),
         Content::Present(b"hello".to_vec())
@@ -149,9 +152,15 @@ fn a_redacted_conversation_verifies_and_replay_reports_what_is_gone() {
     let blobs = LocalBlobStore::new(dir.path());
     let fence = log.acquire(&conv()).unwrap();
 
-    let question = blobs.put(b"what is in a.py?").unwrap();
-    let secret = blobs.put(b"the answer, with a secret").unwrap();
-    let lost = blobs.put(b"deleted behind the store's back").unwrap();
+    let question = blobs
+        .put(&blobs.hold().unwrap(), b"what is in a.py?")
+        .unwrap();
+    let secret = blobs
+        .put(&blobs.hold().unwrap(), b"the answer, with a secret")
+        .unwrap();
+    let lost = blobs
+        .put(&blobs.hold().unwrap(), b"deleted behind the store's back")
+        .unwrap();
     let input = |message: BlobRef| Body::InputUser(InputBody { message });
     log.append(&conv(), draft(input(question.clone())), fence)
         .unwrap();
@@ -247,7 +256,7 @@ fn redaction_needs_the_lease() {
     let log = JsonlStore::new(dir.path());
     let blobs = LocalBlobStore::new(dir.path());
     let fence = log.acquire(&conv()).unwrap();
-    let blob = blobs.put(b"payload").unwrap();
+    let blob = blobs.put(&blobs.hold().unwrap(), b"payload").unwrap();
     log.release(&conv(), fence).unwrap();
 
     assert!(matches!(
@@ -271,7 +280,9 @@ fn a_shared_blob_redacted_in_one_conversation_is_redacted_in_all() {
     let fence_a = log.acquire(&a).unwrap();
     let fence_b = log.acquire(&b).unwrap();
 
-    let secret = blobs.put(b"a key, pasted twice").unwrap();
+    let secret = blobs
+        .put(&blobs.hold().unwrap(), b"a key, pasted twice")
+        .unwrap();
     let input = || {
         draft(Body::InputUser(InputBody {
             message: secret.clone(),
@@ -318,7 +329,7 @@ fn a_shared_blob_redacted_in_one_conversation_is_redacted_in_all() {
 
     // The same bytes can't be stored again.
     assert!(matches!(
-        blobs.put(b"a key, pasted twice"),
+        blobs.put(&blobs.hold().unwrap(), b"a key, pasted twice"),
         Err(Error::Redacted(d)) if d == secret.blob
     ));
     assert!(!blob_path.exists());
@@ -330,7 +341,7 @@ fn a_deleted_conversation_takes_what_no_other_log_names_with_it() {
     let (log, blobs) = (JsonlStore::new(tmp.path()), LocalBlobStore::new(tmp.path()));
     let id = |id: &str| ConversationId(id.into());
     let (one, two) = (id("conv_1"), id("conv_2"));
-    let put = |text: &str| blobs.put(text.as_bytes()).unwrap();
+    let put = |text: &str| blobs.put(&blobs.hold().unwrap(), text.as_bytes()).unwrap();
     let send = |log: &JsonlStore, to: &ConversationId, texts: &[&str]| {
         let fence = log.acquire(to).unwrap();
         for text in texts {
@@ -369,7 +380,10 @@ fn a_deleted_conversation_takes_what_no_other_log_names_with_it() {
         assert_eq!(get(kept), there(kept));
     }
     // What was redacted can't come back.
-    assert!(matches!(blobs.put(b"secret"), Err(Error::Redacted(_))));
+    assert!(matches!(
+        blobs.put(&blobs.hold().unwrap(), b"secret"),
+        Err(Error::Redacted(_))
+    ));
     elsewhere.delete(&two).unwrap();
     assert_eq!(get("both"), Content::Missing);
     assert!(log.conversations().unwrap().is_empty());
@@ -385,10 +399,10 @@ fn a_store_of_one_conversation_is_deleted_whole() {
     let log = JsonlStore::new(&root);
     let fence = log.acquire(&one).unwrap();
     // No line names it, as after a crash.
-    LocalBlobStore::new(&root).put(b"mine").unwrap();
+    let blobs = LocalBlobStore::new(&root);
+    blobs.put(&blobs.hold().unwrap(), b"mine").unwrap();
     let elsewhere = JsonlStore::new(&root);
     assert!(matches!(elsewhere.delete_all(&one), Err(Error::Leased)));
-    let blobs = LocalBlobStore::new(&root);
     let mine = blobs.get(&event_log::line_digest(b"mine")).unwrap();
     assert_eq!(mine, Content::Present("mine".into()));
     log.release(&one, fence).unwrap();

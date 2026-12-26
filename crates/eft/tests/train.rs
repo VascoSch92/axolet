@@ -186,7 +186,8 @@ impl World {
     fn denied(&self, id: &str, at: u64) {
         let (c, call) = (ConversationId(id.into()), CallId("1.1.1".into()));
         let store = self.tmp.path().join(".eft/store");
-        let args = LocalBlobStore::new(&store).put(args(id).as_bytes());
+        let blobs = LocalBlobStore::new(&store);
+        let args = blobs.put(&blobs.hold().unwrap(), args(id).as_bytes());
         let store = JsonlStore::new(&store);
         let fence = store.acquire(&c).unwrap();
         let state = |state, verdict, reason: Option<&str>| {
@@ -238,7 +239,9 @@ impl World {
             self.tmp.path().join(".eft/store"),
         );
         let (log, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
-        let args = blobs.put(args(id).as_bytes()).unwrap();
+        let args = blobs
+            .put(&blobs.hold().unwrap(), args(id).as_bytes())
+            .unwrap();
         let fence = log.acquire(&c).unwrap();
         let ts = Timestamp::from_ms(2_000);
         blobs

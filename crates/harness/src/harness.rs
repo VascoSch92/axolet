@@ -602,7 +602,7 @@ mod tests {
         let its = log.acquire(&agent).unwrap();
         log.append(&agent, draft, its).unwrap();
         let blobs = LocalBlobStore::new(root);
-        let reply = blobs.put(b"what it read").unwrap();
+        let reply = blobs.put(&blobs.hold().unwrap(), b"what it read").unwrap();
         let draft = EventDraft {
             ts: Timestamp::from_ms(3),
             call: None,
