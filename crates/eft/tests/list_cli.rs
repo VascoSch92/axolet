@@ -179,16 +179,19 @@ fn a_log_that_cannot_be_read_is_named_and_the_others_are_listed() {
     let segment = dir
         .path()
         .join("conversations/conv_asking/log/00000000000000000001.jsonl");
-    fs::write(&segment, "not json\n").unwrap();
-    let out = run(dir.path(), &["list"]);
-    assert_eq!(out.status.code(), Some(1));
-    let err = String::from_utf8(out.stderr.clone()).unwrap();
-    assert!(err.starts_with("eft: conv_asking: "), "{err}");
-    let ids: Vec<String> = stdout(&out)
-        .iter()
-        .map(|l| l.split(' ').next().unwrap().to_owned())
-        .collect();
-    assert_eq!(ids, ["conv_running", "conv_ended", "conv_new"]);
+    // The head file still names events that the empty one had.
+    for bad in ["not json\n", ""] {
+        fs::write(&segment, bad).unwrap();
+        let out = run(dir.path(), &["list"]);
+        assert_eq!(out.status.code(), Some(1));
+        let err = String::from_utf8(out.stderr.clone()).unwrap();
+        assert!(err.starts_with("eft: conv_asking: "), "{err}");
+        let ids: Vec<String> = stdout(&out)
+            .iter()
+            .map(|l| l.split(' ').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, ["conv_running", "conv_ended", "conv_new"]);
+    }
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! written by hand and with no policy. Real policies vote again in the
 //! tests of `eft`, on conversations that it ran.
 
+use std::fs;
 use std::sync::Arc;
 
 use event_log::{BlobStore, EventDraft, Fence, JsonlStore, LocalBlobStore, LogStore};
@@ -392,6 +393,11 @@ fn a_call_whose_arguments_are_gone_gets_no_vote() {
 
     // Never there.
     d.args.blob = Digest(format!("sha256:{:064x}", 1));
+    gone(votes(&[], &*log.blobs, &log.c, &d).unwrap_err());
+
+    // Changed.
+    d.args = log.blobs.put(&log.blobs.hold().unwrap(), b"two").unwrap();
+    fs::write(log.blobs.path(&d.args.blob).unwrap(), "TWO").unwrap();
     gone(votes(&[], &*log.blobs, &log.c, &d).unwrap_err());
 }
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
-use event_log::{JsonlStore, LogStore};
+use event_log::{Error, JsonlStore, LogStore};
 use serde_json::json;
 use types::{Body, ConversationId, ConversationState, Timestamp};
 
@@ -86,7 +86,10 @@ pub fn run(args: ListArgs) -> ExitCode {
 fn row(store: &JsonlStore, id: &ConversationId) -> event_log::Result<Option<Row>> {
     let head = store.head(id)?;
     let Some(last) = store.read(id, head, 1)?.pop() else {
-        return Ok(None);
+        return match head > 0 && store.exists(id)? {
+            true => Err(Error::Corrupt(format!("event {head} is missing"))),
+            false => Ok(None),
+        };
     };
     let workspace = match store.read(id, 1, 1)?.pop().map(|e| e.body) {
         Some(Body::ConversationStarted(started)) => Some(started.workspace),

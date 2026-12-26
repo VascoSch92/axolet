@@ -50,6 +50,9 @@ pub struct JsonlStore {
     /// lock, so a slow fsync in one conversation never blocks another. This
     /// map's lock is never held while waiting for a conversation's lock.
     slots: Mutex<HashMap<ConversationId, Slot>>,
+    /// The last seq this store made durable in each conversation, for when
+    /// the head file could not be written.
+    appended: Mutex<HashMap<ConversationId, Seq>>,
     /// Tests set this to make the next append fail after writing its line.
     #[cfg(test)]
     fail_next_write: std::sync::atomic::AtomicBool,
@@ -74,6 +77,18 @@ struct Writer {
     index: Option<File>,
     last_seq: Seq,
     last_hash: Option<Digest>,
+    /// Whether the head file names an earlier seq, as its last write failed.
+    head_behind: bool,
+}
+
+impl Drop for Writer {
+    /// Tries the head file once more, so that other processes see all that
+    /// was appended. The lease is still held: its field is dropped after this.
+    fn drop(&mut self) {
+        if self.head_behind {
+            let _ = write_head(&self.dir, self.last_seq, self.last_hash.as_ref(), false);
+        }
+    }
 }
 
 /// A conversation's `lease` file, locked. Dropping it unlocks the file:
@@ -147,6 +162,7 @@ impl JsonlStore {
             stream: None,
             segment_bytes: DEFAULT_SEGMENT_BYTES,
             slots: Mutex::new(HashMap::new()),
+            appended: Mutex::new(HashMap::new()),
             #[cfg(test)]
             fail_next_write: std::sync::atomic::AtomicBool::new(false),
         }
@@ -219,15 +235,19 @@ impl JsonlStore {
     ) -> Result<()> {
         let log_dir = self.conversation_dir(conversation)?.join("log");
         let start = start.max(1);
-        let segments = segments(&log_dir)?;
-        // Reading past the end is what a tail does all the time: answer it
-        // from the last line instead of scanning the segment. If the last
-        // line can't be read, the lines before it still can: scan.
-        let past_end =
-            matches!(last_seq(&segments), Ok(last) if last.is_none_or(|last| start > last));
-        if limit == 0 || past_end {
+        // Reading past the end is what a tail does all the time: this answers
+        // it without scanning the segment. If the last line can't be read, the
+        // lines before it still can: scan.
+        let last = match self.head(conversation) {
+            Err(Error::Corrupt(_)) => Seq::MAX,
+            last => last?,
+        };
+        let left = last.saturating_add(1).saturating_sub(start);
+        let limit = left.min(limit.into());
+        if limit == 0 {
             return Ok(());
         }
+        let segments = segments(&log_dir)?;
         let mut n = 0;
         walk(&log_dir, &segments, start, |line, path| {
             f(line, path)?;
@@ -350,6 +370,7 @@ impl JsonlStore {
         }
         remove_all(&dir)?;
         drop(lease);
+        lock(&self.appended).remove(conversation);
         sync_dir(&self.root.join("conversations")).map_err(Error::from)
     }
 
@@ -379,18 +400,12 @@ impl JsonlStore {
         }
         remove_all(&dir)?;
         drop(lease);
+        lock(&self.appended).remove(conversation);
         remove_all(&self.root)?;
         match self.root.parent() {
             Some(above) => sync_dir(above).map_err(Error::from),
             None => Ok(()),
         }
-    }
-
-    /// The seq the head file names, or 0 if it can't be read. An append
-    /// writes the head file only once its line is durable, so a reader that
-    /// stops there never sees a line that a failed append takes back.
-    pub fn anchored(&self, conversation: &ConversationId) -> Result<Seq> {
-        Ok(read_head(&self.conversation_dir(conversation)?).map_or(0, |h| h.seq))
     }
 
     /// Re-hash the chain and check every seq, from the first line to the head file.
@@ -548,7 +563,9 @@ impl JsonlStore {
             .segment
             .write_all(&line)
             .and_then(|()| self.fail_point())
-            .and_then(|()| w.segment.sync_data());
+            .inspect(|()| stop("written"))
+            .and_then(|()| w.segment.sync_data())
+            .inspect(|()| stop("synced"));
         if let Err(e) = written {
             // Take back whatever reached the file, so an append that failed
             // never stays in the log. If even that fails, the caller still
@@ -569,7 +586,8 @@ impl JsonlStore {
         w.segment_len += line.len() as u64;
         w.last_seq = seq;
         w.last_hash = Some(hash);
-        let _ = write_head(&w.dir, seq, w.last_hash.as_ref(), false);
+        lock(&self.appended).insert(conversation.clone(), seq);
+        w.head_behind = write_head(&w.dir, seq, w.last_hash.as_ref(), false).is_err();
         Ok(event)
     }
 }
@@ -623,6 +641,8 @@ impl LogStore for JsonlStore {
         lease.0.sync_all()?;
 
         let writer = Arc::new(Mutex::new(recover(lease, dir, &log_dir)?));
+        // The head file is right again, and the log may be a new one.
+        lock(&self.appended).remove(conversation);
         self.slots()
             .insert(conversation.clone(), Slot { fence, writer });
         Ok(fence)
@@ -667,9 +687,35 @@ impl LogStore for JsonlStore {
         Ok(out)
     }
 
+    /// What the head file names. It is written once its line is durable, so
+    /// no reader sees a line that a failed append takes back (O1). `read` and
+    /// `read_raw` stop there too.
+    ///
+    /// Without a head file that can be read, as after a power cut, it is the
+    /// last line. But a log of one line that never had one is of a writer that
+    /// is at its first event. A power cut can also bring back an older one:
+    /// then what came after it is not seen until the next lease.
     fn head(&self, conversation: &ConversationId) -> Result<Seq> {
-        let log_dir = self.conversation_dir(conversation)?.join("log");
-        Ok(last_seq(&segments(&log_dir)?)?.unwrap_or(0))
+        let dir = self.conversation_dir(conversation)?;
+        let named = match read_head(&dir) {
+            Some(head) => head.seq,
+            None => {
+                let last = last_seq(&segments(&dir.join("log"))?)?.unwrap_or(0);
+                // It may have been written meanwhile, and the last line be
+                // of the append after it.
+                match read_head(&dir) {
+                    Some(head) => head.seq,
+                    None if last == 1 && !dir.join("head").exists() => 0,
+                    None => last,
+                }
+            }
+        };
+        let appended = lock(&self.appended).get(conversation).copied();
+        Ok(match appended {
+            // Else another store deleted it.
+            Some(appended) if dir.is_dir() => named.max(appended),
+            _ => named,
+        })
     }
 }
 
@@ -688,11 +734,14 @@ fn lease_there(dir: &Path) -> Result<Option<Lease>> {
     }
 }
 
-/// How far a log goes: its last segment, the size of that and its last line.
+/// The last segment of a log, its size and its last line.
+type End = (PathBuf, u64, Option<Vec<u8>>);
+
+/// How far a log goes, or `None` if it has no segment.
 /// Only the end of a log ever changes, so one with the same end is the same. A
 /// line that an append took back can be as long as the one after it, so the
 /// size alone does not say it.
-fn end(log_dir: &Path) -> Result<Option<(PathBuf, u64, Option<Vec<u8>>)>> {
+fn end(log_dir: &Path) -> Result<Option<End>> {
     let Some((_, path)) = segments(log_dir)?.pop() else {
         return Ok(None);
     };
@@ -751,11 +800,12 @@ fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
             break (1, path, Scan::default());
         };
         let scan = scan_segment(&path, first)?;
-        if scan.valid_len < fs::metadata(&path)?.len() {
-            let file = OpenOptions::new().write(true).open(&path)?;
+        let file = OpenOptions::new().write(true).open(&path)?;
+        if scan.valid_len < file.metadata()?.len() {
             file.set_len(scan.valid_len)?;
-            file.sync_all()?;
         }
+        // Also a whole last line may be of a writer that died before its fsync.
+        file.sync_all()?;
         if scan.offsets.is_empty() && !segments.is_empty() {
             // A segment created by a rotation whose first line never became durable.
             fs::remove_file(&path)?;
@@ -787,6 +837,7 @@ fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
         index: OpenOptions::new().append(true).open(&index).ok(),
         last_seq,
         last_hash: scan.last_hash,
+        head_behind: false,
     })
 }
 
@@ -1086,7 +1137,6 @@ fn corrupt(path: &Path, e: serde_json::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use crate::stops::{Child, root};
     use crate::{BlobStore, Content};
     use std::sync::atomic::Ordering;
     use std::time::Duration;
@@ -1094,6 +1144,7 @@ mod tests {
     use types::{Body, By, ConversationState};
 
     use super::*;
+    use crate::stops::{self, Child};
 
     fn ev(step: u32) -> EventDraft {
         EventDraft {
@@ -1172,6 +1223,118 @@ mod tests {
                 anchored: 3
             }
         );
+    }
+
+    /// A store with a log of two events, and another store, as another
+    /// process has it.
+    fn two_events() -> (tempfile::TempDir, ConversationId, [JsonlStore; 2]) {
+        let dir = tempfile::tempdir().unwrap();
+        let stores = [0; 2].map(|_| JsonlStore::new(dir.path()));
+        let conv = ConversationId("c".into());
+        let fence = stores[0].acquire(&conv).unwrap();
+        for step in 0..2 {
+            stores[0].append(&conv, ev(step), fence).unwrap();
+        }
+        stores[0].release(&conv, fence).unwrap();
+        (dir, conv, stores)
+    }
+
+    /// The last seq that each way to read the log comes to.
+    fn ends(store: &JsonlStore, conv: &ConversationId) -> [Seq; 3] {
+        let events = store.read(conv, 1, 9).unwrap();
+        let raw = store.read_raw(conv, 1, 9).unwrap();
+        let head = store.head(conv).unwrap();
+        // One past the head says nothing either.
+        assert!(store.read(conv, head + 1, 9).unwrap().is_empty());
+        [head, events.last().map_or(0, |e| e.seq), raw.len() as Seq]
+    }
+
+    #[test]
+    fn no_other_process_reads_an_event_before_it_is_durable() {
+        if let Some(root) = stops::root() {
+            let (store, conv) = (JsonlStore::new(root), ConversationId("c".into()));
+            let fence = store.acquire(&conv).unwrap();
+            store.append(&conv, ev(2), fence).unwrap();
+            return;
+        }
+        let test = "jsonl::tests::no_other_process_reads_an_event_before_it_is_durable";
+        for at in ["written", "synced"] {
+            let (dir, conv, [store, _]) = two_events();
+            let child = Child::stopped(test, dir.path(), at);
+            assert_eq!(ends(&store, &conv), [2; 3], "{at}");
+            child.goes_on();
+            assert_eq!(ends(&store, &conv), [3; 3], "{at}");
+
+            // One that died there wrote a whole line: the next lease keeps
+            // it, and no other event ever has its seq.
+            let child = Child::stopped(test, dir.path(), at);
+            child.dies();
+            assert_eq!(ends(&store, &conv), [3; 3], "{at}");
+            let fence = store.acquire(&conv).unwrap();
+            assert_eq!(ends(&store, &conv), [4; 3], "{at}");
+            assert_eq!(store.append(&conv, ev(4), fence).unwrap().seq, 5);
+            assert_eq!(ends(&store, &conv), [5; 3], "{at}");
+        }
+    }
+
+    #[test]
+    fn a_first_event_is_not_read_before_it_is_durable() {
+        let test = "jsonl::tests::a_first_event_is_not_read_before_it_is_durable";
+        let conv = ConversationId("c".into());
+        if let Some(root) = stops::root() {
+            let store = JsonlStore::new(root);
+            let fence = store.acquire(&conv).unwrap();
+            store.append(&conv, ev(0), fence).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = JsonlStore::new(dir.path());
+        let child = Child::stopped(test, dir.path(), "written");
+        assert_eq!(ends(&store, &conv), [0; 3]);
+        child.goes_on();
+        assert_eq!(ends(&store, &conv), [1; 3]);
+    }
+
+    #[test]
+    fn a_head_file_that_was_not_written_hides_nothing_for_long() {
+        let (dir, conv, [store, other]) = two_events();
+        let head = dir.path().join("conversations/c/head.tmp");
+        let fence = store.acquire(&conv).unwrap();
+        // Nothing can be written there.
+        fs::create_dir(&head).unwrap();
+        store.append(&conv, ev(2), fence).unwrap();
+        assert_eq!(ends(&store, &conv), [3; 3]);
+        assert_eq!(ends(&other, &conv), [2; 3]);
+        // They agree from the next append on, or from the end of the lease.
+        fs::remove_dir(&head).unwrap();
+        store.append(&conv, ev(3), fence).unwrap();
+        assert_eq!(ends(&other, &conv), [4; 3]);
+        fs::create_dir(&head).unwrap();
+        store.append(&conv, ev(4), fence).unwrap();
+        fs::remove_dir(&head).unwrap();
+        assert_eq!(ends(&other, &conv), [4; 3]);
+        store.release(&conv, fence).unwrap();
+        assert_eq!(ends(&other, &conv), [5; 3]);
+
+        // What this store has shown it still shows without the lease.
+        let fence = store.acquire(&conv).unwrap();
+        fs::create_dir(&head).unwrap();
+        store.append(&conv, ev(5), fence).unwrap();
+        store.release(&conv, fence).unwrap();
+        assert_eq!(ends(&store, &conv), [6; 3]);
+        fs::remove_dir(&head).unwrap();
+        other.acquire(&conv).unwrap();
+        assert_eq!(ends(&other, &conv), [6; 3]);
+    }
+
+    #[test]
+    fn a_log_whose_head_file_is_lost_is_read_to_its_last_line() {
+        let (dir, conv, [_, other]) = two_events();
+        let head = dir.path().join("conversations/c/head");
+        fs::write(&head, "").unwrap();
+        assert_eq!(ends(&other, &conv), [2; 3]);
+        fs::remove_file(&head).unwrap();
+        assert_eq!(ends(&other, &conv), [2; 3]);
     }
 
     #[test]
@@ -1253,7 +1416,7 @@ mod tests {
     #[test]
     fn a_deletion_and_a_put_with_its_append_wait_for_each_other() {
         let test = "jsonl::tests::a_deletion_and_a_put_with_its_append_wait_for_each_other";
-        if let Some(root) = root() {
+        if let Some(root) = stops::root() {
             let store = Shared::new(&root);
             // Which of both the parent stops says what this child is for.
             match std::env::var("EFT_TEST_STOP").unwrap().as_str() {
@@ -1292,7 +1455,7 @@ mod tests {
     #[test]
     fn a_deletion_leaves_what_was_logged_since_it_read_the_logs() {
         let test = "jsonl::tests::a_deletion_leaves_what_was_logged_since_it_read_the_logs";
-        if let Some(root) = root() {
+        if let Some(root) = stops::root() {
             return Shared::new(&root).delete("a");
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1322,7 +1485,7 @@ mod tests {
     #[test]
     fn a_blob_that_is_put_again_during_a_deletion_stays() {
         let test = "jsonl::tests::a_blob_that_is_put_again_during_a_deletion_stays";
-        if let Some(root) = root() {
+        if let Some(root) = stops::root() {
             return Shared::new(&root).delete("a");
         }
         let dir = tempfile::tempdir().unwrap();
