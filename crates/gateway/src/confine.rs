@@ -143,11 +143,15 @@ mod seatbelt {
     /// Has each file that is open but the first three closed when this
     /// process starts another program. One that eft was started with may
     /// be a file of yours, and no rule holds for a file that is open.
+    ///
+    /// A file may have a number above the limit, if that was lowered after
+    /// it was opened. So it goes at least as far as macOS lets a program
+    /// open files on a common machine. That takes about 10 ms.
     pub fn close_files() -> std::io::Result<()> {
         // SAFETY: they take numbers alone. One with no file is an error
         // that says nothing.
         unsafe {
-            for file in 3..libc::getdtablesize() {
+            for file in 3..libc::getdtablesize().max(92_160) {
                 libc::fcntl(file, libc::F_SETFD, libc::FD_CLOEXEC);
             }
         }
@@ -908,6 +912,40 @@ mod tests {
         assert!(said(&out).contains("Bad file descriptor"), "{}", said(&out));
     }
 
+    /// Also one whose number is above the limit, which was lowered since.
+    #[test]
+    fn a_file_above_the_limit_is_closed() {
+        if std::env::var_os("LIMIT_IS_SET").is_some() {
+            // A program that is not held gets it.
+            let mut cat = Command::new("/bin/bash");
+            let out = cat.args(["-c", "cat <&200"]).output().unwrap();
+            assert_eq!(said(&out), "kept");
+            return each(closes_file_200);
+        }
+        let (_tmp, dir) = dirs();
+        let script = "exec 200<\"$0\"; ulimit -Sn 100; exec \"$1\" --exact \"$2\"";
+        let mut again = Command::new("/bin/bash");
+        again.args(["-c", script]).arg(dir.join("kept/file"));
+        again.arg(std::env::current_exe().unwrap());
+        again.arg("confine::tests::a_file_above_the_limit_is_closed");
+        let out = again.env("LIMIT_IS_SET", "").output().unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+        assert!(said(&out).contains("1 passed"), "{}", said(&out));
+    }
+
+    fn closes_file_200(way: Way) {
+        let (_tmp, dir) = dirs();
+        let reach = Reach {
+            read: &[],
+            write: &[&dir.join("own")],
+            network: false,
+        };
+        let mut held = way(&reach, "/bin/bash");
+        held.args(["-c", "cat <&200"]).current_dir(reach.write[0]);
+        let out = held.output().unwrap();
+        assert!(said(&out).contains("Bad file descriptor"), "{}", said(&out));
+    }
+
     #[test]
     fn a_path_with_a_quote_is_one_path() {
         each(quotes_a_path);
@@ -1129,6 +1167,8 @@ mod tests {
                     child => assert_eq!(libc::waitpid(child, &mut made, 0), child),
                 }
                 println!("\n= file system = {}", libc::WEXITSTATUS(made));
+                // This proves something only when the tests run as root:
+                // another user has none to begin with.
                 let (whose, mut has) = ([0x2008_0522u32, 0], [0u32; 6]);
                 libc::syscall(libc::SYS_capget, whose.as_ptr(), has.as_mut_ptr());
                 println!("\n= capabilities = {}", i32::from(has != [0; 6]));
