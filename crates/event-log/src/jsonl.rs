@@ -582,9 +582,11 @@ impl LogStore for JsonlStore {
         lease.0.read_to_end(&mut text)?;
         let last = str::from_utf8(&text)
             .ok()
-            .and_then(|t| t.trim().parse().ok());
+            .and_then(|t| t.trim().parse::<u64>().ok());
         let fence = Fence(match last {
-            Some(last) => last + 1,
+            Some(last) => last
+                .checked_add(1)
+                .ok_or_else(|| Error::Corrupt(format!("lease token `{last}`")))?,
             None if new => 1,
             // Older versions emptied the file before they wrote it, and a
             // crash could leave it so. What it had is lost, but no count gets
@@ -663,7 +665,9 @@ fn write_token(lease: &mut File, last: Option<u64>, next: u64) -> io::Result<()>
         stop("within the token");
     }
     lease.rewind()?;
-    lease.write_all(next.as_bytes())
+    lease.write_all(next.as_bytes())?;
+    // What could not be read may have been longer.
+    lease.set_len(next.len() as u64)
 }
 
 /// The lease of the conversation in `dir`, to delete it: not with `acquire`,
@@ -1180,13 +1184,18 @@ mod tests {
         // As an older version left it, or a power cut.
         // The time in nanoseconds, and not in anything longer than a lease takes.
         let mut last = 1_000_000_000_000_000_000;
-        for lost in ["", "\n", "12\0\0", "x"] {
+        let long = "x".repeat(99);
+        for lost in ["", "\n", "12\0\0", "x", &long] {
             fs::write(&lease, lost).unwrap();
             let after = next();
             assert!(after > last, "{after} after {last}, from {lost:?}");
             last = next();
             assert_eq!(last, after + 1);
         }
+
+        fs::write(&lease, format!("{}\n", u64::MAX)).unwrap();
+        let store = JsonlStore::new(dir.path());
+        assert!(matches!(store.acquire(&conv), Err(Error::Corrupt(_))));
     }
 
     #[test]
