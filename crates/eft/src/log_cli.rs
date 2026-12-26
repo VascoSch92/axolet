@@ -313,7 +313,7 @@ fn print_integrity(integrity: &Integrity, json: bool) -> Result<(), Failure> {
         Integrity::Intact { head: 0, .. } => writeln!(out, "intact: the log is empty")?,
         Integrity::Intact { head, anchored } if anchored == head => writeln!(
             out,
-            "intact: {head} events, the head file and all blobs match"
+            "intact: {head} events with all their blobs, the head file matches"
         )?,
         Integrity::Intact { head, anchored } => writeln!(
             out,

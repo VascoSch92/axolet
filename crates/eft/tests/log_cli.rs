@@ -302,7 +302,7 @@ fn verify_an_intact_log() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         stdout(&out),
-        ["intact: 8 events, the head file and all blobs match"]
+        ["intact: 8 events with all their blobs, the head file matches"]
     );
 
     let out = run(dir.path(), &["log", "verify", CONV, "--json"]);
