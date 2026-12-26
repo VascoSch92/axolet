@@ -608,6 +608,8 @@ impl LogStore for JsonlStore {
         lease.0.sync_all()?;
 
         let writer = Arc::new(Mutex::new(recover(lease, dir, &log_dir)?));
+        // The head file is right again, and the log may be a new one.
+        lock(&self.appended).remove(conversation);
         self.slots()
             .insert(conversation.clone(), Slot { fence, writer });
         Ok(fence)
@@ -658,18 +660,29 @@ impl LogStore for JsonlStore {
     ///
     /// Without a head file that can be read, as after a power cut, it is the
     /// last line. But a log of one line that never had one is of a writer that
-    /// is at its first event.
+    /// is at its first event. A power cut can also bring back an older one:
+    /// then what came after it is not seen until the next lease.
     fn head(&self, conversation: &ConversationId) -> Result<Seq> {
         let dir = self.conversation_dir(conversation)?;
         let named = match read_head(&dir) {
             Some(head) => head.seq,
-            None => match last_seq(&segments(&dir.join("log"))?)?.unwrap_or(0) {
-                1 if !dir.join("head").exists() => 0,
-                last => last,
-            },
+            None => {
+                let last = last_seq(&segments(&dir.join("log"))?)?.unwrap_or(0);
+                // It may have been written meanwhile, and the last line be
+                // of the append after it.
+                match read_head(&dir) {
+                    Some(head) => head.seq,
+                    None if last == 1 && !dir.join("head").exists() => 0,
+                    None => last,
+                }
+            }
         };
         let appended = lock(&self.appended).get(conversation).copied();
-        Ok(named.max(appended.unwrap_or(0)))
+        Ok(match appended {
+            // Else another store deleted it.
+            Some(appended) if dir.is_dir() => named.max(appended),
+            _ => named,
+        })
     }
 }
 

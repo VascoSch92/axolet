@@ -771,6 +771,23 @@ fn nothing_past_the_head_file_is_read() {
 }
 
 #[test]
+fn a_store_forgets_what_it_appended_to_a_log_that_another_one_deleted() {
+    let dir = TempDir::new().unwrap();
+    let (a, b) = (store(&dir), store(&dir));
+    let fence = a.acquire(&conv()).unwrap();
+    append_n(&a, fence, 8);
+    a.release(&conv(), fence).unwrap();
+    b.delete(&conv()).unwrap();
+    assert_eq!(a.head(&conv()).unwrap(), 0);
+
+    // Also once there is a new log with its name.
+    let fence = a.acquire(&conv()).unwrap();
+    assert_eq!(a.head(&conv()).unwrap(), 0);
+    append_n(&a, fence, 1);
+    assert_eq!(a.head(&conv()).unwrap(), 1);
+}
+
+#[test]
 fn the_store_lists_its_conversations() {
     let dir = TempDir::new().unwrap();
     let store = store(&dir);
