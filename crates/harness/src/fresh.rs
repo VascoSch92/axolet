@@ -312,7 +312,8 @@ pub struct Report {
     /// Its log in the store of the runs, if the agent began.
     pub trajectory: Option<ConversationId>,
     pub plan: Digest,
-    /// In and out.
+    /// In and out. Of a run that had to stop for the tokens that were left, it
+    /// is all of those at least: a reply that was cut may not say what it took.
     pub tokens: u64,
     pub wall_ms: u64,
 }
@@ -895,7 +896,11 @@ impl Runs {
             grade: None,
             trajectory: Some(id.clone()),
             plan: plan.digest(),
-            tokens: ended.tokens,
+            tokens: if cut {
+                ended.tokens.max(left)
+            } else {
+                ended.tokens
+            },
             wall_ms: ended.wall_ms,
         })
     }

@@ -1911,32 +1911,56 @@ fn a_reply_that_broke_off_spends_the_turns_tokens() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_stop_in_the_middle_of_a_reply_finds_a_model_that_is_slow_or_silent() {
     const LONG: Duration = Duration::from_secs(2);
-    assert_eq!(stopped_after_a_word(LONG, Duration::ZERO), None);
-    let silent = stopped_after_a_word(Duration::ZERO, LONG);
-    assert_eq!(silent.unwrap().status, None);
+    for question in [false, true] {
+        assert_eq!(stopped_after_a_word(question, LONG, Duration::ZERO), None);
+        let silent = stopped_after_a_word(question, Duration::ZERO, LONG);
+        assert_eq!(silent.unwrap().status, None);
+    }
 }
 
 /// What the turn says of a model whose reply has one word, which takes it
-/// `first`, and that is stopped `then` after it.
-fn stopped_after_a_word(first: Duration, then: Duration) -> Option<Failure> {
+/// `first`, and that is stopped `then` after it. The reply is to the agent, or
+/// to a `question` of its tool.
+fn stopped_after_a_word(question: bool, first: Duration, then: Duration) -> Option<Failure> {
     let d = dirs();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let inbox = Inbox::default();
     let sender = inbox.clone();
+    let stops = inbox.clone();
     let (release, hold) = std::sync::mpsc::channel::<()>();
     let server = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut head = Vec::new();
-        let mut byte = [0u8; 1];
-        while !head.ends_with(b"\r\n\r\n") {
-            stream.read_exact(&mut byte).unwrap();
-            head.push(byte[0]);
+        let request = || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            stream
+        };
+        if question {
+            let (url, _) = serve_page();
+            let asks = json!({"url": url, "question": "Which number?"});
+            let asks = reply("", &[("fetch", asks)]);
+            let len = asks.len();
+            let out = format!(
+                "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {len}\r\n\
+                 connection: close\r\n\r\n{asks}"
+            );
+            request().write_all(out.as_bytes()).unwrap();
         }
+        let mut stream = request();
         thread::sleep(first);
         let out = "HTTP/1.1 200 X\r\ncontent-type: text/event-stream\r\n\r\n\
                    data: {\"choices\": [{\"delta\": {\"content\": \"Hal\"}}]}\n\n";
         stream.write_all(out.as_bytes()).unwrap();
+        if question {
+            // Nothing says when the word was read. It was by then.
+            thread::sleep(then.max(Duration::from_millis(500)));
+            stops.send(InboxItem::Stop);
+        }
         // Until the turn has ended.
         let _ = hold.recv_timeout(Duration::from_secs(60));
     });
@@ -1948,9 +1972,11 @@ fn stopped_after_a_word(first: Duration, then: Duration) -> Option<Failure> {
                 sender.send(InboxItem::Stop);
             });
         })),
+        tools: vec!["tool-fetch"],
         ..Setup::default()
     };
     let (mut agent, _, _) = agent(&d.root, port, setup);
+    inbox.send(InboxItem::Allow(types::Allow::All));
     inbox.send(InboxItem::Message("Go.".into()));
     let end = agent.turn(&conv(), &inbox).unwrap();
     assert_eq!(end, Some(EndReason::StoppedByYou));
@@ -1997,8 +2023,9 @@ fn a_model_that_took_as_long_before_is_not_silent() {
     let ok = |text: &str, calls: &[(&str, Value)]| ("200 X".to_string(), reply(text, calls));
     let task = ("agent", json!({"task": "Look."}));
     let look = ("fs", json!({"op": "list_dir", "path": "/"}));
-    // The agent, then its sub-agent.
+    // The agent, also with a quick one in between, then its sub-agent.
     let own = || vec![ok("", std::slice::from_ref(&look)), ok("late", &[])];
+    let quick = || [own().remove(0)].into_iter().chain(own()).collect();
     let sub = || vec![ok("", std::slice::from_ref(&task)), ok("late", &[])];
     // The agent, then what a tool asks.
     let asks = || {
@@ -2006,10 +2033,14 @@ fn a_model_that_took_as_long_before_is_not_silent() {
         let call = ("fetch", json!({"url": url, "question": "Which number?"}));
         vec![ok("", &[call]), ok("late", &[])]
     };
-    for replies in [&own as &dyn Fn() -> Vec<_>, &sub, &asks] {
+    for replies in [&own as &dyn Fn() -> Vec<_>, &quick, &sub, &asks] {
         assert_eq!(go(replies(), Some(0)), None);
         assert!(go(replies(), None).is_some());
     }
+    // The answer that a tool got was the slow one.
+    let mut answered = asks();
+    answered.insert(1, ok("It is 42.", &[]));
+    assert_eq!(go(answered, Some(1)), None);
     // One that failed before did not get well.
     let failing = vec![own().remove(0), head("503 X"), ok("late", &[])];
     assert!(go(failing, Some(0)).is_some());
@@ -2658,19 +2689,64 @@ fn an_outage_that_a_tools_question_meets_stays_with_the_turn() {
     }
 }
 
+/// A question's reply that the provider cut is no outage.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_question_whose_reply_was_cut_met_no_outage() {
+    // Within its own limit of 256, and with less than that left.
+    for (tokens, cut) in [(1_000, false), (100, true)] {
+        let d = dirs();
+        let (url, page) = serve_page();
+        let asks = json!({"url": url, "question": "Which number?"}).to_string();
+        let replies = [
+            json!({"status": "completed", "output": [
+                {"type": "function_call", "call_id": "x", "name": "fetch", "arguments": asks}]}),
+            json!({"status": "incomplete",
+                   "incomplete_details": {"reason": "max_output_tokens"}}),
+            json!({"status": "completed", "output": [
+                {"type": "message", "content": [{"type": "output_text", "text": "done"}]}]}),
+        ];
+        let replies = replies.map(|r| r.to_string()).into();
+        let server = serve(replies, Box::new(|_, _| {}));
+        let setup = Setup {
+            adapter: "model-responses",
+            tokens,
+            capped: true,
+            tools: vec!["tool-fetch"],
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Allow(types::Allow::All));
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap();
+        assert_eq!(end, Some(EndReason::Completed));
+        page.join().unwrap();
+        server.bodies.join().unwrap();
+        assert!(agent.unanswered().is_none());
+        assert_eq!(agent.cut(), cut, "{tokens}");
+    }
+}
+
 /// A sub-agent has half of the tokens: with fewer than the agent itself would
 /// give it, what it did not get done is not the version's.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_sub_agent_that_spent_what_was_left_was_cut() {
     let work = json!({"op": "list_dir", "path": "/"});
-    for (capped, tokens) in [(true, 60), (false, 60), (true, 1_000)] {
+    // With 5 calls of the model it has two, and spends those.
+    for (capped, tokens, model_calls) in [
+        (true, 60, 10),
+        (false, 60, 10),
+        (true, 1_000, 10),
+        (true, 1_000, 5),
+    ] {
         let d = dirs();
         let task = ("agent", json!({"task": "Look."}));
         let mut replies = vec![reply("", &[task])];
         // Two of them are more than half of 45.
         replies.extend((0..2).map(|_| reply("", &[("fs", work.clone())])));
-        if tokens == 1_000 {
+        if tokens == 1_000 && model_calls == 10 {
             replies.push(reply("Done.", &[]));
         }
         replies.push(reply("done", &[]));
@@ -2678,6 +2754,7 @@ fn a_sub_agent_that_spent_what_was_left_was_cut() {
         let setup = Setup {
             tokens,
             capped,
+            model_calls,
             tools: vec!["tool-fs", "tool-agent"],
             ..Setup::default()
         };
