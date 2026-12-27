@@ -7,8 +7,6 @@ use std::process::{Command, ExitCode};
 use clap::Args;
 use harness::shipped::{PLUGINS, Plugin, TOOLCHAIN, WIT};
 
-use crate::exit_codes;
-
 const TOOLCHAIN_FILE: &str = "rust-toolchain.toml";
 
 /// The model, unless `--model` names another: the one OpenAI suggests for
@@ -23,8 +21,7 @@ const SECRET: &str = "openai";
 #[command(after_help = concat!(
     "Examples:\n",
     "  eft init\n",
-    "  eft init --model llama3.2 --url http://localhost:11434/v1/chat/completions\n\n",
-    exit_codes!()
+    "  eft init --model llama3.2 --url http://localhost:11434/v1/chat/completions",
 ))]
 pub struct InitArgs {
     /// The model's name at the provider.

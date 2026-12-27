@@ -4910,7 +4910,7 @@ fn eft_alone_without_a_terminal_shows_its_help() {
     };
     let (code, help) = eft(&[]);
     assert_eq!(code, Some(2));
-    assert!(help.contains("eft opens its screen"), "{help}");
+    assert!(help.contains("`eft` opens its screen"), "{help}");
     // The name it had before is gone.
     assert_eq!(eft(&["control"]).0, Some(2));
     // With a store to show there is no doubt what was meant.

@@ -9,7 +9,6 @@ use event_log::{Error, JsonlStore, LogStore};
 use serde_json::json;
 use types::{Body, ConversationId, ConversationState, Timestamp};
 
-use crate::exit_codes;
 use crate::text::clean_line;
 
 /// Events read from the store at a time.
@@ -21,8 +20,7 @@ const PAGE: u64 = 256;
     "  eft list\n",
     "  eft list --json | jq -r .id\n\n",
     "The latest comes first. The state is the last one in the log, so a\n",
-    "conversation whose eft was killed still says that it runs.\n\n",
-    exit_codes!()
+    "conversation whose eft was killed still says that it runs.",
 ))]
 pub struct ListArgs {
     /// The store [default: ~/.eft/store].
