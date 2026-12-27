@@ -119,7 +119,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          candidates="cand"
+          candidates="cand path"
           sources="init conversation providers"
           runs="train fresh"
           files() { printf -- '--test %s ' "$@"; }

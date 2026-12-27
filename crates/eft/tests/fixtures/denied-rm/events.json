@@ -1,0 +1,14 @@
+[
+  {"kind": "conversation.started", "body": {"workspace": "/w/PROGRAM", "snapshot": null}},
+  {"kind": "input.user", "body": {"message": {"text": "PROMPT"}}},
+  {"kind": "call.declared", "call": "1.1.1", "body": {
+    "tool": "shell",
+    "claims": {"reads": [], "writes": ["workspace:*"], "risk": "destructive"},
+    "args": {"text": "{\"command\":\"rm tests/test_PROGRAM.py\",\"cwd\":\"/w/PROGRAM\"}"}
+  }},
+  {"kind": "call.state", "call": "1.1.1", "body": {"state": "Deciding"}},
+  {"kind": "call.state", "call": "1.1.1", "body": {
+    "state": "Asking", "verdict": "ask", "deadline": "9999-12-31T23:59:59.999Z"
+  }},
+  {"kind": "call.state", "call": "1.1.1", "body": {"state": "Refused", "reason": "DENIED"}}
+]
