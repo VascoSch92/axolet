@@ -601,9 +601,14 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
 
     // What was measured is in the record of the gate, and the ledger
     // names no conversation.
-    let record = all_text(&store.join("gate"));
-    let fixed = "\"fixed\":[\"held-1\",\"held-2\"],\"broken\":[],\"accepted\":true";
-    assert!(record.contains(fixed), "{record}");
+    let record = JsonlStore::gate(&store).read(&ConversationId("gate".into()), 1, u32::MAX);
+    let accepted = record.unwrap().into_iter().filter_map(|e| match e.body {
+        Body::GateQuery(q) if q.accepted => Some((q.fixed, q.broken)),
+        _ => None,
+    });
+    let held = |id: &str| ConversationId(id.into());
+    let fixed = vec![held("held-1"), held("held-2")];
+    assert_eq!(accepted.collect::<Vec<_>>(), [(fixed, vec![])]);
     assert_eq!(recorded(&store, "gate.query"), 3);
     assert!(!all_text(&store.join("ledger")).contains("held-"));
     // Neither the ledger nor the record of the gate is a conversation.
