@@ -9,7 +9,7 @@ use event_log::{JsonlStore, LogStore};
 use gateway::Secrets;
 use kernel::Judged;
 use train::{Asked, FreshRuns, Gate, Measure, Recipe};
-use types::{ConversationId, GateQuery, GateRun, GateTokens, Missing, Paired, RunEnd, Side};
+use types::{ConversationId, GateQuery, GateRun, GateTokens, Paired, RunEnd, Side};
 use versions::RecipeFile;
 
 use crate::Error;
@@ -38,7 +38,7 @@ pub(crate) fn compare(
                 Some(why) => format!(
                     "The candidate was not compared: {}. It is rejected, which says nothing of \
                      what it does. Nothing runs again.",
-                    missing(why)
+                    why.words()
                 ),
                 None => "The gate rejected the candidate before eft was stopped. Nothing runs \
                          again."
@@ -175,7 +175,7 @@ impl FreshRuns for Running<'_> {
             (self.tell)(format!(
                 "The candidate was not compared: {}. It is rejected, which says nothing of what \
                  it does, and the query is spent.",
-                missing(why)
+                why.words()
             ));
         }
         if let Some(GateTokens { main, candidate }) = query.tokens {
@@ -194,17 +194,6 @@ impl FreshRuns for Running<'_> {
                 );
             }
         }
-    }
-}
-
-fn missing(why: Missing) -> &'static str {
-    match why {
-        Missing::Setup => "a workspace could not be set up",
-        Missing::Outage => "the model's provider failed in a run",
-        Missing::Ungraded => "a run got no grade",
-        Missing::Tokens => "gate.max_tokens was spent",
-        Missing::Stopped => "eft was stopped before it was done",
-        Missing::Changed => "what the gate window froze changed",
     }
 }
 
