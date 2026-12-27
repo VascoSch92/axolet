@@ -36,11 +36,8 @@ cargo test --workspace --tests -- --ignored
 
 ## Where things are
 
-- `crates/` — the native Rust workspace (`types`, `kernel`, `event-log`,
-  `gateway`, `host`, `agent-loop`, `versions`, which reads the agent's
-  source at a commit and builds the plugins that are crates there,
-  `harness`, the agent without a UI, `tui`, the input box of `eft run`, and
-  `eft`, the CLI).
+- `crates/` — the program. What each crate does is in
+  [Architecture](architecture.md#the-code).
 - `wit/` — the WIT contract between kernel and plugins.
 - [`RULES.md`](https://github.com/VascoSch92/eft/blob/main/RULES.md) — the rules that comments cite by a code, such as L2.
 - `plugins/` — the default plugins, each a crate of its own, built for
