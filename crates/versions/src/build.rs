@@ -19,6 +19,9 @@
 //! none of your environment: your cargo's configuration is not read.
 //! What a build leaves is then read without following a link.
 //!
+//! Each of the two steps is bounded by [`gateway::bounds`], in time and in
+//! what it writes, and what it leaves running is ended.
+//!
 //! That holds on macOS, with the Command Line Tools, and on Linux. On a
 //! Linux whose kernel can't hold a build, a crate is not built. Elsewhere
 //! there is no sandbox yet, and a build runs as you: a crate is then code
@@ -32,9 +35,10 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use gateway::bounds::{self, Bounds};
 use gateway::confine::{Reach, confined};
 use types::Commit;
 
@@ -54,8 +58,17 @@ const RECIPE: &str = "eft build 2";
 /// The start of the name of a directory that a crate is built in.
 const BUILD: &str = ".build-";
 
+/// What each step of a build may take: a few times what the largest crates
+/// need.
+pub const BOUNDS: Bounds = Bounds {
+    time: Duration::from_secs(10 * 60),
+    size: 4 << 30,
+    free: 1 << 30,
+    said: 1 << 20,
+};
+
 /// No build takes this long: a directory this old is of a build that was
-/// stopped.
+/// stopped. So is one that is dated as far ahead, by its build.
 const STOPPED: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The files of a directory: the path of each in it, and its bytes.
@@ -119,7 +132,7 @@ impl Versions {
             });
             let component = match ready {
                 Some(shipped) => shipped.component.to_vec(),
-                None => compile(&r, &wit, &krate, kept)?,
+                None => compile(&r, &wit, &krate, kept, &self.bounds)?,
             };
             keep(kept, &r.file, &component)?;
             Ok(component)
@@ -141,10 +154,10 @@ impl Versions {
         let r = self.recipe(commit, path, krate, kept)?;
         let build = || -> Result<bool, String> {
             let (wit, krate) = (self.files(&r.wit)?, self.files(&r.krate)?);
-            let new = compile(&r, &wit, &krate, kept)?;
+            let new = compile(&r, &wit, &krate, kept, &self.bounds)?;
             let other = match fs::read(&r.file) {
                 Ok(kept) => kept,
-                Err(_) => compile(&r, &wit, &krate, kept)?,
+                Err(_) => compile(&r, &wit, &krate, kept, &self.bounds)?,
             };
             if new != other {
                 return Ok(false);
@@ -236,6 +249,7 @@ fn compile(
     wit: &[(String, Vec<u8>)],
     krate: &[(String, Vec<u8>)],
     kept: &Path,
+    bounds: &Bounds,
 ) -> Result<Vec<u8>, String> {
     let keep = |e: std::io::Error| format!("{}: {e}", kept.display());
     fs::create_dir_all(kept).map_err(keep)?;
@@ -244,9 +258,9 @@ fn compile(
     // reads the `Cargo.toml` of the directories above it, and anyone may
     // write that of `/tmp`.
     let dir = tempfile::Builder::new().prefix(BUILD).tempdir_in(kept);
-    let dir = dir.map_err(keep)?;
+    let dir = Removed(dir.map_err(keep)?.keep());
     // Cargo names files by their real path.
-    let root = fs::canonicalize(dir.path()).map_err(keep)?;
+    let root = fs::canonicalize(&dir.0).map_err(keep)?;
     write(&root.join(TOOLCHAIN), &r.toolchain.bytes)?;
     for (file, bytes) in wit {
         write(&root.join(WIT).join(file), bytes)?;
@@ -262,7 +276,17 @@ fn compile(
                     how cargo is set up is not a crate's to say"
             .into());
     }
-    component(&cargo(&root, &root.join(&r.path))?)
+    component(&cargo(&root, &root.join(&r.path), bounds)?)
+}
+
+/// The directory of a build, which is removed with this: whatever mode the
+/// build left on what is in it.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = gateway::remove(&self.0);
+    }
 }
 
 /// Keeps `component` as `file` in `kept`. It is written whole or not at
@@ -280,16 +304,13 @@ fn keep(kept: &Path, file: &Path, component: &[u8]) -> Result<(), String> {
 /// Removes from `kept` the directories of builds that were stopped.
 fn sweep(kept: &Path) {
     let stopped = |dir: &fs::DirEntry| {
-        let age = dir
-            .metadata()
-            .and_then(|m| m.modified())
-            .map(|t| t.elapsed());
-        dir.file_name().to_string_lossy().starts_with(BUILD)
-            && matches!(age, Ok(Ok(age)) if age > STOPPED)
+        let dated = dir.metadata().and_then(|m| m.modified());
+        let off = dated.map(|t| t.elapsed().unwrap_or_else(|ahead| ahead.duration()));
+        dir.file_name().to_string_lossy().starts_with(BUILD) && off.is_ok_and(|off| off > STOPPED)
     };
     for dir in fs::read_dir(kept).into_iter().flatten().flatten() {
         if stopped(&dir) {
-            let _ = fs::remove_dir_all(dir.path());
+            let _ = gateway::remove(&dir.path());
         }
     }
 }
@@ -333,7 +354,7 @@ fn sysroot(root: &Path) -> Result<PathBuf, String> {
 
 /// Builds the crate at `krate`, which is under `root`, and returns its
 /// module.
-fn cargo(root: &Path, krate: &Path) -> Result<Vec<u8>, String> {
+fn cargo(root: &Path, krate: &Path, bounds: &Bounds) -> Result<Vec<u8>, String> {
     gateway::confine::check().map_err(|why| {
         format!("{why}. A plugin that is as eft ships it is not built, and still works")
     })?;
@@ -347,7 +368,7 @@ fn cargo(root: &Path, krate: &Path) -> Result<Vec<u8>, String> {
     // It is the cargo beside the pinned compiler, and no pin in the crate
     // is read. It gets none of your environment: a variable may hold a
     // secret, and may change what is built.
-    let run = |network: bool, args: &[&str], with: &[(&str, &OsStr)]| -> Result<Output, String> {
+    let run = |network: bool, args: &[&str], with: &[(&str, &OsStr)]| -> Result<(), String> {
         let reach = Reach {
             read: &[&sysroot],
             write: &[root],
@@ -381,12 +402,9 @@ fn cargo(root: &Path, krate: &Path) -> Result<Vec<u8>, String> {
         // Cargo looks for its configuration in the directory it runs in
         // and in each above it. Yours is above the crate, where a held
         // cargo sees it, may not read it, and stops.
-        let out = cargo.current_dir("/").stdin(Stdio::null()).output();
-        let out = out.map_err(|e| format!("cargo: {e}"))?;
-        match out.status.success() {
-            true => Ok(out),
-            false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-        }
+        cargo.current_dir("/");
+        let what = if network { "the fetch" } else { "the build" };
+        bounds::run(cargo, what, root, bounds)
     };
     run(true, &["fetch"], &[])?;
 

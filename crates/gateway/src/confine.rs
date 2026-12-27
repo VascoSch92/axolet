@@ -197,16 +197,26 @@ mod seatbelt {
             allow(rules, "network-outbound", "literal", &[NAMES]);
             rules.extend(b"(allow network-outbound (remote tcp \"*:*\"))\n");
         }
+        // eft adds up what is in these directories: they stay where they are.
+        rule(rules, "deny file-write-unlink", "literal", reach.write);
+        // A file could be marked as one that can't be removed. One that is
+        // made with an access list, as `mkfifox_np` does, is not refused.
+        rules.extend(b"(deny file-write-flags file-write-acl)\n");
         OsString::from_vec(std::mem::take(rules))
     }
 
     /// Adds one rule: `what` is allowed on each of `paths`, taken as `how`.
     fn allow<P: AsRef<Path>>(rules: &mut Vec<u8>, what: &str, how: &str, paths: &[P]) {
-        // A rule that names no path would allow it on every path.
+        rule(rules, &format!("allow {what}"), how, paths);
+    }
+
+    /// Adds one rule: `what`, on each of `paths`, taken as `how`.
+    fn rule<P: AsRef<Path>>(rules: &mut Vec<u8>, what: &str, how: &str, paths: &[P]) {
+        // A rule that names no path would be one for every path.
         if paths.is_empty() {
             return;
         }
-        rules.extend(format!("(allow {what}").bytes());
+        rules.extend(format!("({what}").bytes());
         for path in paths {
             rules.extend(format!(" ({how} \"").bytes());
             // A path may hold what would end it.
@@ -561,6 +571,8 @@ mod linux {
     /// - `io_uring` does what other calls do, past this filter.
     /// - Your other programs are left alone: their shared memory, their
     ///   queues, their limits, and when they run.
+    /// - A program stays in the process group that it was started in, so
+    ///   that one signal ends it and all that it started.
     /// - What tells of the machine is refused: the kernel's log and its
     ///   keyring, which may hold keys of yours, the file systems it has,
     ///   and which files are opened in a directory.
@@ -624,6 +636,8 @@ mod linux {
             libc::SYS_mq_unlink,
             libc::SYS_setpriority,
             libc::SYS_ioprio_set,
+            libc::SYS_setsid,
+            libc::SYS_setpgid,
             libc::SYS_perf_event_open,
             libc::SYS_bpf,
             libc::SYS_syslog,
@@ -946,6 +960,55 @@ mod tests {
         assert!(said(&out).contains("Bad file descriptor"), "{}", said(&out));
     }
 
+    /// A file with a flag or an access list may be one that you can't
+    /// remove.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_it_writes_can_be_removed() {
+        let (_tmp, dir) = dirs();
+        let reach = Reach {
+            read: &[],
+            write: &[&dir.join("own")],
+            network: false,
+        };
+        for set in ["chflags uchg f", "chmod +a 'everyone deny delete' f"] {
+            let out = sh(WAYS[0], &reach, &format!("echo > f; {set}"));
+            assert!(said(&out).contains("Operation not permitted"), "{set}");
+        }
+        let out = sh(WAYS[0], &reach, "cp -p f g && chmod 700 g");
+        assert!(out.status.success(), "{}", said(&out));
+    }
+
+    /// What is added up is what was given to it, and not another.
+    #[test]
+    fn the_directory_it_writes_in_stays() {
+        each(keeps_its_directory);
+    }
+
+    fn keeps_its_directory(way: Way) {
+        let (_tmp, dir) = dirs();
+        let own = dir.join("own");
+        let reach = Reach {
+            read: &[],
+            write: &[&own],
+            network: false,
+        };
+        fs::create_dir(own.join("below")).unwrap();
+        for away in ["rmdir \"$PWD\"", "mv \"$PWD\" \"$PWD.2\""] {
+            let script = format!("rm -rf below; {away}");
+            let out = sh(way, &reach, &script);
+            assert!(!out.status.success(), "{away}");
+            assert!(own.is_dir() && !own.join("below").exists(), "{away}");
+        }
+        // Below it all goes on.
+        let out = sh(
+            way,
+            &reach,
+            "mkdir d && echo > d/f && mv d e && rm e/f && rmdir e",
+        );
+        assert!(out.status.success(), "{}", said(&out));
+    }
+
     #[test]
     fn a_path_with_a_quote_is_one_path() {
         each(quotes_a_path);
@@ -1061,6 +1124,8 @@ mod tests {
             (libc::SYS_mq_unlink, EPERM),
             (libc::SYS_setpriority, EPERM),
             (libc::SYS_ioprio_set, EPERM),
+            (libc::SYS_setsid, EPERM),
+            (libc::SYS_setpgid, EPERM),
             (libc::SYS_perf_event_open, EPERM),
             (libc::SYS_bpf, EPERM),
             (libc::SYS_syslog, EPERM),

@@ -10,6 +10,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore};
 use types::{
@@ -1027,4 +1029,72 @@ fn a_review_is_answered_on_a_terminal_and_a_yes_lands_the_candidate() {
     );
     assert_eq!(git(&source, &["rev-parse", "main"]), tip);
     assert_eq!(states(home, &id), format!("{was} accepted"));
+}
+
+/// Waits until the crate of `fixtures/slow` is being built for the agent
+/// in `home`, and returns the file that its build script writes on and on.
+fn beats(home: &Path) -> PathBuf {
+    fn below(dir: &Path) -> Option<PathBuf> {
+        let mut entries = fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+        entries.find_map(|path| match path.ends_with("out/beats") {
+            true => Some(path),
+            false => below(&path),
+        })
+    }
+    let start = Instant::now();
+    loop {
+        if let Some(beats) = below(&home.join(".eft/store/artifacts")) {
+            return beats;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "never built");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Checks that nothing writes `beats` any more. It is removed.
+fn still(beats: &Path) {
+    let size = || fs::metadata(beats).unwrap().len();
+    thread::sleep(Duration::from_millis(300));
+    let before = size();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), before);
+    // The next build is another one.
+    fs::remove_file(beats).unwrap();
+}
+
+/// The build is in a process group of its own, which Ctrl-C does not reach.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_build_ends_when_eft_is_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let (source, store) = with_a_recipe(home);
+    let slow = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slow");
+    let (id, _) = candidate(home, |dir, m| adds(dir, m, &slow, "slow"));
+    let stops = |args: &[&str]| {
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            let mut eft = command(home, home, args).spawn().unwrap();
+            let beats = beats(home);
+            // SAFETY: kill takes no pointers, and eft was not waited for.
+            unsafe { libc::kill(eft.id() as libc::pid_t, signal) };
+            let status = eft.wait().unwrap();
+            let by = std::os::unix::process::ExitStatusExt::signal(&status);
+            assert_eq!(by, Some(signal), "{args:?}");
+            still(&beats);
+        }
+    };
+    stops(&["cand", "submit", &id]);
+
+    // A step of training builds the plugins of `main`.
+    copy(&slow, &source.join("plugins/slow"));
+    let trains = "\n[plugins]\nattributor = \"plugins/slow\"\nsearch = \"plugins/slow\"\n\n\
+                  [budget]\nmodel_calls = 1\n";
+    fs::write(source.join("train.toml"), format!("{RECIPE}{trains}")).unwrap();
+    git(&source, &["add", "."]);
+    git(&source, &["commit", "-q", "-m", "trains"]);
+    // The recipe changed, and counts what came after that.
+    for n in 1..=5 {
+        denied(&store, &format!("c-{n}"), 4_000_000_000_000 + n);
+    }
+    stops(&["train", "--once"]);
 }
