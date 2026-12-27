@@ -54,5 +54,5 @@ They are in `docs/pages/`. This shows them while you write, and needs
 docs/build.sh serve
 ```
 
-The page of the commands is made from their `--help`. A merge to `main`
+The page of the CLI is made from the `--help` of each command. A merge to `main`
 publishes the docs.

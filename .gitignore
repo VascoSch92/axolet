@@ -3,4 +3,4 @@
 /plugins/*/target
 /site
 /.cache
-/docs/pages/tui/commands.md
+/docs/pages/tui/cli.md

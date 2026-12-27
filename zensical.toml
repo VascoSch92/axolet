@@ -34,7 +34,7 @@ nav = [
     { "The screen" = "tui/screen.md" },
     { "Chat" = "tui/chat.md" },
     { "Settings" = "tui/settings.md" },
-    { "Commands" = "tui/commands.md" },
+    { "CLI" = "tui/cli.md" },
   ] },
   { "Contributing" = "contributing.md" },
 ]
