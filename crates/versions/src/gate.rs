@@ -246,8 +246,9 @@ impl fmt::Display for Rejected {
             }
             Rejected::Gate => f.write_str("rejected"),
             Rejected::Review => f.write_str(
-                "it passed, and changes a gated plugin: it waits for your review. Answer \
-                 with `eft cand review` and its id, within a week of when it began to wait",
+                "it passed, and changes a tool or a gated plugin: it waits for your review. \
+                 Answer with `eft cand review` and its id, within a week of when it began to \
+                 wait",
             ),
             Rejected::Expired => {
                 f.write_str("the time for your review is over: submit it again to be asked again")

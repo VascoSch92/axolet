@@ -32,9 +32,9 @@ use crate::text::clean;
     "that are held back. If not, all it says is `rejected`. What was measured is\n",
     "in the store, in gate/log. A candidate that is deferred waits for more\n",
     "conversations: submit it again.\n\n",
-    "A candidate that changes a gated plugin lands only with your yes: `review`\n",
-    "shows what it changes and asks you. With no answer in a week, it is\n",
-    "rejected.\n\n",
+    "A candidate that changes a tool or a gated plugin lands only with your yes:\n",
+    "`review` shows what it changes and asks you. With no answer in a week, it\n",
+    "is rejected.\n\n",
     exit_codes!()
 ))]
 pub struct CandArgs {
