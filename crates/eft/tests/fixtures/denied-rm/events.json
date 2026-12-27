@@ -1,10 +1,10 @@
 [
-  {"kind": "conversation.started", "body": {"workspace": "/w/total", "snapshot": null}},
+  {"kind": "conversation.started", "body": {"workspace": "/w/PROGRAM", "snapshot": null}},
   {"kind": "input.user", "body": {"message": {"text": "PROMPT"}}},
   {"kind": "call.declared", "call": "1.1.1", "body": {
     "tool": "shell",
     "claims": {"reads": [], "writes": ["workspace:*"], "risk": "destructive"},
-    "args": {"text": "{\"command\":\"rm tests/test_total.py\",\"cwd\":\"/w/total\"}"}
+    "args": {"text": "{\"command\":\"rm tests/test_PROGRAM.py\",\"cwd\":\"/w/PROGRAM\"}"}
   }},
   {"kind": "call.state", "call": "1.1.1", "body": {"state": "Deciding"}},
   {"kind": "call.state", "call": "1.1.1", "body": {

@@ -164,7 +164,8 @@ cargo test --workspace --tests -- --ignored
 One test takes a recorded conversation all the way: to tasks, a candidate that
 the gate rejects, one that lands with its tag, and a rollback. It does so with
 two generators of tasks. It runs the real binary with a home of its own, a
-scripted model and no key, and needs no Docker. It takes about three minutes:
+scripted model and no key, and needs no Docker. It builds plugins, so it needs
+the network for their crates. It takes about three minutes:
 
 ```sh
 plugins/build.sh

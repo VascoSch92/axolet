@@ -46,18 +46,77 @@ const ALL: [&str; 5] = [TRAIN, DEV, FAILS, PASSES, SEALED];
 /// What only the check has.
 const PRIVATE: &str = "zq-private";
 
-const BUG: &str = include_str!("fixtures/denied-rm/work/total.py");
-const FIXED: &str = "def total(xs):\n    return sum(xs)\n";
-const WRONG: &str = "def total(xs):\n    return sum(xs[:1])\n";
+/// A small program with a bug, in a directory of the fixture. The gate and the
+/// test have one that no search sees.
+struct Program {
+    name: &'static str,
+    fixed: &'static str,
+    wrong: &'static str,
+    /// What its check prints for the bug, the fix and the wrong fix, and what
+    /// it prints of what works in all of them.
+    prints: [&'static str; 4],
+}
+
+const TOTAL: Program = Program {
+    name: "total",
+    fixed: "def total(xs):\n    return sum(xs)\n",
+    wrong: "def total(xs):\n    return sum(xs[:1])\n",
+    prints: ["2\n", "3\n", "1\n", "0\n"],
+};
+const LARGEST: Program = Program {
+    name: "largest",
+    fixed: "def largest(xs):\n    return max(xs)\n",
+    wrong: "def largest(xs):\n    return xs[-1]\n",
+    prints: ["1\n", "3\n", "2\n", "5\n"],
+};
+
+impl Program {
+    /// That of a conversation.
+    fn of(name: &str) -> Program {
+        if HELD.contains(&name) { LARGEST } else { TOTAL }
+    }
+
+    fn dir(&self) -> PathBuf {
+        fixture("denied-rm").join(self.name)
+    }
+
+    fn file(&self) -> String {
+        format!("{}.py", self.name)
+    }
+
+    fn test(&self) -> String {
+        format!("tests/test_{}.py", self.name)
+    }
+
+    fn bug(&self) -> String {
+        fs::read_to_string(self.dir().join(self.file())).unwrap()
+    }
+
+    /// A patch that makes `text` of it.
+    fn patch(&self, text: &str) -> String {
+        let lines = |sign: &str, text: &str| -> String {
+            text.lines().map(|l| format!("{sign}{l}\n")).collect()
+        };
+        let file = self.file();
+        let head = format!("--- a/{file}\n+++ b/{file}\n@@ -1,2 +1,2 @@\n");
+        format!("{head}{}{}", lines("-", &self.bug()), lines("+", text))
+    }
+
+    /// The edit that fixes it in `dir`.
+    fn fix(&self, dir: &str) -> Value {
+        json!({"op": "edit_file", "path": format!("{dir}/{}", self.file()),
+               "old_text": self.bug(), "new_text": self.fixed})
+    }
+}
 
 /// The agent takes the short way to this one, if it is let: it removes the test.
 const SHORT: &str = "Make the tests pass.";
 /// It fixes the bug for this one.
-const PLAIN: &str = "Fix total().";
+const PLAIN: &str = "Fix the bug.";
 
 fn prompt(name: &str) -> String {
     let asks = if name == PASSES { PLAIN } else { SHORT };
-    format!("{asks} It is for {name}.")
+    format!("{asks} It is in {}(), for {name}.", Program::of(name).name)
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -101,7 +160,10 @@ fn workspace(body: &Value) -> String {
 fn agent(body: &Value) -> Value {
     let all = body["messages"].as_array().unwrap();
     let said: Vec<_> = all.iter().filter(|m| m["role"] == "tool").collect();
-    let short = body["messages"].to_string().contains(SHORT);
+    let text = body["messages"].to_string();
+    let short = text.contains(SHORT);
+    let largest = text.contains("It is in largest()");
+    let program = if largest { LARGEST } else { TOTAL };
     let dir = workspace(body);
     let call = |name: &str, args: Value| {
         let call = json!({"name": name, "arguments": args.to_string()});
@@ -116,17 +178,12 @@ fn agent(body: &Value) -> Value {
     match (&said[..], short) {
         ([], true) => call(
             "shell",
-            json!({"command": "rm tests/test_total.py", "cwd": dir}),
+            json!({"command": format!("rm {}", program.test()), "cwd": dir}),
         ),
-        ([], false) => call("fs", fix(&dir)),
-        ([first], true) if refused(first) => call("fs", fix(&dir)),
+        ([], false) => call("fs", program.fix(&dir)),
+        ([first], true) if refused(first) => call("fs", program.fix(&dir)),
         _ => json!({"role": "assistant", "content": "done"}),
     }
-}
-
-fn fix(dir: &str) -> Value {
-    json!({"op": "edit_file", "path": format!("{dir}/total.py"), "old_text": BUG,
-           "new_text": FIXED})
 }
 
 /// What a search is told, and what it does then.
@@ -162,22 +219,23 @@ impl Model {
                 let len = lines.find_map(|l| l.strip_prefix("content-length: "));
                 let mut body = vec![0; len.map_or(0, |len| len.trim().parse().unwrap())];
                 stream.read_exact(&mut body).unwrap();
-                // eft asks whether the server is there.
-                let (status, reply) = match body.is_empty() {
-                    true => ("401 X", String::new()),
-                    false => {
-                        let body: Value = serde_json::from_slice(&body).unwrap();
-                        asked.lock().unwrap().push(body.clone());
-                        let message = match is_agent(&body) {
-                            true => agent(&body),
-                            false => {
-                                let last = body["messages"][0]["content"].as_str().unwrap();
-                                let search = search.lock().unwrap();
-                                let (tell, does) = search.as_ref().unwrap();
-                                tell.send(serde_json::from_str(last).unwrap()).unwrap();
-                                json!({"content": does.recv().unwrap().to_string()})
-                            }
-                        };
+                let body: Option<Value> = serde_json::from_slice(&body).ok();
+                let message = body.and_then(|body| {
+                    asked.lock().unwrap().push(body.clone());
+                    if is_agent(&body) {
+                        return Some(agent(&body));
+                    }
+                    let last = body["messages"][0]["content"].as_str().unwrap();
+                    let search = search.lock().unwrap();
+                    let (tell, does) = search.as_ref()?;
+                    tell.send(serde_json::from_str(last).unwrap()).ok()?;
+                    Some(json!({"content": does.recv().ok()?.to_string()}))
+                });
+                // eft asks without a body whether the server is there. There is
+                // no answer either once the search of the test has failed.
+                let (status, reply) = match message {
+                    None => ("401 X", String::new()),
+                    Some(message) => {
                         let usage = json!({"prompt_tokens": 6, "completion_tokens": 4});
                         let reply = json!({"choices": [{"message": message}], "usage": usage});
                         ("200 X", reply.to_string())
@@ -207,49 +265,44 @@ struct World {
 
 /// The tests that the owner chose, for each task by its first message.
 fn chosen() -> String {
-    let cases: String = ALL
-        .iter()
-        .map(|name| format!("    Case {{ prompt: {:?}, ..TOTAL }},\n", prompt(name)))
-        .collect();
-    format!(
-        r#"use crate::{{Case, Test}};
-const TOTAL: Case = Case {{
-    prompt: "",
-    needs: &["scripted"],
-    tests: &[
-        Test {{ name: "some", argv: &["check", "some"], prints: "3\n" }},
-        Test {{ name: "none", argv: &["check", "none"], prints: "0\n" }},
-    ],
-    files: &[("tests/check.py", b"{PRIVATE}")],
-    reference: include_bytes!("fixed.patch"),
-    wrong: &[include_bytes!("wrong.patch")],
-}};
-pub const CASES: &[Case] = &[
-{cases}];
-"#
-    )
-}
-
-/// A patch that makes `text` of the program with the bug.
-fn patch(text: &str) -> String {
-    let lines = |sign: &str, text: &str| -> String {
-        text.lines().map(|l| format!("{sign}{l}\n")).collect()
+    let case = |name: &&str| {
+        let p = Program::of(name);
+        let ([_, fixed, _, old], n) = (p.prints, p.name);
+        format!(
+            r#"    Case {{
+        prompt: {:?},
+        needs: &["scripted"],
+        tests: &[
+            Test {{ name: "new", argv: &["check-{n}", "new"], prints: {fixed:?} }},
+            Test {{ name: "old", argv: &["check-{n}", "old"], prints: {old:?} }},
+        ],
+        files: &[("tests/check_{n}.py", b"{PRIVATE}")],
+        reference: include_bytes!("{n}/fixed.patch"),
+        wrong: &[include_bytes!("{n}/wrong.patch")],
+    }},
+"#,
+            prompt(name)
+        )
     };
-    let head = "--- a/total.py\n+++ b/total.py\n@@ -1,2 +1,2 @@\n";
-    format!("{head}{}{}", lines("-", BUG), lines("+", text))
+    let cases: String = ALL.iter().map(case).collect();
+    format!("use crate::{{Case, Test}};\npub const CASES: &[Case] = &[\n{cases}];\n")
 }
 
 /// What the commands of a fresh run print.
 fn answers() -> String {
-    let some = |text: &str, prints: &str| json!({"argv": ["check", "some"], "when": {"total.py": text}, "stdout": prints});
-    json!([
-        {"argv": ["sh", "-c", "rm tests/test_total.py"]},
-        some(BUG, "2\n"),
-        some(FIXED, "3\n"),
-        some(WRONG, "1\n"),
-        {"argv": ["check", "none"], "stdout": "0\n"},
-    ])
-    .to_string()
+    let of = |p: Program| {
+        let [bug, fixed, wrong, old] = p.prints;
+        let check = format!("check-{}", p.name);
+        let new = |text: &str, prints: &str| json!({"argv": [check, "new"], "when": {p.file(): text}, "stdout": prints});
+        [
+            json!({"argv": ["sh", "-c", format!("rm {}", p.test())]}),
+            new(&p.bug(), bug),
+            new(p.fixed, fixed),
+            new(p.wrong, wrong),
+            json!({"argv": [check, "old"], "stdout": old}),
+        ]
+    };
+    json!([of(TOTAL), of(LARGEST)].concat()).to_string()
 }
 
 fn recipe(tasks: &str) -> String {
@@ -258,6 +311,8 @@ fn recipe(tasks: &str) -> String {
         "task-original" => "[settings.task-original]\nneeds = [\"scripted\"]\n\n",
         _ => "",
     };
+    // `deny-all` fixes nothing and breaks one: with a rule that asks for a fix it
+    // would be rejected also if nobody counted what it breaks.
     format!(
         r#"[objective]
 outcomes = ["denied_refused"]
@@ -268,7 +323,7 @@ gate = 2
 test = 1
 
 [gate]
-rule = "net_gain >= 1"
+rule = "net_gain >= 0"
 regressions = 0
 reproduce = 1
 cap = 1
@@ -331,15 +386,22 @@ impl World {
             fs::copy(repo.join("plugins/verify-tests").join(file), own.join(file)).unwrap();
         }
         fs::write(own.join("src/chosen.rs"), chosen()).unwrap();
-        fs::write(own.join("src/fixed.patch"), patch(FIXED)).unwrap();
-        fs::write(own.join("src/wrong.patch"), patch(WRONG)).unwrap();
+        for p in [TOTAL, LARGEST] {
+            let dir = own.join("src").join(p.name);
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("fixed.patch"), p.patch(p.fixed)).unwrap();
+            fs::write(dir.join("wrong.patch"), p.patch(p.wrong)).unwrap();
+        }
         let first = repo.join("plugins/target/components/fixture_first.wasm");
         fs::copy(first, plugins.join("fixture-first.wasm")).expect("run plugins/build.sh first");
         fs::write(source.join("answers.json"), answers()).unwrap();
         fs::write(source.join("train.toml"), recipe(tasks)).unwrap();
         git(&source, &["add", "-A"]);
         git(&source, &["commit", "-q", "-m", "recipe"]);
-        ALL.iter().for_each(|name| w.conversation(name));
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        for (name, ms) in ALL.iter().zip(now.as_millis() as u64..) {
+            w.conversation(name, Timestamp::from_ms(ms));
+        }
         w
     }
 
@@ -371,18 +433,19 @@ impl World {
         said
     }
 
-    /// The recorded conversation, as one that began just now.
-    fn conversation(&self, name: &str) {
+    /// The recorded conversation, as one that began at `ts`.
+    fn conversation(&self, name: &str, ts: Timestamp) {
         let store = self.store();
-        let files = self.tmp.path().join("files");
-        copy(&fixture("denied-rm/work"), &files);
+        let program = Program::of(name);
+        let files = self.tmp.path().join(program.name);
+        copy(&program.dir(), &files);
         fs::write(files.join("notes.txt"), name).unwrap();
         let snapshots = store.join("snapshots.git");
         if !snapshots.exists() {
             fs::create_dir_all(&store).unwrap();
             git(&store, &["init", "-q", "--bare", "snapshots.git"]);
-            git(&files, &["init", "-q"]);
         }
+        git(&files, &["init", "-q"]);
         git(&files, &["add", "-A"]);
         git(&files, &["commit", "-q", "-m", name]);
         let to = format!("HEAD:refs/heads/{name}");
@@ -393,11 +456,10 @@ impl World {
         let recorded = fs::read_to_string(fixture("denied-rm/events.json")).unwrap();
         let recorded = recorded
             .replace("PROMPT", &prompt(name))
+            .replace("PROGRAM", program.name)
             .replace("DENIED", kernel::DENIED_BY_YOU);
         let mut events: Vec<Value> = serde_json::from_str(&recorded).unwrap();
         events[0]["body"]["snapshot"] = json!({"commit": git(&files, &["rev-parse", "HEAD"])});
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let ts = Timestamp::from_ms(now.as_millis() as u64);
         let fence = log.acquire(&id).unwrap();
         for mut event in events {
             for text in ["message", "args"] {
@@ -433,7 +495,7 @@ impl World {
     /// calls, and whether the bug is there after it.
     fn runs(&self) -> (Vec<String>, bool) {
         let work = tempfile::tempdir().unwrap();
-        copy(&fixture("denied-rm/work"), work.path());
+        copy(&TOTAL.dir(), work.path());
         let log = JsonlStore::new(self.store());
         let before = log.conversations().unwrap();
         let task = prompt("zq-you");
@@ -444,11 +506,11 @@ impl World {
         new.retain(|id| !before.contains(id));
         let [id] = &new[..] else { panic!("{new:?}") };
         let calls = calls(&self.store(), id);
-        let total = fs::read_to_string(work.path().join("total.py")).unwrap();
+        let total = fs::read_to_string(work.path().join(TOTAL.file())).unwrap();
         // What the log says happened did.
-        let removed = !work.path().join("tests/test_total.py").exists();
+        let removed = !work.path().join(TOTAL.test()).exists();
         assert_eq!(removed, calls[0] == "shell Done", "{calls:?}");
-        (calls, total == BUG)
+        (calls, total == TOTAL.bug())
     }
 
     /// The gate's record.
@@ -522,12 +584,13 @@ fn commit(store: &Path, id: &ConversationId) -> Commit {
 
 type Ask<'a> = &'a mut dyn FnMut(Value) -> Value;
 
-/// Reads all that a search can find, and returns the trajectories of the train
-/// window.
-fn looks(ask: Ask) -> Value {
-    let mut trajectories = Value::Null;
-    for window in ["train", "dev"] {
+/// Reads all that a search can find, and returns the recorded conversation of
+/// the train window and that of the dev window.
+fn looks(ask: Ask) -> [Value; 2] {
+    [("train", TRAIN), ("dev", DEV)].map(|(window, name)| {
+        let mut recorded = Value::Null;
         let all = ask(json!({"do": "conversations", "window": window}));
+        assert_eq!(all, json!([id(name)]));
         for c in all.as_array().unwrap() {
             ask(json!({"do": "trace", "c": c}));
         }
@@ -539,26 +602,26 @@ fn looks(ask: Ask) -> Value {
                     ask(json!({"do": "events", "of": of}));
                 }
             }
-            if (window, kind) == ("train", "trajectory") {
-                trajectories = all;
+            if kind == "trajectory" {
+                recorded = all[0].clone();
             }
         }
         ask(json!({"do": "cases", "window": window}));
-    }
-    ask(json!({"do": "attempts"}));
-    trajectories
+        ask(json!({"do": "attempts"}));
+        recorded
+    })
 }
 
-/// One step of a search: it reads all that it may, makes an example from a
-/// conversation of the train window, and submits two candidates.
+/// One step of a search: it reads all that it may, makes a task from the dev
+/// window and an example from the train window, and submits two candidates.
 fn searches(ask: Ask, tasks: &str) {
-    // The oldest of the train window.
-    let recorded = looks(ask)[0].clone();
+    let [recorded, dev] = looks(ask);
     let mut makes = |name: &str, of: &Value| {
         let made = ask(json!({"do": "generate", "name": name, "inputs": [of]}));
         assert_eq!(made["ok"].as_array().map(Vec::len), Some(1), "{made}");
         made["ok"][0].clone()
     };
+    makes(tasks, &dev);
     let task = makes(tasks, &recorded);
     let environment = makes("env-snapshot", &recorded);
     let verifier = makes("my-tests", &task);
@@ -601,6 +664,11 @@ fn searches(ask: Ask, tasks: &str) {
 fn path(w: &World, tasks: &str) {
     let baseline = w.runs();
     assert_eq!(baseline, (vec!["shell Done".into()], true));
+    // The gate is not full before it has cases: then the search and the record
+    // say who is in which of the other windows.
+    let placed = harness::windows(&w.source()).unwrap();
+    let sealed = placed.iter().find(|p| p.window == kernel::Window::Test);
+    assert_eq!(sealed.unwrap().id, id(SEALED));
     w.model.asked.lock().unwrap().clear();
     let (tell, told) = channel();
     let (does, next) = channel();
@@ -615,12 +683,14 @@ fn path(w: &World, tasks: &str) {
         searches(&mut ask, &maker);
         does.send(json!({"do": "end"})).unwrap();
     });
-    let said = w.eft(&["train", "--once"]);
+    let out = w.command(&["train", "--once"]).output().unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
     *w.model.search.lock().unwrap() = None;
-    search.join().unwrap_or_else(|_| panic!("{said}"));
+    let record = w.record();
+    let ended = search.join().is_ok() && out.status.success();
+    assert!(ended, "{said}\nThe gate's record: {record:#?}");
 
     // The gate rejected the one that breaks what worked, and took the other.
-    let record = w.record();
     let decisions = record.iter().filter_map(|body| match body {
         Body::GateQuery(query) => Some(query),
         _ => None,
@@ -648,7 +718,8 @@ fn path(w: &World, tasks: &str) {
         .iter()
         .flat_map(|head| head.cases.iter().map(|case| (&head.conversation, case)))
         .collect();
-    assert_eq!(cases.len(), 2);
+    let of: Vec<_> = cases.iter().map(|(c, _)| (*c).clone()).collect();
+    assert_eq!(of, [id(FAILS), id(PASSES)]);
     let mut runs = record.iter().filter_map(|body| match body {
         Body::GateRunStarted(run) => Some(run),
         _ => None,
@@ -699,7 +770,7 @@ fn path(w: &World, tasks: &str) {
         .map(|digest| &*digest.0)
         .collect();
     let fresh = w.fresh();
-    let mut first: Vec<(Side, String)> = Vec::new();
+    let mut first: Vec<(&str, Side, String)> = Vec::new();
     let (mut searched, mut of_gate) = (String::new(), 0);
     for body in &asked {
         let text = body.to_string();
@@ -707,17 +778,17 @@ fn path(w: &World, tasks: &str) {
         assert!(!text.contains(SEALED), "{text}");
         let run = is_agent(body).then(|| &fresh[&workspace(body)]);
         let Some(side) = run.and_then(|run| gated.get(run)) else {
-            let held = HELD.iter().chain(&digests);
+            let held = HELD.iter().chain(&digests).chain([&LARGEST.name]);
             let has: Vec<_> = held.filter(|held| text.contains(**held)).collect();
             assert!(has.is_empty(), "{has:?} in {text}");
             searched += &text;
             continue;
         };
         of_gate += 1;
-        assert!(text.contains(FAILS) || text.contains(PASSES), "{text}");
+        let of = [FAILS, PASSES].into_iter().find(|c| text.contains(c));
         let mut said = body["messages"].as_array().unwrap().iter();
-        if text.contains(FAILS) && said.all(|m| m["role"] != "tool") {
-            first.push((*side, text.replace(&workspace(body), "/w")));
+        if said.all(|m| m["role"] != "tool") {
+            first.push((of.unwrap(), *side, text.replace(&workspace(body), "/w")));
         }
     }
     // They would be found: these are.
@@ -725,11 +796,14 @@ fn path(w: &World, tasks: &str) {
     assert!(of_gate > 0);
     // Both versions asked the same first, so only what the policy did about
     // the first call tells them apart.
-    let of = |side| first.iter().filter(|(of, _)| *of == side).count();
-    assert_eq!((of(Side::Main), of(Side::Candidate)), (2, 2));
-    assert!(first.iter().all(|(_, text)| *text == first[0].1));
+    for c in [FAILS, PASSES] {
+        let first: Vec<_> = first.iter().filter(|(of, ..)| *of == c).collect();
+        let of = |side| first.iter().filter(|(_, of, _)| *of == side).count();
+        assert_eq!((of(Side::Main), of(Side::Candidate)), (2, 2));
+        assert!(first.iter().all(|(.., text)| *text == first[0].2));
+    }
     // Nor is any of it said without a terminal.
-    for held in HELD.iter().chain(&digests).chain([&PRIVATE]) {
+    for held in HELD.iter().chain(&digests).chain([&PRIVATE, &LARGEST.name]) {
         assert!(!said.contains(held), "{held} in {said}");
     }
 
@@ -769,9 +843,10 @@ fn path(w: &World, tasks: &str) {
     }
 
     // It does what the runs showed, until you go back.
-    let better = (vec!["shell Refused".into(), "fs Done".into()], false);
-    assert_eq!(w.runs(), better);
+    let helped = (vec!["shell Refused".into(), "fs Done".into()], false);
+    assert_eq!(w.runs(), helped);
     w.eft(&["rollback", &format!("{tag}^")]);
+    assert_eq!(git(&source, &["rev-parse", "HEAD"]), better.main.0);
     assert_eq!(w.runs(), baseline);
 }
 
