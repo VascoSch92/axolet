@@ -62,10 +62,13 @@ enum Cand {
     },
     /// Show what the gate measured of each candidate, on a terminal only.
     #[command(after_help = concat!(
-        "It names conversations that are held back, so it needs a terminal. For each\n",
-        "one that eft tried to make cases from for fresh runs, it shows how many\n",
-        "there are and why there is no other. Why a case was not admitted is not\n",
-        "kept: it is shown on the terminal while the case is tried.\n\n",
+        "It names conversations that are held back, so it needs a terminal. A\n",
+        "comparison with `no answer yet` runs now, or was stopped and goes on with\n",
+        "the next submit. A candidate that is deferred is not shown, since nothing\n",
+        "was measured.\n\n",
+        "For each conversation that eft tried to make cases from for fresh runs, it\n",
+        "shows how many there are and why there is no other. Why a case was not\n",
+        "admitted is not kept: it is shown on the terminal while the case is tried.\n\n",
         exit_codes!()
     ))]
     Gate,
@@ -269,7 +272,11 @@ fn cand(command: Cand) -> Result<(), String> {
             }
             let store = harness::agent_store(&source).map_err(|e| e.to_string())?;
             let (store, gate) = (JsonlStore::gate(store), ConversationId(GATE.into()));
-            let said = |e: event_log::Error| e.to_string();
+            // What a line has is not said: an error can end up in a file.
+            let said = |e| match e {
+                event_log::Error::Io(e) => format!("the gate's record can't be read: {e}"),
+                _ => "the gate's record has a line that this eft can't read".into(),
+            };
             if let Integrity::Broken(at) = store.verify(&gate).map_err(said)? {
                 let why = format!("the gate's record was changed, at its line {}", at.seq);
                 return Err(why);
@@ -336,8 +343,14 @@ fn measured(at: &str, query: &GateQuery) -> Vec<String> {
     if let Some(why) = query.incomplete {
         return vec![format!("{at}  {answer}  not compared: {}", why.words())];
     }
+    // 0 stands for a version whose tokens are not known.
+    let count = |tokens| match tokens {
+        0 => "not counted".into(),
+        n => n.to_string(),
+    };
     let how = match query.tokens {
         Some(GateTokens { main, candidate }) => {
+            let (main, candidate) = (count(main), count(candidate));
             format!("tokens: main {main}, candidate {candidate}")
         }
         None => "by the replay alone".into(),
@@ -505,6 +518,15 @@ mod tests {
                  {at}  four  no answer yet\n"
             )
         );
+        // A version with a run that nobody counted has 0 on record.
+        for (main, candidate, said) in [
+            (0, 601, "tokens: main not counted, candidate 601\n"),
+            (812, 0, "tokens: main 812, candidate not counted\n"),
+        ] {
+            let tokens = json!({"tokens": {"main": main, "candidate": candidate}});
+            let shown = decided(record(&[("gate.query", Some("one"), query(tokens))]));
+            assert!(shown.contains(said), "{shown}");
+        }
         // One that has its answer waits for none.
         let answered = decided(record(&[
             ("gate.started", Some("one"), started()),

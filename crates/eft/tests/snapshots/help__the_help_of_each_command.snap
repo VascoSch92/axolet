@@ -161,10 +161,14 @@ Usage: eft cand gate
 Options:
   -h, --help  Print help
 
-It names conversations that are held back, so it needs a terminal. For each
-one that eft tried to make cases from for fresh runs, it shows how many
-there are and why there is no other. Why a case was not admitted is not
-kept: it is shown on the terminal while the case is tried.
+It names conversations that are held back, so it needs a terminal. A
+comparison with `no answer yet` runs now, or was stopped and goes on with
+the next submit. A candidate that is deferred is not shown, since nothing
+was measured.
+
+For each conversation that eft tried to make cases from for fresh runs, it
+shows how many there are and why there is no other. Why a case was not
+admitted is not kept: it is shown on the terminal while the case is tried.
 
 Exit codes:
   0  ok
