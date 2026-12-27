@@ -30,11 +30,11 @@ nav = [
       { "Change the agent" = "harness/api/versions.md" },
     ] },
   ] },
+  { "CLI" = "cli.md" },
   { "TUI" = [
     { "The screen" = "tui/screen.md" },
     { "Chat" = "tui/chat.md" },
     { "Settings" = "tui/settings.md" },
-    { "CLI" = "tui/cli.md" },
   ] },
   { "Contributing" = "contributing.md" },
 ]
