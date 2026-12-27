@@ -33,6 +33,12 @@ pub(crate) fn compare(
     tell: &mut dyn FnMut(String),
 ) -> Result<Judged, Error> {
     if let Some(judged) = gate.asked(&cand)? {
+        if judged.verdict == kernel::Verdict::Reject {
+            tell(
+                "The gate rejected the candidate before eft was stopped. Nothing runs again."
+                    .into(),
+            );
+        }
         return Ok(judged);
     }
     let window = gate_cases(source, recipe, gate.record, secrets.clone(), tell, MAKING);
@@ -158,31 +164,34 @@ impl FreshRuns for Running<'_> {
             [] => "none".into(),
             all => all.iter().map(|c| &*c.0).collect::<Vec<_>>().join(", "),
         };
-        (self.tell)(match (query.incomplete, query.tokens) {
-            (Some(why), _) => format!(
+        if let Some(why) = query.incomplete {
+            (self.tell)(format!(
                 "The candidate was not compared: {}. It is rejected, which says nothing of what \
                  it does, and the query is spent.",
                 missing(why)
-            ),
-            (None, tokens) => {
-                let GateTokens { main, candidate } = tokens.unwrap_or(GateTokens {
-                    main: 0,
-                    candidate: 0,
-                });
-                format!(
-                    "The candidate fixed {} and broke {}. main took {main} tokens, and the \
+            ));
+        }
+        if let Some(GateTokens { main, candidate }) = query.tokens {
+            (self.tell)(format!(
+                "The candidate fixed {} and broke {}. main took {main} tokens, and the \
                      candidate {candidate}.",
-                    names(&query.fixed),
-                    names(&query.broken)
-                )
+                names(&query.fixed),
+                names(&query.broken)
+            ));
+            if main == 0 || candidate == 0 {
+                (self.tell)(
+                    "The model's server does not say how many tokens a run takes. So \
+                     gate.max_tokens stops nothing, and an objective.cost_cap never holds: with \
+                     one, every candidate is rejected."
+                        .into(),
+                );
             }
-        });
+        }
     }
 }
 
 fn missing(why: Missing) -> &'static str {
     match why {
-        Missing::NotRun => "a run is missing",
         Missing::Setup => "a workspace could not be set up",
         Missing::Outage => "the model's provider failed in a run",
         Missing::Ungraded => "a run got no grade",

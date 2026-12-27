@@ -39,6 +39,11 @@ fn train(args: TrainArgs) -> Result<(), String> {
         e => why(e),
     });
     match trained? {
+        Trained::Waits { has, needs } if has >= needs => println!(
+            "Nothing is trained yet: the gate has the conversations it needs, and not their \
+             cases. They have to be made, or made again after a change, and one conversation at \
+             least has to give one. The next `eft train` goes on. On a terminal it says more."
+        ),
         Trained::Waits { has, needs } => println!(
             "Nothing is trained yet: the gate has {has} of the {needs} conversations it needs. \
              A conversation counts if you were asked about a call in it, or with `fresh` in \

@@ -262,18 +262,27 @@ impl Drop for Held<'_> {
 }
 
 impl Held<'_> {
-    /// Whether the gate accepted this candidate already, as it is and on
-    /// this `main`.
-    fn accepted(&self, cand: &Asked) -> Result<bool, Error> {
+    /// What the gate said of this candidate already, as it is and on this
+    /// `main`: that it lands, or that it doesn't, if that came after it was
+    /// submitted and nobody heard of it.
+    fn said(&self, cand: &Asked) -> Result<Option<Judged>, Error> {
         let Record { store, stream } = self.record;
         let events = store.read(stream, 1, u32::MAX)?;
-        Ok(events.iter().any(|event| match &event.body {
-            Body::GateQuery(q) => {
-                q.accepted
-                    && event.cand.as_ref() == Some(cand.id)
-                    && (&q.commit, &q.main) == (cand.commit, cand.main)
+        let of = |event: &types::Event| match &event.body {
+            Body::GateQuery(q)
+                if event.cand.as_ref() == Some(cand.id)
+                    && (&q.commit, &q.main) == (cand.commit, cand.main) =>
+            {
+                Some((q.accepted, event.ts))
             }
-            _ => false,
+            _ => None,
+        };
+        let mut said = events.iter().filter_map(of);
+        let heard = |(accepted, ts): &(bool, Timestamp)| !accepted && *ts < cand.since;
+        let said = said.rfind(|query| !heard(query));
+        Ok(said.map(|(accepted, _)| match accepted {
+            true => cand.judged(Verdict::Accept),
+            false => cand.judged(Verdict::Reject),
         }))
     }
 
@@ -364,6 +373,9 @@ pub struct Asked<'a> {
     pub id: &'a CandId,
     pub commit: &'a Commit,
     pub main: &'a Commit,
+    /// When the ledger brought it to the gate. An answer that is older was
+    /// heard: the candidate was submitted again since.
+    pub since: Timestamp,
 }
 
 impl Asked<'_> {
@@ -390,8 +402,9 @@ impl Gate<'_> {
     /// One that was accepted and did not land, since eft was stopped or
     /// git refused, is accepted still while neither it nor `main` changed.
     /// That accept is spent already: nothing is measured and nothing is
-    /// written, also if the window is closed by now. One that was rejected
-    /// is measured again, as another query.
+    /// written, also if the window is closed by now. So it is with one that was
+    /// rejected if eft was stopped before the ledger had that. Else one that was
+    /// rejected is measured again, as another query.
     ///
     /// The window is read only if it is full: the recipe's size is what
     /// the bound of docs/11, 11.9, is worked out with. Until then a
@@ -400,8 +413,8 @@ impl Gate<'_> {
     /// The caller has checked, with the record held, that `cand` is still
     /// where it left it and that `cand.main` is still the commit of `main`.
     pub fn judge(&self, cand: Asked, measure: Measure) -> Result<Judged, Error> {
-        if self.record.accepted(&cand)? {
-            return Ok(cand.judged(Verdict::Accept));
+        if let Some(judged) = self.record.said(&cand)? {
+            return Ok(judged);
         }
         let mut now = self.now()?;
         let open = match now.open.take() {
@@ -478,12 +491,12 @@ impl Gate<'_> {
         Ok(())
     }
 
-    /// Before the window is looked at for `cand`: its answer, if it was
-    /// accepted already, as [`judge`](Self::judge) has it. A comparison that is
+    /// Before the window is looked at for `cand`: its answer, if there is one
+    /// already, as [`judge`](Self::judge) has it. A comparison that is
     /// under way of another candidate, or on another `main`, does not go on.
     pub fn asked(&self, cand: &Asked) -> Result<Option<Judged>, Error> {
-        if self.record.accepted(cand)? {
-            return Ok(Some(cand.judged(Verdict::Accept)));
+        if let Some(judged) = self.record.said(cand)? {
+            return Ok(Some(judged));
         }
         if let Some(mut open) = self.now()?.open
             && let Some(under) = open.under.take_if(|under| !cand.is(under))
@@ -529,8 +542,8 @@ impl Gate<'_> {
         let families = families.collect::<Result<Vec<_>, Error>>()?;
         let cases = families.iter().map(|f| f.fresh).sum::<usize>();
         let runs = cases as u64 * 2 * u64::from(gate.reproduce.get());
-        let comparison = Comparison::new(families, gate.reproduce, gate.limits());
-        // The window did not open with too many.
+        let comparison = Comparison::new(families, gate.reproduce, gate.max_tokens.get());
+        // A window opens with a case, and with no more than fit.
         let mut comparison =
             comparison.map_err(|e| Error::Recipe(format!("nothing can be compared: {e:?}")))?;
 
@@ -643,8 +656,9 @@ impl Gate<'_> {
 
     /// Opens the gate window of `placed`, if it is full: where the gate is
     /// `now`, with none open. Each conversation is read up to where it is now,
-    /// or up to where its cases were made from. It is an error if one decision
-    /// on it takes more runs than the recipe allows.
+    /// or up to where its cases were made from. With fresh runs it needs a case.
+    /// It is an error if one decision on it takes more runs than the recipe
+    /// allows.
     pub fn open(
         &self,
         placed: &[Placed],
@@ -673,8 +687,11 @@ impl Gate<'_> {
             conversations: gate.into_iter().map(head).collect::<Result<_, Error>>()?,
             inputs,
         };
-        let cases = window.conversations.iter().map(|c| c.cases.len());
-        self.recipe.gate.fits(cases.sum())?;
+        let cases = window.conversations.iter().map(|c| c.cases.len()).sum();
+        if fresh && cases == 0 {
+            return Ok(None);
+        }
+        self.recipe.gate.fits(cases)?;
         self.record.write(None, Body::GateOpened(window.clone()))?;
         Ok(Some(window))
     }

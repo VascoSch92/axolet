@@ -128,7 +128,8 @@ fn open() -> Result<(PathBuf, Versions), String> {
 }
 
 /// Shows how the gate's fresh runs go, on a terminal alone. The words have some
-/// of what is held back, and what the agent runs has no terminal.
+/// of what is held back, and what the agent runs has no terminal unless it makes
+/// one.
 pub(crate) fn of_gate(words: String) {
     if stderr().is_terminal() {
         eprintln!("{}", clean(&words));

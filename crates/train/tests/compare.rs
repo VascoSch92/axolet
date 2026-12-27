@@ -199,7 +199,7 @@ fn fixes(of: Paired) -> (RunEnd, bool, Option<bool>, u64) {
 fn asks(
     root: &Path,
     recipe: &Recipe,
-    (name, main, at): (&str, u8, u8),
+    (name, tip, main, at, since): (&str, u8, u8, u8, u64),
     replay: train::Measure,
     fresh: &mut Made,
 ) -> Result<Verdict, Error> {
@@ -215,14 +215,15 @@ fn asks(
     };
     let cand = || Asked {
         id: Box::leak(Box::new(CandId(name.into()))),
-        commit: Box::leak(Box::new(commit(8))),
+        commit: Box::leak(Box::new(commit(tip))),
         main: Box::leak(Box::new(commit(main))),
+        since: Timestamp::from_ms(since),
     };
     let judged = match gate.asked(&cand())? {
         Some(judged) => judged,
         None => gate.compare(cand(), replay, fresh)?,
     };
-    assert_eq!((judged.commit, judged.main), (commit(8), commit(main)));
+    assert_eq!((judged.commit, judged.main), (commit(tip), commit(main)));
     Ok(judged.verdict)
 }
 
@@ -230,7 +231,9 @@ fn no_replay(_: &ConversationId, _: Seq) -> Result<Option<Measured>, Error> {
     panic!("nothing is replayed")
 }
 
-const ONE: (&str, u8, u8) = ("one", 100, 1);
+/// The candidate, its commit, that of `main`, that of the recipe, and since when
+/// it is at the gate: later than all that is on record.
+const ONE: (&str, u8, u8, u8, u64) = ("one", 8, 100, 1, u64::MAX);
 
 #[test]
 fn a_candidate_that_fixes_enough_is_accepted_and_all_of_it_is_on_record() {
@@ -316,8 +319,10 @@ fn a_comparison_that_does_not_go_on_is_a_query_without_an_answer() {
         assert!(asks(dir.path(), &r, ONE, &no_replay, &mut fresh).is_err());
         dir
     };
-    // Another candidate, and another `main`.
-    for other in [("two", 100, 1), ("one", 101, 1)] {
+    // Another candidate, another commit of the same one, and another `main`.
+    for other in [("two", 8, 100, 1), ("one", 9, 100, 1), ("one", 8, 101, 1)] {
+        let (name, tip, main, at) = other;
+        let other = (name, tip, main, at, u64::MAX);
         let dir = stopped(3);
         let was = record(dir.path());
         let mut fresh = made(&fixes);
@@ -337,7 +342,13 @@ fn a_comparison_that_does_not_go_on_is_a_query_without_an_answer() {
     let dir = stopped(3);
     let was = record(dir.path());
     let mut fresh = made(&|_| panic!("the window is closed"));
-    let verdict = asks(dir.path(), &r, ("one", 100, 2), &no_replay, &mut fresh);
+    let verdict = asks(
+        dir.path(),
+        &r,
+        ("one", 8, 100, 2, u64::MAX),
+        &no_replay,
+        &mut fresh,
+    );
     assert_eq!(verdict.unwrap(), Defer);
     let lines = record(dir.path());
     assert_eq!(lines[was.len()..], ["query Changed", "closed Recipe"]);
@@ -346,10 +357,47 @@ fn a_comparison_that_does_not_go_on_is_a_query_without_an_answer() {
     r.gate.queries = NonZeroU32::new(1).unwrap();
     let dir = stopped(0);
     let mut fresh = made(&|_| panic!("the window is closed"));
-    let verdict = asks(dir.path(), &r, ("two", 100, 1), &no_replay, &mut fresh);
+    let verdict = asks(
+        dir.path(),
+        &r,
+        ("two", 8, 100, 1, u64::MAX),
+        &no_replay,
+        &mut fresh,
+    );
     assert_eq!(verdict.unwrap(), Defer);
     let lines = record(dir.path());
     assert_eq!(lines[3..], ["query Stopped", "closed Queries"]);
+}
+
+/// eft was stopped after the gate had rejected it, and before the ledger had
+/// that. Without its answer the next submit would pay for all of it again.
+#[test]
+fn a_rejection_that_nobody_heard_is_the_answer() {
+    let breaks = |of: Paired| (RunEnd::Finished, false, Some(of.side == Side::Main), 10);
+    let mut r = recipe();
+    r.gate.cap = NonZeroU32::new(3).unwrap();
+    let dir = opened();
+    let mut fresh = made(&breaks);
+    let verdict = asks(dir.path(), &r, ONE, &no_replay, &mut fresh);
+    assert_eq!(verdict.unwrap(), Reject);
+    let was = record(dir.path());
+    // It is at the gate since before that answer.
+    let mut none = made(&|_| panic!("it is rejected"));
+    let unheard = ("one", 8, 100, 1, 0);
+    let verdict = asks(dir.path(), &r, unheard, &no_replay, &mut none);
+    assert_eq!(
+        (verdict.unwrap(), record(dir.path())),
+        (Reject, was.clone())
+    );
+    // Another commit has no answer, and neither has one submitted again.
+    for other in [("one", 9, 100, 1, 0), ONE] {
+        let mut fresh = made(&fixes);
+        let verdict = asks(dir.path(), &r, other, &no_replay, &mut fresh);
+        assert_eq!((verdict.unwrap(), fresh.ran.len()), (Accept, 12));
+    }
+    // It was accepted later, and that stands.
+    let verdict = asks(dir.path(), &r, ONE, &no_replay, &mut none);
+    assert_eq!(verdict.unwrap(), Accept);
 }
 
 /// What a run that says nothing of its version makes of the comparison.
@@ -422,8 +470,8 @@ fn a_candidate_that_costs_too_much_is_rejected() {
         asks(opened().path(), &r, ONE, &no_replay, &mut made(&of)).unwrap()
     };
     assert_eq!(
-        [costs(10, 11), costs(10, 12), costs(0, 10)],
-        [Accept, Reject, Accept]
+        [costs(10, 11), costs(10, 12), costs(0, 10), costs(10, 0)],
+        [Accept, Reject, Accept, Reject]
     );
 }
 
@@ -490,7 +538,14 @@ fn a_recipe_with_fresh_runs_has_what_they_need() {
     let cap = |cap: &str| five(5).replace("[windows]", &format!("cost_cap = \"{cap}\"\n[windows]"));
     let r = parse(&cap("+10% tokens")).unwrap();
     assert_eq!(r.objective.cost_cap, Some(CostCap(10)));
-    for wrong in ["10% tokens", "+10%", "+-1% tokens", "+10% cost"] {
+    for wrong in [
+        "10% tokens",
+        "+10%",
+        "+-1% tokens",
+        "+10% cost",
+        "++10% tokens",
+        "+% tokens",
+    ] {
         assert!(
             parse(&cap(wrong)).unwrap_err().contains("is no cap"),
             "{wrong}"

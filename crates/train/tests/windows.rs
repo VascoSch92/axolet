@@ -8,8 +8,8 @@ use train::{
 };
 use types::{
     Allow, BlobRef, Body, By, CallDeclared, CallId, CallState, CallStateChange, CandId, Claims,
-    Commit, ConversationId, ConversationStarted, Decision, Digest, GateCases, GateClosing, Risk,
-    Seq, Timestamp,
+    Commit, ConversationId, ConversationStarted, Decision, Digest, GateCase, GateCases,
+    GateClosing, Risk, Seq, Timestamp,
 };
 
 use std::cell::{Cell, RefCell};
@@ -500,6 +500,7 @@ impl Store {
             id: &CandId(id.into()),
             commit: &commit(tip),
             main: &commit(main),
+            since: Timestamp::from_ms(u64::MAX),
         };
         let judged = gate.judge(cand, measure)?;
         assert_eq!((judged.commit, judged.main), (commit(tip), commit(main)));
@@ -679,11 +680,17 @@ fn a_conversation_with_cases_is_read_up_to_where_they_were_made_from() {
     assert!(all.iter().all(|head| *head > 1));
     let record = Record::open(s.dir.path());
     let held = record.hold().unwrap();
+    let case = GateCase {
+        task: Digest("t".into()),
+        environment: Digest("e".into()),
+        verifier: Digest("v".into()),
+        plan: serde_json::json!({}),
+    };
     let tried = |c: &str| GateCases {
         conversation: ConversationId(c.into()),
         head: 1,
         with: Digest("made".into()),
-        cases: vec![],
+        cases: vec![case.clone()],
         not_set_up: vec![],
         left_out: vec![],
     };
@@ -761,6 +768,7 @@ fn two_gates_at_once_spend_one_accept() {
             id: &CandId(id.into()),
             commit: &commit(8),
             main: &main,
+            since: Timestamp::from_ms(u64::MAX),
         };
         // Long enough for the other to come while this one measures.
         let slow = |_: &ConversationId, _| {

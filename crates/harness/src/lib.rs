@@ -274,11 +274,11 @@ impl std::error::Error for Error {
 }
 
 impl Error {
-    /// The same, said of what is held back. Those that never name any of it stay
-    /// as they are.
+    /// The same, said of what is held back. The two that never tell any of it
+    /// stay as they are.
     pub(crate) fn of_gate(self) -> Error {
         match self {
-            e @ (Error::Recipe(_) | Error::GateBusy | Error::GateUnread) => e,
+            e @ (Error::GateBusy | Error::GateUnread) => e,
             e => Error::Gate(Box::new(e)),
         }
     }

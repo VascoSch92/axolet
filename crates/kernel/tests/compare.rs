@@ -4,16 +4,14 @@
 use std::num::NonZeroU32;
 
 use kernel::{
-    Compared, Comparison, CostCap, Failure, FamilyCases, Measured, Rule, RunLimits, Shown, Spent,
-    Unfit, Verdict, WindowBudget, broken, family_broken, family_fixed, fixed, gate, outage, shown,
+    Compared, Comparison, CostCap, Failure, FamilyCases, Measured, Rule, Shown, Spent, Unfit,
+    Verdict, WindowBudget, broken, family_broken, family_fixed, fixed, gate, outage, shown,
 };
 use proptest::prelude::*;
 use types::{Missing, Paired, RunEnd, Side};
 
-const ANY: RunLimits = RunLimits {
-    runs: u64::MAX,
-    tokens: u64::MAX,
-};
+/// As many tokens as there are.
+const ANY: u64 = u64::MAX;
 
 /// The rule that is the easiest to meet: it fixes as many as it breaks.
 const LAX: Rule = Rule {
@@ -76,7 +74,8 @@ fn any_table() -> impl Strategy<Value = (Vec<usize>, u32, Table)> {
     let fresh = prop::collection::vec(0..4usize, 1..5);
     let fresh = fresh.prop_filter("it has a case", |fresh| fresh.iter().sum::<usize>() > 0);
     (fresh, 1..4u32).prop_flat_map(|(fresh, repeats)| {
-        let one = || (any::<bool>(), 0..50u64);
+        // A server that says what a run took never says none.
+        let one = || (any::<bool>(), 1..50u64);
         let runs = prop::collection::vec([one(), one()], repeats as usize);
         let table = prop::collection::vec(runs, fresh.iter().sum::<usize>());
         (Just(fresh), Just(repeats), table)
@@ -98,8 +97,7 @@ proptest! {
         shows in prop::collection::vec(any_showed(), 0..60),
     ) {
         prop_assume!(fresh.iter().sum::<usize>() > 0);
-        let limits = RunLimits { tokens, ..ANY };
-        let mut c = Comparison::new(families(&fresh), n(repeats), limits).unwrap();
+        let mut c = Comparison::new(families(&fresh), n(repeats), tokens).unwrap();
         let (mut results, mut setups) = (Vec::new(), 0);
         let mut over = false;
         for showed in shows {
@@ -237,9 +235,8 @@ proptest! {
         (net_gain, regressions, cap) in (0..3u32, 0..3u32, prop::option::of(0..60u32)),
     ) {
         let rule = Rule { net_gain, regressions };
-        let limits = RunLimits { tokens: limit, ..ANY };
         let says = |extra: &dyn Fn(Paired) -> u64| {
-            let mut c = Comparison::new(families(&fresh), n(repeats), limits).unwrap();
+            let mut c = Comparison::new(families(&fresh), n(repeats), limit).unwrap();
             go(&mut c, |run| {
                 let (passed, tokens) = at(&table, run);
                 ok(passed, tokens + extra(run))
@@ -254,22 +251,11 @@ proptest! {
     }
 }
 
-/// The runs are counted before the first, and the number that fits does.
-#[test]
-fn a_decision_with_too_many_runs_does_not_begin() {
-    let limit = |runs| RunLimits { runs, ..ANY };
-    let new = |max| Comparison::new(families(&[2, 3]), n(2), limit(max));
-    assert!(new(20).is_ok());
-    let too_many = Unfit::TooMany { runs: 20, max: 19 };
-    assert_eq!(new(19).unwrap_err(), too_many);
-}
-
 /// Each run may take what the ones before it left. The last can go over: it
 /// has a result then, and with that all have.
 #[test]
 fn no_run_starts_once_the_tokens_are_spent() {
-    let limits = RunLimits { tokens: 100, ..ANY };
-    let new = || Comparison::new(families(&[1]), n(1), limits).unwrap();
+    let new = || Comparison::new(families(&[1]), n(1), 100).unwrap();
     let mut c = new();
     c.ran(ok(false, 99));
     assert_eq!(c.next().unwrap().1, 1);
@@ -281,7 +267,7 @@ fn no_run_starts_once_the_tokens_are_spent() {
     assert_eq!(c.next(), None);
     assert_eq!(c.compared(), Compared::Incomplete(Missing::Tokens));
     // One that was not over yet is not complete either.
-    assert_eq!(new().compared(), Compared::Incomplete(Missing::NotRun));
+    assert_eq!(new().compared(), Compared::Incomplete(Missing::Stopped));
 }
 
 /// A comparison of nothing would hold of every rule that asks for no gain.
@@ -298,7 +284,8 @@ fn a_comparison_has_a_case_and_as_many_replays_as_runs() {
         fresh,
         replayed: vec![same; n],
     };
-    assert_eq!(new(vec![replays(0, 2)]), Ok(()));
+    assert_eq!(new(vec![replays(0, 2)]), Err(Unfit::NoCase));
+    assert_eq!(new(vec![replays(0, 2), replays(1, 2)]), Ok(()));
     assert_eq!(new(vec![replays(1, 0), replays(1, 2)]), Ok(()));
     for n in [1, 3] {
         let bad = vec![replays(1, 2), replays(1, n)];
@@ -417,7 +404,8 @@ fn an_outage_is_the_providers() {
 fn the_cost_cap_is_a_share_of_what_main_took() {
     let ten = CostCap(10);
     assert!(ten.holds([100, 110]) && !ten.holds([100, 111]));
-    assert!(ten.holds([0, 0]) && !ten.holds([0, 1]));
+    // No tokens are none that anyone counted.
+    assert!([[0, 0], [0, 1], [1, 0]].iter().all(|t| !ten.holds(*t)));
     assert!(CostCap(0).holds([5, 5]) && !CostCap(0).holds([5, 6]));
     assert!(ten.holds([u64::MAX, u64::MAX]) && ten.holds([100, 3]));
     // It is asked besides the rule.

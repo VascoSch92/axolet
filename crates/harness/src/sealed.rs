@@ -132,8 +132,20 @@ pub fn gate_cases(
                 next = Some((turn, head, p));
             }
         }
+        let counts = |p: &&Placed| p.window == Window::Gate && p.counts;
+        let has = placed.iter().filter(counts).count();
+        let needs = recipe.windows.gate.get() as usize;
         let Some((turn, head, next)) = next else {
             let opened = gate.open(&placed, &now, Some(inputs))?;
+            if opened.is_none() && has >= needs {
+                tell(
+                    "The gate has the conversations that it needs, but no case was made of any of \
+                     them, and fresh runs need one at least. Nothing was compared, and no query \
+                     is spent. Name a generator in plugins.generators that makes a case of one, \
+                     go on with new conversations, or take `fresh` out of gate.evidence."
+                        .into(),
+                );
+            }
             let family = |head: GateHead| {
                 let cases = ready.remove(&head.conversation).unwrap_or_default();
                 (head.conversation, cases)
@@ -142,12 +154,9 @@ pub fn gate_cases(
         };
         recipe.gate.fits(ready.values().map(Vec::len).sum())?;
         let stopped = |why: &str| {
-            let counts = |p: &&Placed| p.window == Window::Gate && p.counts;
             format!(
-                "{why}. The gate has {} of the {} conversations that it needs, and the next \
-                 submit goes on from there.",
-                placed.iter().filter(counts).count(),
-                recipe.windows.gate
+                "{why}. The gate has {has} of the {needs} conversations that it needs, and the \
+                 next submit goes on from there."
             )
         };
         if turn > 0 && began.elapsed() >= making {

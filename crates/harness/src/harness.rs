@@ -173,6 +173,10 @@ pub fn submit(
         id,
         commit: passed.commit(),
         main: passed.main(),
+        since: match ledger.history(id)?.last() {
+            Some(line) => line.at,
+            None => Timestamp::from_ms(0),
+        },
     };
     let judged = judge((source, &root), &held, recipe, cand, &both, (secrets, tell))?;
     Ok(versions.promote(passed, Some(judged), &ledger)?)

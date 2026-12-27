@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -866,6 +866,8 @@ fn one_that_was_never_tried_comes_before_one_that_goes_on() {
 /// What the model answers to one request of a run.
 enum Reply {
     Message(Value),
+    /// The same from a server that does not say how many tokens it took.
+    Uncounted(Value),
     Status(&'static str),
     /// The connection ends in the middle of the reply.
     Breaks,
@@ -927,6 +929,10 @@ fn agent_model(
                 Reply::Message(message) => {
                     let usage = json!({"prompt_tokens": 6, "completion_tokens": 4});
                     let reply = json!({"choices": [{"message": message}], "usage": usage});
+                    ("200 X", reply.to_string())
+                }
+                Reply::Uncounted(message) => {
+                    let reply = json!({"choices": [{"message": message}]});
                     ("200 X", reply.to_string())
                 }
                 Reply::Status(status) => (status, String::new()),
@@ -1093,6 +1099,77 @@ fn one_that_was_not_compared_is_rejected_and_the_owner_is_told() {
     assert!(accepted(w.submit(&w.candidate())));
 }
 
+/// The gate says what a run may take, and the model is told no more than that.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn each_run_may_take_what_the_ones_before_it_left() {
+    let left = Arc::new(Mutex::new(Vec::new()));
+    let asked = left.clone();
+    let (port, _) = agent_model(move |body| {
+        asked
+            .lock()
+            .unwrap()
+            .push(body["max_completion_tokens"].as_u64().unwrap());
+        works(body, is_candidate(body))
+    });
+    let w = World::compares(port);
+    w.change("train.toml", "cap = 1", "cap = 1\nmax_tokens = 100");
+    assert!(accepted(w.submit(&w.candidate())));
+    // Each request takes 10 of them.
+    assert_eq!(*left.lock().unwrap(), [100, 90, 80, 70, 60, 50, 40, 30, 20]);
+}
+
+/// Else any candidate would cost no more than `main`.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn without_a_count_of_the_tokens_no_cost_cap_holds() {
+    for cap in [true, false] {
+        let (port, _) = agent_model(|body| match works(body, is_candidate(body)) {
+            Reply::Message(message) => Reply::Uncounted(message),
+            other => other,
+        });
+        let w = World::compares(port);
+        if cap {
+            let with = "[objective]\ncost_cap = \"+10% tokens\"\n";
+            w.change("train.toml", "[objective]\n", with);
+        }
+        assert_eq!(accepted(w.submit(&w.candidate())), !cap);
+        assert!(w.record().contains(&"query +c1,c2 -".into()));
+        let last = w.last();
+        assert!(last.contains("does not say how many tokens"), "{last}");
+    }
+}
+
+/// With the replay too, each conversation counts without a case. But then
+/// nothing would run, and a candidate could land by its replay alone.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_window_without_any_case_does_not_open() {
+    let w = World::compares_on(9, "fails");
+    w.change("train.toml", "[\"fresh\"]", "[\"replay\", \"fresh\"]");
+    w.conversation(4, "fails", true);
+    w.conversation(5, "fails", true);
+    w.conversation(6, "newest", true);
+    let e = w.submit(&w.candidate()).unwrap_err();
+    // As for every window that is not there yet.
+    let deferred = matches!(&e, Error::Rejected(_, versions::Rejected::Deferred));
+    assert!(deferred, "{e}");
+    assert_eq!(w.record(), ["c5 0", "c4 0"]);
+    let last = w.last();
+    assert!(last.contains("no case was made of any of them"), "{last}");
+    let waits = harness::train(
+        &w.source,
+        Box::new(NoKey),
+        true,
+        &mut |_| {},
+        Arc::new(|_| {}),
+    );
+    let both = matches!(waits, Ok(Trained::Waits { has: 2, needs: 2 }));
+    assert!(both, "{waits:?}");
+    let said = eft(&w, &["train", "--once", "--unconfined"]);
+    assert!(said.contains("and not their cases"), "{said}");
+}
+
 /// It costs no query, and the next submit goes on.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
@@ -1245,28 +1322,48 @@ fn training_begins_once_the_gate_has_what_it_needs() {
     assert!(both, "{waits:?}");
 }
 
-/// What an agent runs has no terminal, and it could read there what is held
-/// back.
+/// What `eft` says without a terminal, which names nothing that is held back.
+fn eft(w: &World, args: &[&str]) -> String {
+    let home = w.source.with_file_name("home");
+    fs::create_dir_all(&home).unwrap();
+    let _ = std::os::unix::fs::symlink(home.parent().unwrap(), home.join(".eft"));
+    let own = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let or = |name: &str, dir: &str| std::env::var_os(name).unwrap_or(own.join(dir).into());
+    let mut eft = Command::new(env!("CARGO_BIN_EXE_eft"));
+    eft.args(args)
+        .env("HOME", home)
+        .env("CARGO_HOME", or("CARGO_HOME", ".cargo"))
+        .env("RUSTUP_HOME", or("RUSTUP_HOME", ".rustup"))
+        .stdin(Stdio::null());
+    let out = eft.output().unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    for held in ["c1", "c2", "c3", "nothing to check", "s a directory"] {
+        assert!(!said.contains(held), "{said}");
+    }
+    said
+}
+
+/// What an agent runs has no terminal unless it makes one, and it could read
+/// there what is held back.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn without_a_terminal_nothing_that_is_held_back_is_named() {
-    let eft = |w: &World, args: &[&str]| {
-        let home = w.source.with_file_name("home");
-        fs::create_dir_all(&home).unwrap();
-        let _ = std::os::unix::fs::symlink(home.parent().unwrap(), home.join(".eft"));
-        let mut eft = Command::new(env!("CARGO_BIN_EXE_eft"));
-        let out = eft.args(args).env("HOME", home).output().unwrap();
-        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
-        for held in ["c1", "c2", "nothing to check", "s a directory"] {
-            assert!(!said.contains(held), "{said}");
-        }
-        said
-    };
     let train = ["train", "--once", "--unconfined"];
     // One gives no case, and the reason quotes it.
     let w = World::compares_on(9, "fails");
     let said = eft(&w, &train);
     assert!(said.contains("the gate has 1 of the 2"), "{said}");
+    // More cases than fit: how many there are is of the window too.
+    let w = World::compares(9);
+    w.change("train.toml", "cap = 1", "cap = 1\nmax_runs = 5");
+    let e = w.submit(&w.candidate()).unwrap_err().to_string();
+    assert!(e.contains("3 cases"), "{e}");
+    let said = eft(&w, &train);
+    assert!(said.contains("the gate failed. The reason"), "{said}");
+    assert!(
+        !said.contains("cases,") && !said.contains("6 fresh"),
+        "{said}"
+    );
     // How the runs go.
     let (port, _) = agent_model(|body| works(body, is_candidate(body)));
     let w = World::compares(port);
@@ -1286,6 +1383,31 @@ fn without_a_terminal_nothing_that_is_held_back_is_named() {
         let said = eft(&w, args);
         assert!(said.contains("the gate failed. The reason"), "{said}");
     }
+}
+
+/// The gate said no, and eft was stopped before the ledger had that.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_rejection_that_the_ledger_lacks_is_not_paid_for_again() {
+    let (port, _) = agent_model(|body| works(body, !is_candidate(body)));
+    let w = World::compares(port);
+    let id = w.candidate();
+    let stop = |words: &str| {
+        if words.starts_with("The candidate fixed") {
+            std::panic::resume_unwind(Box::new("stopped"));
+        }
+    };
+    let submit = || w.submit_with(&id, Arc::new(NoKey), &stop);
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(submit));
+    assert!(stopped.is_err());
+    let was = w.record();
+    assert_eq!(was.last().unwrap(), "query + -c1,c2");
+    assert!(!accepted(w.submit(&id)));
+    assert_eq!(w.record(), was);
+    assert!(w.last().contains("Nothing runs again"), "{}", w.last());
+    // Now it was heard, and to submit it again is another query.
+    assert!(!accepted(w.submit(&id)));
+    assert_eq!(w.record().len(), 2 * was.len() - 3);
 }
 
 /// A search learns whether its candidate landed, and not why it didn't.
@@ -1343,6 +1465,8 @@ fn a_search_gets_the_same_answer_for_every_rejection() {
                         let blob = blob.lock().unwrap();
                         fs::remove_file(&*blob).unwrap();
                         fs::create_dir(&*blob).unwrap();
+                        // The next search does the same.
+                        n = 0;
                     }
                     json!({"do": "submit", "cand": cand, "param": param})
                 }
@@ -1389,7 +1513,16 @@ fn a_search_gets_the_same_answer_for_every_rejection() {
         let blobs = LocalBlobStore::new(w.store.join(REGISTRY));
         *spoilt.lock().unwrap() = blobs.path(&line_digest(b"0\n")).unwrap();
         let trained = harness::train(&w.source, Box::new(NoKey), true, &mut |_| {}, tell);
-        let words = words.lock().unwrap().concat();
+        let words = match spoils {
+            // Once more, as an agent could run it.
+            true => {
+                let blob = spoilt.lock().unwrap().clone();
+                fs::remove_dir(&blob).unwrap();
+                fs::write(&blob, "0\n").unwrap();
+                eft(&w, &["train", "--once", "--unconfined"])
+            }
+            false => words.lock().unwrap().concat(),
+        };
         (
             trained,
             told.try_iter().collect::<Vec<_>>(),
@@ -1414,11 +1547,13 @@ fn a_search_gets_the_same_answer_for_every_rejection() {
     assert_eq!(failed, outage);
     assert_eq!(failed.len(), 1);
     // The owner gets the error, and the search ends with none of its words.
-    let (trained, told, _, record) = step(false, true);
+    let (trained, told, words, record) = step(false, true);
     let Ok(Trained::Tried(_, Some(e))) = trained else {
         panic!("{trained:?}")
     };
     assert!(e.to_string().contains("s a directory"), "{e}");
+    assert!(words.contains("Tried policy.no-rm"), "{words}");
+    assert!(words.contains("the gate failed. The reason"), "{words}");
     assert!(told.is_empty(), "{told:?}");
     assert!(
         !record.iter().any(|l| l.starts_with("started")),

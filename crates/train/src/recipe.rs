@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
 
-use kernel::{CostCap, Lists, Param, Rule, RunLimits, WindowBudget};
+use kernel::{CostCap, Lists, Param, Rule, WindowBudget};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use types::Allow;
@@ -160,13 +160,6 @@ impl GateLimits {
         WindowBudget {
             cap: self.cap.get(),
             queries: self.queries.get(),
-        }
-    }
-
-    pub(crate) fn limits(&self) -> RunLimits {
-        RunLimits {
-            runs: self.max_runs.get(),
-            tokens: self.max_tokens.get(),
         }
     }
 
@@ -343,7 +336,8 @@ fn cost_cap<'de, D: Deserializer<'de>>(from: D) -> Result<Option<CostCap>, D::Er
     let percent = cap
         .strip_prefix('+')
         .and_then(|c| c.strip_suffix("% tokens"));
-    let percent = percent.and_then(|n| n.parse().ok());
+    let digits = |n: &&str| n.bytes().all(|b| b.is_ascii_digit());
+    let percent = percent.filter(digits).and_then(|n| n.parse().ok());
     let wrong = || serde::de::Error::custom(format!("`{cap}` is no cap; one is `+10% tokens`"));
     percent.map(|n| Some(CostCap(n))).ok_or_else(wrong)
 }

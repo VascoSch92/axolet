@@ -715,8 +715,6 @@ pub enum Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Missing {
-    /// It did not run yet.
-    NotRun,
     /// Its workspace could not be set up. The agent did nothing.
     Setup,
     /// The model's provider gave no reply that could be used.

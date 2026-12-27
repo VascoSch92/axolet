@@ -23,7 +23,7 @@
           }
         },
         "incomplete": {
-          "enum": ["not_run", "setup", "outage", "ungraded", "tokens", "stopped", "changed"]
+          "enum": ["setup", "outage", "ungraded", "tokens", "stopped", "changed"]
         },
         "accepted": { "type": "boolean" }
       }
