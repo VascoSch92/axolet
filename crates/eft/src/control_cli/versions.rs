@@ -11,7 +11,7 @@ use tui::ratatui::text::Line;
 use tui::{Spans, Style};
 use versions::{FileChange, Version, Versions};
 
-use super::home::HOME;
+use super::home::{HIGH, HOME};
 use super::list::{
     Item, List, command, count, day, framed, in_sight, line, noted, scrollbar, short, title,
     wrapped,
@@ -23,7 +23,7 @@ use crate::overview::{Agent, Candidate, Changes};
 use crate::text::{clean_line, home_short};
 
 /// The rows of the window with what the chosen one changed.
-const WINDOW: u16 = 10;
+const WINDOW: u16 = 8;
 
 /// What is in the graph of the versions, from the top.
 pub(super) enum Shown<'a> {
@@ -132,12 +132,13 @@ impl Control {
         let note = list.note.clone().map_or(0, |note| {
             1 + wrapped(&vec![note], width.saturating_sub(2)).len()
         });
-        // The name and an empty row, the graph in its frame, and the window.
-        let room = body.height.saturating_sub(2);
+        // The name and an empty row, the graph in its frame, and the window: no
+        // higher than the home page.
+        let room = body.height.min(HIGH).saturating_sub(2);
         let window = WINDOW.min(room / 2);
         let high = (2 + note + (list.items.len() * ROWS).saturating_sub(1)).max(3);
         let high = (room - window).min(high.try_into().unwrap_or(u16::MAX));
-        let above = (room - window - high) / 2;
+        let above = body.height.saturating_sub(2 + high + window) / 2;
         let [_, name, _, graph, pane, _] = Layout::vertical([
             Constraint::Length(above),
             Constraint::Length(1),

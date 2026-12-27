@@ -28,6 +28,10 @@ const CARD: u16 = 5;
 /// The most rows each of the lists under the box has.
 pub(super) const LISTED: usize = 5;
 
+/// The most rows of all that without the keys: the name, the cards two by two,
+/// the box and the lists, each with an empty row before the next.
+pub(super) const HIGH: u16 = 2 + 2 * CARD + 1 + 3 + 2 + LISTED as u16;
+
 /// What opens the settings, above the card of the data.
 pub(super) const GEAR: &str = "[⚙]";
 
