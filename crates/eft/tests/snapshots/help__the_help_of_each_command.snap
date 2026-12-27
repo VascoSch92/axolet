@@ -3,7 +3,7 @@ source: crates/eft/tests/help.rs
 expression: "all.join(\"\\n\\n\")"
 ---
 ── eft --help ──
-A plugin-based agent harness
+eft: A plugin-based agent harness
 
 Usage: eft [OPTIONS]
        eft <COMMAND>

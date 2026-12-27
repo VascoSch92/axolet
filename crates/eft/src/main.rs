@@ -68,7 +68,7 @@ mod view;
     name = "eft",
     version,
     args_conflicts_with_subcommands = true,
-    styles = help::STYLES,
+    styles = help::styles(),
     max_term_width = help::WIDTH,
     after_help = "\
 Examples:

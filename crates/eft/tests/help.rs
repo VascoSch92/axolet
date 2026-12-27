@@ -74,35 +74,44 @@ fn the_help_of_each_command() {
     insta::assert_snapshot!(all.join("\n\n"));
 }
 
-/// With colours, as in a terminal: the headings are green, and what you can
-/// type is cyan, also in the text after the options.
+/// With colours, as in a terminal: those of eft's screen, also in the text
+/// after the options, with 24 bits where the terminal has them.
 #[test]
 fn the_help_has_colours() {
-    let help = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_eft"))
-            .args(args)
-            .env("CLICOLOR_FORCE", "1")
-            .env_remove("NO_COLOR")
-            .output()
-            .unwrap();
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let green = |text: &str| format!("\x1b[1m\x1b[32m{text}\x1b[0m");
-    let cyan = |text: &str| format!("\x1b[1m\x1b[36m{text}\x1b[0m");
-    let shown = help(&["--help"]);
-    for text in [
-        green("Commands:"),
-        green("Examples:"),
-        green("Exit codes:"),
-        cyan("bump"),
-        cyan("eft run 'Why does the build fail?'"),
-        format!("  {}  usage error", cyan("2")),
-        format!("`{}`", cyan("eft help <command>")),
+    for (colorterm, dark, light) in [
+        ("truecolor", "38;2;214;84;128", "38;2;226;136;164"),
+        ("", "38;5;168", "38;5;175"),
     ] {
-        assert!(shown.contains(&text), "{text:?} is not in {shown:?}");
+        let help = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+                .args(args)
+                .env("CLICOLOR_FORCE", "1")
+                .env("COLORTERM", colorterm)
+                .env_remove("NO_COLOR")
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let heading = |text: &str| format!("\x1b[1m\x1b[{dark}m{text}\x1b[0m");
+        let literal = |text: &str| format!("\x1b[1m\x1b[{light}m{text}\x1b[0m");
+        let shown = help(&["--help"]);
+        for text in [
+            // The first letter of its name.
+            heading("e"),
+            heading("Commands:"),
+            heading("Examples:"),
+            heading("Exit codes:"),
+            literal("bump"),
+            literal("eft run 'Why does the build fail?'"),
+            format!("  {}  usage error", literal("2")),
+            format!("`{}`", literal("eft help <command>")),
+        ] {
+            assert!(shown.contains(&text), "{text:?} is not in {shown:?}");
+        }
+        // A command's own help too, and a sentence that ends in a colon is
+        // text.
+        let shown = help(&["cand", "--help"]);
+        assert!(shown.contains(&heading("Examples:")), "{shown:?}");
+        assert!(shown.contains("only with your yes:\n"), "{shown:?}");
     }
-    // A command's own help too, and a sentence that ends in a colon is text.
-    let shown = help(&["cand", "--help"]);
-    assert!(shown.contains(&green("Examples:")), "{shown:?}");
-    assert!(shown.contains("only with your yes:\n"), "{shown:?}");
 }
