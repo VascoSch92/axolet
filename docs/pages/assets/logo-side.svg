@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -1 4.75 17" shape-rendering="crispEdges">
+<style>
+.lids { fill: #e288a4; opacity: 0; animation: blink 7s infinite step-end }
+@keyframes blink { 0%, 60%, 62%, 64%, 66% { opacity: 0 } 60.1%, 64.1% { opacity: 1 } }
+@media (prefers-reduced-motion) { .lids { animation: none } }
+</style>
+<rect x="0" y="0" width="1" height="1" fill="#d65480"/>
+<rect x="2" y="0" width="1" height="1" fill="#d65480"/>
+<rect x="1" y="1" width="2" height="1" fill="#d65480"/>
+<rect x="1" y="3" width="3" height="1" fill="#fab2c8"/>
+<rect x="0" y="4" width="4" height="1" fill="#fab2c8"/>
+<rect x="0" y="5" width="2" height="1" fill="#fab2c8"/>
+<rect x="0" y="6" width="4" height="1" fill="#fab2c8"/>
+<rect x="0" y="7" width="4" height="1" fill="#fab2c8"/>
+<rect x="0" y="8" width="4" height="1" fill="#fab2c8"/>
+<rect x="0" y="9" width="2" height="1" fill="#fab2c8"/>
+<rect x="0" y="10" width="4" height="1" fill="#fab2c8"/>
+<rect x="1" y="11" width="3" height="1" fill="#fab2c8"/>
+<rect x="1" y="13" width="2" height="1" fill="#d65480"/>
+<rect x="0" y="14" width="1" height="1" fill="#d65480"/>
+<rect x="2" y="14" width="1" height="1" fill="#d65480"/>
+<rect x="4" y="-1" width="0.75" height="17" fill="#d65480"/>
+<g class="lids">
+<rect x="2" y="5" width="2" height="1"/>
+<rect x="2" y="9" width="2" height="1"/>
+</g>
+</svg>

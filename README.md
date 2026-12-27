@@ -1,4 +1,4 @@
-# <img src="docs/pages/assets/logo.svg" alt="The eft axolotl" width="120"> | eft
+# <img src="docs/pages/assets/logo-side.svg" alt="The eft axolotl" width="19" align="center"> eft
 
 eft — a personal, self-improving, plugin-based agent harness.
 
