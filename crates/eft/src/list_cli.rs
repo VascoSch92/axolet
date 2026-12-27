@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
-use event_log::{JsonlStore, LogStore};
+use event_log::{Error, JsonlStore, LogStore};
 use serde_json::json;
 use types::{Body, ConversationId, ConversationState, Timestamp};
 
 use crate::exit_codes;
-use crate::log_cli::clean;
+use crate::text::clean_line;
 
 /// Events read from the store at a time.
 const PAGE: u64 = 256;
@@ -86,7 +86,10 @@ pub fn run(args: ListArgs) -> ExitCode {
 fn row(store: &JsonlStore, id: &ConversationId) -> event_log::Result<Option<Row>> {
     let head = store.head(id)?;
     let Some(last) = store.read(id, head, 1)?.pop() else {
-        return Ok(None);
+        return match head > 0 && store.exists(id)? {
+            true => Err(Error::Corrupt(format!("event {head} is missing"))),
+            false => Ok(None),
+        };
     };
     let workspace = match store.read(id, 1, 1)?.pop().map(|e| e.body) {
         Some(Body::ConversationStarted(started)) => Some(started.workspace),
@@ -151,7 +154,7 @@ fn print(rows: &[Row], json: bool) -> io::Result<()> {
                 r.id,
                 words(&r.state),
                 r.last_activity,
-                clean(r.workspace.as_deref().unwrap_or("-")),
+                clean_line(r.workspace.as_deref().unwrap_or("-")),
             )?;
         }
     }

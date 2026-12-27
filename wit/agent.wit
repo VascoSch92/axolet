@@ -99,6 +99,16 @@ interface gateway {
 
   enum entry-kind { file, dir, symlink, other }
 
+  /// A header that carries a secret, such as `authorization` with the
+  /// prefix `Bearer `.
+  record secret-header {
+    name: string,
+    /// What comes before the secret's value. Empty for nothing.
+    prefix: string,
+    /// The secret's name.
+    secret: string,
+  }
+
   /// One entry of a directory. A symlink is named, never followed.
   record dir-entry {
     name: string,
@@ -151,6 +161,12 @@ interface gateway {
   /// resolves them inside the sandbox, so a value never reaches the plugin or the log.
   exec: func(g: borrow<grant>, argv: list<string>, cwd: string, stdin: list<u8>, secrets: list<tuple<string, string>>) -> result<exec-report, gateway-error>;
   fetch: func(g: borrow<grant>, req: http-request) -> result<http-response, gateway-error>;
+  /// `fetch` with headers that carry secrets, each in place of one of the
+  /// same name in `req`. Each secret needs a claim to read `secret:<name>`,
+  /// and is sent only over `https`, or to this machine. The gateway adds
+  /// the values, and masks them in the response, so a value never reaches
+  /// the plugin or the log.
+  fetch-with-secrets: func(g: borrow<grant>, req: http-request, secrets: list<secret-header>) -> result<http-response, gateway-error>;
 }
 
 /// A question of a tool's to the model that you set, inside one call: for a
@@ -164,6 +180,33 @@ interface side-model {
   /// system message, and `text`, as the user's: not the conversation, and no
   /// tools. An error says why there is no answer.
   ask: func(g: borrow<grant>, instructions: string, text: string) -> result<string, string>;
+}
+
+/// Another agent, for a task that takes many steps and has a short answer:
+/// the conversation gets only that. It works in the same workspace, with the
+/// same model, context plugins and policies, and with a log of its own.
+interface sub-agent {
+  use types.{grant};
+
+  /// Runs a sub-agent on `task` until it is done, and returns its last
+  /// reply. `task` is all that it is told: it sees nothing of the
+  /// conversation. It has the tools named in `tools`, as their specs name
+  /// them, and may do only what this call claims (W3). Nobody answers its
+  /// asks, and it can't start a sub-agent. What it spends counts in the
+  /// turn's budget, of which it gets half of what is left. An error says why
+  /// there is no answer.
+  run: func(g: borrow<grant>, task: string, tools: list<string>) -> result<string, string>;
+}
+
+/// What you set for the tools in `eft.toml`. It is the same for all calls of
+/// one version of the agent.
+interface settings {
+  /// The table `name`, as JSON, or none if no such table is for tools.
+  /// There is one: `mcp`, your MCP servers by name, each as
+  /// `{"url": "…", "about": "…", "key": {"secret": "…", "header": "…",
+  /// "prefix": "…"}}`. `about` and `key` may be null. A key names a secret,
+  /// for `fetch-with-secrets`, and has no value.
+  get: func(name: string) -> option<string>;
 }
 
 /// Types used by the plugin worlds below.
@@ -245,6 +288,12 @@ world projection {
   /// plugin, and there is no log to read then. It reads each file once in a
   /// conversation, before the next model call, and logs them in a
   /// `context.files` event, where `view` finds them.
+  ///
+  /// One part of a path may be `*`, for any name that doesn't start with a
+  /// dot, as in `.agents/skills/*/SKILL.md`: the log then has the first 8 KB
+  /// of the first 100 files that match, each with its absolute path as
+  /// `real`. A path that starts with `~/` is in your home folder, and must
+  /// end with `/SKILL.md`. A fresh run reads none of those.
   export files: func() -> list<string>;
   export view: func(at: seqno, budget-tokens: u32) -> string;
 }
@@ -280,6 +329,8 @@ world tool {
   import log-read;
   import gateway;
   import side-model;
+  import sub-agent;
+  import settings;
   use types.{claims, grant};
   use plugin-types.{tool-spec, tool-output};
   export spec: func() -> tool-spec;
@@ -306,6 +357,15 @@ world model-adapter {
   /// The model's reply in `resp`. If it came as an event stream
   /// (`content-type: text/event-stream`), the body is not what the
   /// provider sent: it is what `piece` kept of it, one line per call.
+  ///
+  /// An error says why there is no reply. If only a part of one came, it
+  /// starts with `the reply broke off halfway`, or with `the reply broke off
+  /// with status 502` if the provider named that status in the stream. The
+  /// loop then calls the model again, as for a connection that failed or for
+  /// that status. A reply that came whole must not say so. In the budget, the
+  /// part counts by the size of the request and of what `piece` showed, so its
+  /// calls are not counted. If the provider cut the reply, as at `max-tokens`,
+  /// it starts with `the reply was cut`: that is no failure of the provider.
   export decode: func(resp: http-response) -> result<model-response, string>;
   /// Some events of a reply that comes as an event stream: the `data` of
   /// each, in order. It is called as they arrive, and remembers nothing

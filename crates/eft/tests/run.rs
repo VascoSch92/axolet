@@ -1191,8 +1191,7 @@ model_calls = 3
     git(&source, &["add", "-A"]);
     git(&source, &["commit", "-q", "-m", "train"]);
 
-    // CI has no sandbox for a build.
-    let train = ["train", "--once", "--unconfined"];
+    let train = ["train", "--once"];
     let said = says(&train);
     assert!(said.contains("has 0 of the 1 conversations"), "{said}");
     let denies = || {
@@ -1543,7 +1542,7 @@ fn a_prompt_whose_turn_cannot_run_ends_with_the_error() {
     let (store, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
     let other = types::ConversationId("conv_other".into());
     let fence = store.acquire(&other).unwrap();
-    let prompt = blobs.put(b"Hello.").unwrap();
+    let prompt = blobs.put(&blobs.hold().unwrap(), b"Hello.").unwrap();
     let ts = "2026-12-03T10:15:02.123Z".parse().unwrap();
     blobs
         .redact(&store, &other, fence, ts, &prompt.blob, "a secret")
@@ -2391,32 +2390,37 @@ fn a_streamed_reply_runs_its_calls_and_says_how_much_the_model_thought() {
     let args = read(&h.work.join("a.txt")).1.to_string();
     let (half, rest) = args.split_at(args.len() / 2);
     let call = |f: Value| chunk(json!({"tool_calls": [{"index": 0, "function": f}]}));
-    let (first, _) = streamed(
-        &[
-            chunk(json!({"content": "Reading "})),
-            chunk(json!({"content": "it."})),
-            chunk(
-                json!({"tool_calls": [{"index": 0, "id": "x0", "type": "function",
+    let first = || {
+        streamed(
+            &[
+                chunk(json!({"content": "Reading "})),
+                chunk(json!({"content": "it."})),
+                chunk(
+                    json!({"tool_calls": [{"index": 0, "id": "x0", "type": "function",
                 "function": {"name": "fs", "arguments": ""}}]}),
-            ),
-            call(json!({"arguments": half})),
-            call(json!({"arguments": rest})),
-        ],
-        // The provider keeps this reasoning to itself.
-        &[usage(1024)],
-    );
-    let (port, _, server) = serve(vec![first, now(reply("It says hi.", &[]))]);
+                ),
+                call(json!({"arguments": half})),
+                call(json!({"arguments": rest})),
+            ],
+            // The provider keeps this reasoning to itself.
+            &[usage(1024)],
+        )
+        .0
+    };
+    let last = || now(reply("It says hi.", &[]));
+    let (port, _, server) = serve(vec![first(), last(), first(), last()]);
     source(&h, port, 60_000);
 
-    let out = piped(eft(&h, &[]), "What does a.txt say?\n");
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(out.stdout, b"Reading it.\nIt says hi.\n", "{stderr}");
-    assert_eq!(
-        stderr.matches("thought for 1024 tokens\n").count(),
-        1,
-        "{stderr}"
-    );
-    assert!(!stderr.contains("thinking"), "{stderr}");
+    // The count comes after the text, which was shown by then.
+    let (code, screen) = Session::start(&h, &["-p", "What does a.txt say?"]).end();
+    assert_eq!(code, 0, "{screen}");
+    let text = "Reading it.\nthought for 1024 tokens\n- fs read ";
+    assert!(screen.contains(text), "{screen}");
+    assert!(screen.contains("It says hi.\n"), "{screen}");
+    assert!(!screen.contains("thinking"), "{screen}");
+    // A pipe gets each text once, in order.
+    let out = piped(eft(&h, &["-p", "What does a.txt say?"]), "");
+    assert_eq!(out.stdout, b"Reading it.\nIt says hi.\n");
     let bodies = server.join().unwrap();
     let next: Value = serde_json::from_str(&bodies[1]).unwrap();
     let id = &next["messages"][2]["tool_calls"][0]["id"];
@@ -2430,7 +2434,8 @@ fn a_streamed_reply_runs_its_calls_and_says_how_much_the_model_thought() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_streamed_reply_that_breaks_off_fails_the_turn() {
     let h = home();
-    let broke = json!({"error": {"code": 502, "message": "Provider disconnected"},
+    // It names no status, so whether another attempt helps is not known.
+    let broke = json!({"error": {"message": "Provider disconnected"},
         "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}]});
     let (first, _) = streamed(&[chunk(json!({"content": "Half an ans"})), broke], &[]);
     let (port, _, _server) = serve(vec![first]);
@@ -2438,13 +2443,87 @@ fn a_streamed_reply_that_breaks_off_fails_the_turn() {
 
     let out = piped(eft(&h, &[]), "Go.\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
-    // What came before it broke stays, on a line of its own.
-    assert_eq!(out.stdout, b"Half an ans\n", "{stderr}");
+    // Only a whole reply goes into a pipe.
+    assert_eq!(out.stdout, b"", "{stderr}");
     assert!(
         stderr.contains("the turn failed: the reply broke off: "),
         "{stderr}"
     );
     assert!(stderr.contains("Provider disconnected"), "{stderr}");
+}
+
+/// The text that came is not a part of the answer: a terminal says so, and
+/// anything else gets only the answer.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_reply_that_broke_off_is_shown_apart_from_the_one_that_comes_after() {
+    let broke = json!({"error": {"code": 502, "message": "Provider disconnected"}});
+    let half = json!({"reasoning_content": "Hm", "content": "Half an ans"});
+    let half = || streamed(&[chunk(half.clone()), broke.clone()], &[]).0;
+    let h = home();
+    let whole = || now(reply("Whole.", &[]));
+    let steps = vec![half(), whole(), half(), whole(), half(), whole()];
+    let (port, _, server) = serve(steps);
+    source(&h, port, 60_000);
+
+    let (code, screen) = Session::start(&h, &["-p", "Go."]).end();
+    assert_eq!(code, 0, "{screen}");
+    let mark = "Half an ans\n[the reply broke off here, and starts anew]\n\
+                the reply broke off, trying again in ";
+    assert!(screen.contains(mark), "{screen}");
+    assert!(screen.contains("Whole.\n"), "{screen}");
+
+    let out = piped(eft(&h, &["-p", "Go."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "Whole.\n");
+    let again = "thinking\n  Hm\nthe reply broke off, trying again in ";
+    assert!(stderr.contains(again), "{stderr}");
+    assert!(!stderr.contains("Half"), "{stderr}");
+
+    // Of the half text, the events have nothing either.
+    let out = piped(eft(&h, &["-p", "Go.", "--json"]), "");
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let events: Vec<Value> = stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).expect(l))
+        .collect();
+    let of = |kind: &str| events.iter().filter(|e| e["kind"] == kind).count();
+    assert_eq!((of("model.retry"), of("model.response")), (1, 1));
+    assert!(!stdout.contains("Half") && !stdout.contains("anew"));
+    assert_eq!(server.join().unwrap().len(), 6);
+}
+
+/// A stream that ends as it should, but before the model was done: in its
+/// text, or in a call. No tool runs, and the model is asked again.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_stream_that_ends_halfway_is_asked_for_again() {
+    let call = json!({"tool_calls": [{"index": 0, "id": "x0", "type": "function",
+        "function": {"name": "fs", "arguments": "{\"op\": \"read_"}}]});
+    for more in [None, Some(chunk(call))] {
+        let h = home();
+        let chunks = [Some(chunk(json!({"content": "Half an ans"}))), more];
+        let chunks = chunks.iter().flatten();
+        let step = Step {
+            rest: Some(chunks.map(|c| format!("data: {c}\n\n")).collect()),
+            ..now(String::new())
+        };
+        let (port, _, server) = serve(vec![step, now(reply("Whole.", &[]))]);
+        source(&h, port, 60_000);
+
+        let out = piped(eft(&h, &["-p", "Go."]), "");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert_eq!(out.stdout, b"Whole.\n", "{stderr}");
+        let again = stderr
+            .matches("the reply broke off, trying again in ")
+            .count();
+        assert_eq!(again, 1, "{stderr}");
+        let sent = server.join().unwrap();
+        assert_eq!(sent[0], sent[1]);
+    }
 }
 
 #[test]
@@ -2498,17 +2577,9 @@ fn openai_streams_its_reply_and_gets_its_reasoning_back() {
     let out = piped(eft(&h, &[]), "Hi.\nAnd again.\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.stdout, b"Hello there.\nAgain.\n", "{stderr}");
-    // The first was shown as it came, so its count comes after it.
-    assert_eq!(
-        stderr.matches("thought for 4 tokens\n").count(),
-        1,
-        "{stderr}"
-    );
-    assert_eq!(
-        stderr.matches("thinking, 4 tokens\n").count(),
-        1,
-        "{stderr}"
-    );
+    // In a pipe each is shown whole, streamed or not.
+    let thought = stderr.matches("thinking, 4 tokens\n").count();
+    assert_eq!(thought, 2, "{stderr}");
     let bodies = server.join().unwrap();
     let asked: Value = serde_json::from_str(&bodies[0]).unwrap();
     assert_eq!(asked["stream"], true);
@@ -4520,7 +4591,9 @@ fn control() -> (Home, Session) {
         workspace: h.work.to_str().unwrap().into(),
         snapshot: None,
     };
-    let message = blobs.put(b"What does a.txt say?").unwrap();
+    let message = blobs
+        .put(&blobs.hold().unwrap(), b"What does a.txt say?")
+        .unwrap();
     for body in [
         Body::ConversationStarted(started),
         Body::InputUser(InputBody { message }),
@@ -4605,6 +4678,67 @@ fn control_goes_through_its_pages_and_gives_the_terminal_back() {
 }
 
 #[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn the_skills_are_listed_and_turned_on_in_the_settings() {
+    let h = home();
+    let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+        .arg("init")
+        .env("HOME", &h.home)
+        .env_remove("XDG_CONFIG_HOME")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let skill = |dir: &Path, name: &str, text: &str| {
+        let dir = dir.join(".agents/skills").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), text).unwrap();
+    };
+    let of = |about: &str| format!("---\ndescription: {about}\n---\n");
+    let pdf = of("Fill in forms") + "\nAsk for the form first.\n";
+    skill(&h.home, "pdf", &pdf);
+    skill(&h.home, "both", &of("The one at home"));
+    skill(&h.work, "both", &of("The one at work"));
+    skill(&h.work, "bad", "No front matter");
+    let file = h.home.join(".eft/source/eft.toml");
+    let was = fs::read_to_string(&file).unwrap();
+    assert!(!was.contains("context-skills"), "{was}");
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    cmd.env("HOME", &h.home).current_dir(&h.work);
+    let mut s = Session::spawn(cmd, Some((20, 100)), false);
+    s.shows("enter start");
+    s.send("\x1b[A");
+    s.shows("s settings");
+    s.send("s");
+    s.shows("› Settings");
+    s.send("\x1b[B\x1b[B\x1b[B\r");
+    s.shows("Settings › Skills");
+    s.shows("off · 2 found");
+    s.shows("bad               it does not begin with a name and a description");
+    s.shows("both              The one at work");
+    s.shows("pdf               Fill in forms");
+    // One of them is read, and closed.
+    s.send("\x1b[F\r");
+    s.shows("Settings › Skills › pdf");
+    s.shows("~/.agents/skills/pdf/SKILL.md");
+    s.shows("Ask for the form first.");
+    s.send("\x1b[D");
+    s.shows("enter read");
+    s.send("\x1b[H\r");
+    s.shows("‹ off ›");
+    s.send("\x1b[C\r");
+    s.shows("Saved");
+    s.shows("on · 2 found");
+    let now = fs::read_to_string(&file).unwrap();
+    let bound = "context = [\"context-agents-md\", \"context-skills\"]";
+    assert!(now.contains(bound), "{now}");
+    s.send("\r\x1b[C\r");
+    s.shows("off · 2 found");
+    assert_eq!(fs::read_to_string(&file).unwrap(), was);
+    s.send("q");
+}
+
+#[test]
 fn a_setting_changed_in_control_is_a_commit() {
     let h = home();
     let source = h.home.join(".eft/source");
@@ -4627,6 +4761,8 @@ fn a_setting_changed_in_control_is_a_commit() {
     s.send("\x1b[<0;88;2M\x1b[<0;88;2m");
     s.shows("› Settings");
     s.send("\r");
+    s.shows("Settings › Model");
+    s.send("\r");
     s.shows("enter save");
     s.send("er\r");
     s.shows("Saved");
@@ -4641,7 +4777,11 @@ fn a_setting_changed_in_control_is_a_commit() {
     s.shows("2,000 tokens");
     s.shows("Saved");
     // The permissions are one of three.
-    s.send("\x1b[F\x1b[A\r");
+    s.send("\x1b[D");
+    s.shows("enter open");
+    s.send("\x1b[B\x1b[B\r");
+    s.shows("Settings › Permissions");
+    s.send("\r");
     s.shows("‹ ask ›");
     s.send("\x1b[C");
     s.shows("‹ edits ›");
@@ -4651,6 +4791,8 @@ fn a_setting_changed_in_control_is_a_commit() {
     let now = fs::read_to_string(&file).unwrap();
     assert!(now.starts_with("allow = \"edits\"\n"), "{now}");
     // Each is a version.
+    s.send("\x1b[D");
+    s.shows("enter open");
     s.send("\x1b");
     s.shows("What should eft do?");
     s.send("\x1b[A");
@@ -4662,6 +4804,88 @@ fn a_setting_changed_in_control_is_a_commit() {
     s.send("q");
     assert_eq!(s.end().0, 0);
     assert_eq!(s.mode(), s.before);
+}
+
+/// A secret is set, changed and deleted in the settings, and its value is
+/// never on the screen, nor in the agent's source.
+#[test]
+fn a_secret_is_set_and_deleted_in_the_settings() {
+    let h = home();
+    let source = h.home.join(".eft/source");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(h.home.join(".eft/store")).unwrap();
+    // Only you may enter it, or the secrets in it are not read.
+    fs::set_permissions(h.home.join(".eft"), fs::Permissions::from_mode(0o700)).unwrap();
+    let toml = "[plugins]\nmessages = \"m\"\nmodels = [\"a\"]\n\n[model]\nadapter = \"a\"\n\
+                name = \"small\"\nmax_tokens = 1000\ncontext_tokens = 64000\n\
+                key = { secret = \"openai\", header = \"h\", prefix = \"\" }\n\n\
+                [budget]\nmodel_calls = 50\n";
+    fs::write(source.join("eft.toml"), toml).unwrap();
+    git(&source, &["init", "-q", "-b", "main"]);
+    git(&source, &["add", "."]);
+    git(&source, &["commit", "-q", "-m", "The first version"]);
+    let file = h.home.join(".eft/secrets.toml");
+    let kept = || fs::read_to_string(&file).unwrap();
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    cmd.env("HOME", &h.home).current_dir(&h.work);
+    let mut s = Session::spawn(cmd, Some((30, 90)), false);
+    s.shows("enter start");
+    s.send("\x1b[As");
+    s.shows("its key is not set");
+    s.send("\x1b[F\r");
+    s.shows("Settings › Secrets");
+    s.send("\x1b[F\ropenai\r");
+    s.shows("enter save");
+    // Pasted with the end of its line.
+    s.send("\x1b[200~sk-first\n\x1b[201~");
+    s.shows("••••••••");
+    s.send("\r");
+    // It is saved already, whatever you say that it is for.
+    s.shows("enter save what it is for");
+    assert_eq!(kept(), "openai = \"sk-first\"\n");
+    s.send("For work\r");
+    s.shows("•••••••• · the model's key · For work");
+    s.shows("Saved");
+    let of = |value: &str| format!("[openai]\nabout = \"For work\"\nvalue = \"{value}\"\n");
+    assert_eq!(kept(), of("sk-first"));
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    // It is the chosen one now.
+    s.send("\r");
+    s.shows("enter save");
+    s.send("sk-second\r");
+    s.shows("Saved");
+    assert_eq!(kept(), of("sk-second"));
+    // An empty description is none.
+    s.send("e");
+    s.shows("enter save what it is for");
+    s.send("\x15\r");
+    s.shows("Saved");
+    assert_eq!(kept(), "openai = \"sk-second\"\n");
+    // Only a yes deletes it.
+    s.send("D");
+    s.shows("Delete it for good?");
+    s.send("n");
+    s.shows("D delete");
+    s.send("D");
+    s.shows("Delete it for good?");
+    assert_eq!(kept(), "openai = \"sk-second\"\n");
+    s.send("y");
+    s.shows("enter change   esc back");
+    assert_eq!(kept(), "");
+    s.send("\x1b[D");
+    s.shows("its key is not set");
+    s.send("q");
+    let (code, _) = s.end();
+    assert_eq!(code, 0);
+    assert!(!s.shown().contains("sk-"), "{}", s.shown());
+    let commits = Command::new("git")
+        .args(["rev-list", "--count", "HEAD"])
+        .current_dir(&source)
+        .output()
+        .unwrap();
+    assert_eq!(commits.stdout, b"1\n");
 }
 
 #[test]
@@ -4907,11 +5131,11 @@ fn exit_in_a_chat_leaves_control_too() {
     server.join().unwrap();
 }
 
-/// Left during a turn waits for its end, with the asks still answered; a
-/// second one stays.
+/// Left during a turn goes back at once, and the turn goes on: when it asks,
+/// you can open it, leave the question for later, and answer it.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
-fn left_during_a_turn_goes_back_after_it_and_you_can_still_answer() {
+fn left_during_a_turn_goes_back_at_once_and_the_turn_goes_on() {
     let h = home();
     let (first, release) = held(reply("", &[shell(&h.work, "echo made > out.txt")]));
     let (port, arrivals, server) = serve(vec![first, now(reply("All done.", &[]))]);
@@ -4919,31 +5143,147 @@ fn left_during_a_turn_goes_back_after_it_and_you_can_still_answer() {
     s.shows("0 conversations");
     s.send("Make it\r");
     arrivals.recv_timeout(WAIT).unwrap();
-    let waits = "goes back after this turn";
+    s.shows("running");
     s.send("\x1b[D");
-    s.shows(waits);
-    s.send("\x1b[D");
-    s.until("the status without it", |screen| {
-        let shown = rows(screen).join("\n");
-        shown.contains("running") && !shown.contains(waits)
-    });
-    s.send("\x1b[D");
-    s.shows(waits);
-    drop(release);
-    // The turn asks before it is over, and Left is no answer.
-    s.shows("enter confirm");
-    s.send("\x1b[D");
-    s.send("y");
-    // Back by itself, once the turn is over.
+    // The model has not answered yet.
     s.shows("1 conversation");
-    s.shows("What should eft do?");
+    s.shows(" works");
+    s.resize(30, 90);
+    drop(release);
+    s.shows(" asks");
+    for _ in 0..2 {
+        s.send("\x1b[B");
+        s.shows("p pin");
+        s.send("\r");
+        s.shows("enter confirm");
+        s.shows("❯ Make it");
+        s.send("\x1b[D");
+        s.shows("enter start");
+    }
+    assert!(!h.work.join("out.txt").exists());
+    s.send("\x1b[B");
+    s.shows("p pin");
+    s.send("\r");
+    s.shows("enter confirm");
+    s.send("y");
+    s.shows("All done.");
+    s.shows("· idle");
     let made = fs::read_to_string(h.work.join("out.txt")).unwrap();
     assert_eq!(made, "made\n");
-    // Ready for the next one.
-    s.shows("enter start");
+    s.send("/exit\r");
+    assert_eq!(s.end().0, 0);
+    assert_eq!(s.mode(), s.before);
+    server.join().unwrap();
+}
+
+/// Two at once: a Ctrl-C in the chat you see does not reach the other one,
+/// which ends by itself and can be gone on with.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_turn_goes_on_while_you_are_in_another_conversation() {
+    let h = home();
+    let waits = "until [ -e go ]; do sleep 0.05; done; echo made > out.txt";
+    let (port, _, server) = serve(vec![
+        now(reply("", &[shell(&h.work, waits)])),
+        now(reply("Hello.", &[])),
+        now(reply("All done.", &[])),
+        now(reply("Still here.", &[])),
+    ]);
+    let mut s = control_of(&h, port);
+    s.shows("0 conversations");
+    s.send("Make it\r");
+    s.shows("enter confirm");
+    s.send("y");
+    s.shows("running");
+    s.send("\x1b[D");
+    s.shows("1 conversation");
+    s.send("Hi\r");
+    s.shows("Hello.");
+    s.shows("· idle");
+    s.send("\x03");
+    s.shows("2 conversations");
+    s.shows(" works");
+    fs::write(h.work.join("go"), "").unwrap();
+    s.until("the end of the turn", |screen| {
+        !rows(screen).join("\n").contains(" works")
+    });
+    let made = fs::read_to_string(h.work.join("out.txt")).unwrap();
+    assert_eq!(made, "made\n");
+    // It did something last, so it is the first one.
+    s.send("\x1b[B");
+    s.shows("p pin");
+    s.send("\r");
+    s.shows("All done.");
+    s.shows("❯ Make it");
+    s.send("And now?\r");
+    s.shows("Still here.");
+    s.shows("· idle");
     s.send("/exit\r");
     assert_eq!(s.end().0, 0);
     server.join().unwrap();
+}
+
+/// Waits until `ready`.
+fn wait_for(what: &str, ready: impl Fn() -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !ready() {
+        assert!(Instant::now() < deadline, "it never came: {what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Leaving stops what goes on, so it asks first. So does the end of eft.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn leaving_while_a_turn_goes_on_asks_and_stops_it() {
+    for killed in [false, true] {
+        let h = home();
+        let forever = "echo $$ > pid; while :; do sleep 0.05; done";
+        let (port, _, server) = serve(vec![now(reply("", &[shell(&h.work, forever)]))]);
+        let mut s = control_of(&h, port);
+        s.shows("0 conversations");
+        s.send("Make it\r");
+        s.shows("enter confirm");
+        s.send("y");
+        s.shows("running");
+        wait_for("the command", || {
+            fs::read_to_string(h.work.join("pid")).is_ok_and(|pid| pid.ends_with('\n'))
+        });
+        s.send("\x1b[D");
+        s.shows("1 conversation");
+        if killed {
+            s.signal(libc::SIGTERM);
+        } else {
+            s.send("/exit\r");
+            s.shows("1 conversation still works");
+            s.send("\x1b");
+            s.shows("enter start");
+            s.shows(" works");
+            s.send("/exit\r");
+            s.shows("y stop and leave");
+            s.send("y");
+        }
+        let (code, _) = s.end();
+        assert_eq!(code == 0, !killed);
+        assert_eq!(s.mode(), s.before);
+        // The chat stops by itself, once it sees that eft is gone: it gives
+        // the conversation up, and the turn has an end.
+        let log = event_log::JsonlStore::new(h.home.join(".eft/store"));
+        let store = h.home.join(".eft/store/conversations");
+        let id = fs::read_dir(store).unwrap().next().unwrap().unwrap();
+        let id = id.file_name().into_string().unwrap();
+        wait_for("the end of the chat", || {
+            !log.held(&types::ConversationId(id.clone())).unwrap()
+        });
+        let last = h.log(&["show", &id]);
+        assert!(last.contains("StoppedByYou"), "{last}");
+        // And so did its command.
+        let pid = fs::read_to_string(h.work.join("pid")).unwrap();
+        // SAFETY: signal 0 only asks whether it is there.
+        let there = unsafe { libc::kill(pid.trim().parse().unwrap(), 0) } == 0;
+        assert!(!there);
+        server.join().unwrap();
+    }
 }
 
 /// A conversation gone on with is there as it was: what you sent, what was

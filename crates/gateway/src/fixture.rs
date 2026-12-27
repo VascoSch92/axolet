@@ -11,7 +11,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use types::Claims;
 
-use crate::provider::{Dir, Provider, Workspace, WorkspaceSpec, inside, starts_in};
+use crate::provider::{Dir, Provider, Workspace, WorkspaceSpec, clean, inside, starts_in};
 use crate::{
     Command, ExecReport, GatewayError, Out, POLL, Pipe, Result, SandboxBackend, Secret, Stop,
     failed,
@@ -105,9 +105,13 @@ impl Provider for Fixture {
         }
         let answers = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
         Ok(Box::new(Played {
-            dir: Dir::new(&self.root, spec, Box::new(|_| Ok(())))?,
+            dir: Dir::new(&self.root, spec, Box::new(|_, _| Ok(())))?,
             answers,
         }))
+    }
+
+    fn clean(&self) -> Result<()> {
+        clean(&self.root, &|_, _| Ok(()))
     }
 }
 

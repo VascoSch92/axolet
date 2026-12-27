@@ -221,7 +221,7 @@ fn build(host: &Host, at: u64, budget: u32) -> Result<Vec<Value>, String> {
 fn context_basic_builds_the_chat_from_a_log_made_before_this_change() {
     let (d, store, host) = host();
     let blobs = LocalBlobStore::new(d.path());
-    let put = |s: &str| blobs.put(s.as_bytes()).unwrap();
+    let put = |s: &str| blobs.put(&blobs.hold().unwrap(), s.as_bytes()).unwrap();
     let request = put("AN EARLIER REQUEST");
     let reply = put(&json!({"content": "Looking.", "tool_calls": [
         {"id": "x0", "tool": "fs", "args": "{\"op\":\"read_file\",\"path\":\"/w/a\"}"},
@@ -346,7 +346,7 @@ fn context_basic_builds_the_chat_from_a_log_made_before_this_change() {
 fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
     let (d, store, host) = host();
     let blobs = LocalBlobStore::new(d.path());
-    let put = |s: &str| blobs.put(s.as_bytes()).unwrap();
+    let put = |s: &str| blobs.put(&blobs.hold().unwrap(), s.as_bytes()).unwrap();
     let reply = put(r#"{"content":"","tool_calls":[{"id":"","tool":"shell","args":"{}"}]}"#);
     // 100 KB of output, with a character of two bytes across each cut.
     let out = format!(
@@ -410,6 +410,13 @@ fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
             100_000 - 16_383 - 16_383
         )
     );
+
+    // Changed on disk, even where it is cut, it is no output of the shell.
+    let changed = out.replacen('b', "x", 1);
+    std::fs::write(blobs.path(&put(&out).blob).unwrap(), changed).unwrap();
+    let messages = build(&host, n, 64_000).unwrap();
+    let text = messages[3]["content"].as_str().unwrap();
+    assert_eq!(text, "[This text is no longer in the log.]");
 }
 
 #[test]
@@ -417,7 +424,9 @@ fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
 fn context_basic_says_so_when_your_messages_alone_do_not_fit() {
     let (d, store, host) = host();
     let blobs = LocalBlobStore::new(d.path());
-    let message = blobs.put("x".repeat(40_000).as_bytes()).unwrap();
+    let message = blobs
+        .put(&blobs.hold().unwrap(), "x".repeat(40_000).as_bytes())
+        .unwrap();
     append(&store, vec![(None, Body::InputUser(InputBody { message }))]);
     let e = build(&host, 1, 8_000).unwrap_err();
     assert!(e.contains("more than context_tokens = 8000"), "{e}");
@@ -529,6 +538,10 @@ struct NoSecrets;
 impl Secrets for NoSecrets {
     fn resolve(&self, _name: &str) -> Option<Secret> {
         None
+    }
+
+    fn any_in(&self, _: &[u8]) -> bool {
+        false
     }
 }
 
@@ -1172,13 +1185,14 @@ fn model_http_reads_a_long_streamed_reply_within_its_limits() {
         "choices":[{"index":0,"delta":{"content":"word "},"logprobs":null}],"usage":null}"#;
     let piece = a.piece(&[chunk.into()]).unwrap().unwrap();
     assert_eq!(piece.content, "word ");
+    let end = a.piece(&["[DONE]".into()]).unwrap().unwrap();
     // The worst case: each chunk of a long reply came alone, so each has
     // a line of its own in what was kept.
     let chunks = 60_000;
     let resp = host::HttpResponse {
         status: 200,
         headers: vec![("content-type".into(), "text/event-stream".into())],
-        body: format!("{}\n", piece.keep).repeat(chunks).into_bytes(),
+        body: (format!("{}\n", piece.keep).repeat(chunks) + &end.keep).into_bytes(),
     };
     let reply = a.decode(&resp).unwrap().unwrap();
     assert_eq!(reply.content.len(), "word ".len() * chunks);
@@ -1250,4 +1264,37 @@ fn model_http_translates_chat_completions() {
         };
         assert!(a.decode(&resp).unwrap().is_err(), "{message}");
     }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn tool_mcp_has_the_servers_that_you_set_and_claims_the_host_of_the_one_it_asks() {
+    let (_d, _store, host) = host();
+    let set = json!({
+        "docs": {"url": "https://a.example/mcp", "about": "the docs", "key": null},
+        "issues": {"url": "https://b.example/mcp", "about": null,
+                   "key": {"secret": "k", "header": "x-key", "prefix": ""}},
+    });
+    let set = [("mcp".to_string(), set.to_string())].into();
+    let t = host.tool_with(&wasm("tool_mcp"), Arc::new(set)).unwrap();
+    assert_eq!(t.spec().name, "mcp");
+    let says = &t.spec().description;
+    assert!(says.ends_with("\n- docs: the docs\n- issues"), "{says}");
+    let declared = |t: &Tool, args: Value| t.declare(&conv(), &args.to_string()).unwrap();
+    assert_eq!(
+        declared(&t, json!({"server": "issues", "action": "list"})),
+        claims(&["host:b.example", "secret:k"], &[], Risk::ReadOnly)
+    );
+    let call = json!({"server": "docs", "action": "call", "tool": "x"});
+    assert_eq!(
+        declared(&t, call.clone()),
+        claims(&["host:a.example"], &["host:a.example"], Risk::Destructive)
+    );
+    // With no server set, there is none to ask.
+    let none = host.tool(&wasm("tool_mcp")).unwrap();
+    assert!(none.spec().description.contains("The servers: none."));
+    assert_eq!(
+        declared(&none, call),
+        claims(&[], &["*"], Risk::Destructive)
+    );
 }

@@ -2,6 +2,7 @@
 //! them, who may read them, and what a redaction or a deletion takes away.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,12 +10,12 @@ use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore, REG
 use kernel::Window;
 use serde_json::{Value, json};
 use train::{
-    Access, ArtifactError, Draft, Maker, Making, NewFile, Origin, Placed, Recipe, Record, Registry,
-    windows,
+    Access, ArtifactError, Draft, Files, Maker, Making, NewFile, Origin, Placed, Recipe, Record,
+    Registry, run_store, windows,
 };
 use types::{
-    ArtifactKind, ArtifactRef, Body, By, Commit, ConversationId, ConversationStarted, Digest,
-    InputBody, Redacted, Snapshot, Timestamp,
+    Allow, ArtifactKind, ArtifactRef, Body, By, Commit, ConversationId, ConversationStarted,
+    Digest, InputBody, Redacted, RunStarted, Snapshot, Timestamp,
 };
 
 use ArtifactKind::{Environment, Task, Trajectory, Verifier};
@@ -82,7 +83,10 @@ impl Store {
         };
         self.append(c, ms, Body::ConversationStarted(started));
         for message in messages {
-            let message = self.blobs().put(message.as_bytes()).unwrap();
+            let message = self
+                .blobs()
+                .put(&self.blobs().hold().unwrap(), message.as_bytes())
+                .unwrap();
             self.append(c, ms + 1, Body::InputUser(InputBody { message }));
         }
     }
@@ -231,6 +235,22 @@ fn refusals(r: &Arc<Registry>, access: &Access, it: &ArtifactRef) -> Vec<String>
 fn unknown(kind: ArtifactKind) -> ArtifactRef {
     let digest = Digest(format!("sha256:{}", "0".repeat(64)));
     ArtifactRef { kind, digest }
+}
+
+/// eft keeps the files of the start alone. The agent may have changed them
+/// before a later event.
+#[test]
+fn a_later_part_of_a_conversation_does_not_say_that_it_has_the_files_of_the_start() {
+    let s = Store::new();
+    s.conversation("c", 100, '1', &["fix it", "no, that way"]);
+    let access = s.host(&[("c", 100, Train)]);
+    let r = s.registry();
+    let files = |first| {
+        let part = r.record(&id("c"), first, 3).unwrap();
+        r.files(&access, &part).unwrap()
+    };
+    assert_eq!(files(1), Files::Snapshot(Commit("1".repeat(40))));
+    assert_eq!(files(2), Files::Unknown);
 }
 
 #[test]
@@ -654,7 +674,7 @@ fn what_a_draft_leaves_out_of_an_event_is_of_the_conversation_that_it_names() {
     let inputs = [x, y];
     let call = r.making(host.clone(), maker(1), &inputs).unwrap();
     for input in &inputs {
-        assert_eq!(call.shown(input, 1, 9, 99).unwrap().len(), 1);
+        assert_eq!(call.shown(input, 1, 9, 99, &|_, _| false).unwrap().len(), 1);
     }
     let event = json!({"seq": 1, "conversation": "y"});
     let body = json!({"source": "derived", "events": [event]});
@@ -838,7 +858,12 @@ fn a_short_draft_does_not_make_much() {
 #[test]
 fn an_event_that_is_not_known_is_kept_as_it_is() {
     let s = Store::new();
-    let [text, other] = ["text", "other"].map(|t| s.blobs().put(t.as_bytes()).unwrap().blob);
+    let [text, other] = ["text", "other"].map(|t| {
+        s.blobs()
+            .put(&s.blobs().hold().unwrap(), t.as_bytes())
+            .unwrap()
+            .blob
+    });
     let odd = json!({"a": {"blob": text, "size": "L"}, "b": {"blob": text, "size": 4},
                      "c": {"blob": other, "size": "M"}});
     let body = Body::Unknown {
@@ -900,7 +925,8 @@ fn a_deletion_revokes_also_if_it_is_cut_short() {
     let call = call.unwrap();
     // What a call left that was stopped before its line.
     let left = LocalBlobStore::new(s.root().join("registry"));
-    left.put(b"no line names it").unwrap();
+    left.put(&left.hold().unwrap(), b"no line names it")
+        .unwrap();
 
     // eft is stopped before the conversation itself is deleted.
     s.registry().revoke(&id("a")).unwrap();
@@ -931,7 +957,7 @@ fn a_deletion_revokes_also_if_it_is_cut_short() {
     s.log().delete(&id("a")).unwrap();
     assert_eq!(s.lines(), lines);
 
-    // One that was deleted with no word to the registry is revoked too.
+    // One that was deleted with no word to the registry is not read either.
     s.log().delete(&id("b")).unwrap();
     for artifact in b.all() {
         assert_eq!(
@@ -1000,6 +1026,182 @@ fn a_deletion_waits_for_an_artifact_that_can_not_be_read_now() {
     fs::rename(&aside, path).unwrap();
     assert!(r.revoke(&id("b")).unwrap());
     a.all().iter().for_each(|a| r.verify(a).unwrap());
+}
+
+/// What is only missing is not read, but was not revoked: it may come back.
+#[test]
+fn a_conversation_that_is_missing_now_loses_nothing_that_was_made_from_it() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train), ("c", 300, Train)];
+    for (c, ms, _) in place {
+        s.conversation(c, ms, '1', &[c]);
+    }
+    let host = s.host(&place);
+    let (a, b) = (Case::of(&s, &host, "a", "a"), Case::of(&s, &host, "b", "b"));
+    let r = s.registry();
+    let all = |c: &str| s.root().join("conversations").join(c);
+    let aside = s.root().join("aside");
+    fs::rename(all("a"), &aside).unwrap();
+    let log = files(&all("b").join("log"));
+    let texts: Vec<_> = log.iter().map(|f| fs::read(f).unwrap()).collect();
+    log.iter().for_each(|f| fs::write(f, "").unwrap());
+    let kept = s.kept();
+    r.revoke_after::<ArtifactError>(&id("c"), |gone| {
+        for artifact in a.all().into_iter().chain(b.all()) {
+            assert!(!gone(&artifact.digest));
+            let unusable = r.unusable(&[&artifact.digest]).unwrap();
+            assert_eq!(unusable, Some(&artifact.digest));
+        }
+        Ok(vec![])
+    })
+    .unwrap();
+    assert_eq!(s.kept(), kept);
+    fs::rename(&aside, all("a")).unwrap();
+    log.iter()
+        .zip(texts)
+        .for_each(|(f, text)| fs::write(f, text).unwrap());
+    for artifact in a.all().into_iter().chain(b.all()) {
+        r.verify(artifact).unwrap();
+    }
+
+    // Nothing says of a manifest that is lost that it was revoked. That it was
+    // is still said by the line of its conversation.
+    let lost = |of: &ArtifactRef| {
+        let name = of.digest.0.strip_prefix("sha256:").unwrap();
+        let path = s.kept().into_iter().find(|p| p.ends_with(name)).unwrap();
+        fs::remove_file(path).unwrap();
+    };
+    lost(&a.trajectory);
+    lost(&b.task);
+    let gone_with = |c: &str| {
+        let mut all = Vec::new();
+        r.revoke_after::<ArtifactError>(&id(c), |gone| {
+            all.extend([&a.trajectory, &a.task, &b.task].map(|x| gone(&x.digest)));
+            Ok(vec![])
+        })
+        .unwrap();
+        all
+    };
+    assert_eq!(gone_with("c"), [false; 3]);
+    assert_eq!(gone_with("a"), [true, true, false]);
+}
+
+/// A manifest says that what was made from it is revoked. So it goes last.
+#[test]
+fn a_redaction_that_was_cut_short_is_finished_by_the_next_deletion() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train)];
+    s.conversation("a", 100, '1', &["a secret"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let host = s.host(&place);
+    let a = Case::of(&s, &host, "a", "its own words");
+    redact(&s, "a", "a secret");
+    let find = |of: &ArtifactRef| {
+        let name = of.digest.0.strip_prefix("sha256:").unwrap();
+        s.kept().into_iter().find(|p| p.ends_with(name))
+    };
+    // The task can't be removed now.
+    let task = find(&a.task).unwrap();
+    let mode = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(task.parent().unwrap(), mode).unwrap();
+    };
+    mode(0o555);
+    assert!(s.registry().revoke(&id("b")).is_err());
+    mode(0o755);
+    assert!(find(&a.verifier).is_none());
+    assert!(find(&a.task).is_some() && find(&a.trajectory).is_some());
+    s.registry().revoke(&id("b")).unwrap();
+    assert_eq!(s.kept(), Vec::<PathBuf>::new());
+}
+
+/// What could not be deleted elsewhere is still known as revoked later. Its
+/// texts are not kept for that.
+#[test]
+fn what_was_left_of_a_redaction_is_gone_for_the_next_deletion_too() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train)];
+    s.conversation("a", 100, '1', &["a secret"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let a = Case::of(&s, &s.host(&place), "a", "its own words");
+    redact(&s, "a", "a secret");
+    let r = s.registry();
+    let asked = |left: Vec<Digest>| {
+        let mut said = false;
+        let before = |gone: &mut dyn FnMut(&Digest) -> bool| {
+            said = gone(&a.verifier.digest);
+            Ok::<_, ArtifactError>(left)
+        };
+        r.revoke_after(&id("b"), before).unwrap();
+        said
+    };
+    assert!(asked(vec![a.verifier.digest.clone()]));
+    // Its manifest, and those of the trajectory and the task that it is of.
+    assert_eq!(s.kept().len(), 3);
+    assert!(asked(vec![]));
+    assert!(s.kept().is_empty() && !asked(vec![]));
+}
+
+/// It says nothing of what it was made from, as one that is lost.
+#[test]
+fn a_damaged_manifest_of_what_was_left_holds_up_no_deletion() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train)];
+    s.conversation("a", 100, '1', &["a secret"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let a = Case::of(&s, &s.host(&place), "a", "its own words");
+    redact(&s, "a", "a secret");
+    let name = a.task.digest.0.strip_prefix("sha256:").unwrap();
+    let task = s.kept().into_iter().find(|p| p.ends_with(name)).unwrap();
+    fs::write(&task, "{}").unwrap();
+    let left = vec![a.verifier.digest.clone()];
+    let before = |_: &mut dyn FnMut(&Digest) -> bool| Ok::<_, ArtifactError>(left);
+    s.registry().revoke_after(&id("b"), before).unwrap();
+    let name = a.verifier.digest.0.strip_prefix("sha256:").unwrap();
+    assert!(s.kept().iter().any(|p| p.ends_with(name)));
+}
+
+/// It is made from both, and is asked for the lost one first.
+#[test]
+fn what_is_made_of_something_lost_and_something_revoked_is_revoked() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train)];
+    s.conversation("a", 100, '1', &["a secret"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let a = Case::of(&s, &s.host(&place), "a", "its own words");
+    let name = a.task.digest.0.strip_prefix("sha256:").unwrap();
+    let task = s.kept().into_iter().find(|p| p.ends_with(name)).unwrap();
+    fs::remove_file(task).unwrap();
+    redact(&s, "a", "a secret");
+    s.registry().revoke(&id("b")).unwrap();
+    assert!(s.kept().is_empty());
+}
+
+/// A conversation that an older eft deleted left what was made from it.
+#[test]
+fn what_is_still_there_of_a_conversation_is_known() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train)];
+    s.conversation("a", 100, '1', &["a"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let a = Case::of(&s, &s.host(&place), "a", "a");
+    s.log().delete(&id("a")).unwrap();
+    let r = s.registry();
+    assert!(r.holds(&id("a")).unwrap() && !r.holds(&id("b")).unwrap());
+    // It is until the last of it is gone: the texts go before a manifest.
+    let name = a.trajectory.digest.0.strip_prefix("sha256:").unwrap();
+    let last = s.kept().into_iter().find(|p| p.ends_with(name)).unwrap();
+    let mode = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(last.parent().unwrap(), mode).unwrap();
+    };
+    mode(0o555);
+    assert!(r.revoke(&id("a")).is_err());
+    mode(0o755);
+    assert_eq!(s.kept(), [last]);
+    assert!(r.holds(&id("a")).unwrap());
+    r.revoke(&id("a")).unwrap();
+    assert!(!r.holds(&id("a")).unwrap() && s.kept().is_empty());
 }
 
 /// The first artifact of a store can be made while its conversation is
@@ -1075,7 +1277,7 @@ fn all_variants_of_a_conversation_move_together_and_are_not_held_back_again() {
     let s = Store::new();
     let deny = |c: &str, ms| {
         use types::*;
-        let args = s.blobs().put(b"{}").unwrap();
+        let args = s.blobs().put(&s.blobs().hold().unwrap(), b"{}").unwrap();
         let claims = Claims {
             reads: vec![],
             writes: vec![],
@@ -1259,4 +1461,174 @@ fn what_you_add_is_a_family_of_its_own_in_the_window_that_you_say() {
     let recorded = draft(Trajectory, json!({ "source": "recorded" }), &[]);
     let e = add(recorded, Train).unwrap_err();
     assert!(matches!(e, ArtifactError::Refused(_)), "{e}");
+}
+
+/// Writes the log of a run of `case` in a store of its own, in which the agent
+/// says each of `messages`. It has the plan too.
+fn run_of(s: &Store, run: &str, case: [&ArtifactRef; 3], messages: &[&str]) {
+    let root = run_store(s.root(), &id(run));
+    let (log, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
+    let fence = log.acquire(&id(run)).unwrap();
+    let began = RunStarted {
+        task: case[0].digest.clone(),
+        environment: case[1].digest.clone(),
+        plan: blobs
+            .put(&blobs.hold().unwrap(), b"the plan is private")
+            .unwrap(),
+        commit: Commit("1".repeat(40)),
+        allow: Allow::All,
+    };
+    let said = messages.iter().map(|m| {
+        let message = blobs.put(&blobs.hold().unwrap(), m.as_bytes()).unwrap();
+        Body::InputUser(InputBody { message })
+    });
+    for body in [Body::RunStarted(began)].into_iter().chain(said) {
+        let draft = EventDraft {
+            ts: at(500),
+            call: None,
+            cand: None,
+            by: By::Kernel,
+            body,
+        };
+        log.append(&id(run), draft, fence).unwrap();
+    }
+    log.release(&id(run), fence).unwrap();
+}
+
+#[test]
+fn a_fresh_run_is_a_trajectory_of_the_family_of_its_case() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Gate)];
+    s.conversation("a", 100, '1', &["a"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let host = s.host(&place);
+    let (a, b) = (Case::of(&s, &host, "a", "a"), Case::of(&s, &host, "b", "b"));
+    run_of(&s, "r1", a.case(), &["the run says this"]);
+    run_of(&s, "r2", a.case(), &["the run says this"]);
+    run_of(&s, "r3", b.case(), &["held back"]);
+    let r = s.registry();
+    let ran = |run: &str, of: &Case| r.ran(&id(run), &of.case().map(Clone::clone), 7);
+
+    // What each run did is a trajectory of its own, and in no other window
+    // than its case.
+    let (one, two, held) = (
+        ran("r1", &a).unwrap(),
+        ran("r2", &a).unwrap(),
+        ran("r3", &b).unwrap(),
+    );
+    assert_ne!(one, two);
+    assert_eq!(ran("r1", &a).unwrap(), one);
+    let search = s.search(&place);
+    let found = r.find(&search, Train, Trajectory).unwrap();
+    assert_eq!(found, [a.trajectory.clone(), one.clone(), two.clone()]);
+    let nothing = refusals(&r, &search, &unknown(Trajectory));
+    assert_eq!(refusals(&r, &search, &held), nothing);
+    r.verify(&one).unwrap();
+    // Not one of another case, nor one that is not there.
+    assert!(matches!(ran("r3", &a), Err(ArtifactError::Refused(_))));
+    assert!(matches!(ran("r4", &a), Err(ArtifactError::Unavailable)));
+
+    let read = r.get(&search, &one).unwrap();
+    let body: Value = serde_json::from_str(&read.body).unwrap();
+    let is = json!({"source": "fresh", "run": "r1", "first": 1, "last": 2, "seed": 7});
+    assert_eq!(body, is);
+    let of: Vec<_> = read.manifest.parents.iter().map(|p| &p.artifact).collect();
+    assert_eq!(of, a.case());
+    assert_eq!(r.events(&search, &one, 1, 9).unwrap().len(), 2);
+    // Its environment says which files it started from.
+    assert_eq!(r.files(&search, &one).unwrap(), Files::Unknown);
+
+    // A plugin is shown what the run said, and of the plan the hash alone.
+    let call = r.making(search.clone(), maker(1), std::slice::from_ref(&one));
+    let call = call.unwrap();
+    let shown = call.shown(&one, 1, 9, 1 << 20, &|_, _| false).unwrap();
+    let shown: String = shown.into_iter().map(|(_, body)| body).collect();
+    assert!(shown.contains("the run says this"), "{shown}");
+    assert!(!shown.contains("the plan is private"), "{shown}");
+    // What it makes of that refers to texts of the run.
+    let cut = draft(
+        Trajectory,
+        json!({"source": "derived", "events": [{"seq": 2}]}),
+        &[],
+    );
+    let cut = call.finish(vec![cut]).unwrap().remove(0);
+    assert_eq!(r.events(&search, &cut, 1, 9).unwrap().len(), 1);
+    r.verify(&cut).unwrap();
+}
+
+#[test]
+fn a_fresh_run_goes_with_what_its_case_was_made_from() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train)];
+    s.conversation("a", 100, '1', &["a secret"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let host = s.host(&place);
+    let (a, b) = (Case::of(&s, &host, "a", "a"), Case::of(&s, &host, "b", "b"));
+    let r = s.registry();
+    let ran = |run: &str, of: &Case| {
+        run_of(&s, run, of.case(), &["it says"]);
+        r.ran(&id(run), &of.case().map(Clone::clone), 7)
+    };
+    let (of_a, of_b) = (ran("r1", &a).unwrap(), ran("r2", &b).unwrap());
+    let there = |it: &ArtifactRef| r.get(&host, it).is_ok();
+
+    // With a redaction it can't be read any more, and nothing new is kept.
+    redact(&s, "a", "a secret");
+    assert_eq!((there(&of_a), there(&of_b)), (false, true));
+    assert!(matches!(ran("r3", &a), Err(ArtifactError::Unavailable)));
+    // The run was deleted first, as eft does it. Its manifest goes too.
+    fs::remove_dir_all(run_store(s.root(), &id("r1"))).unwrap();
+    r.revoke(&id("b")).unwrap();
+    assert!(!there(&of_b));
+    assert_eq!(s.kept(), Vec::<PathBuf>::new());
+}
+
+/// Each artifact here is made from both of the generation before, so there
+/// are 2^40 ways up to the first.
+#[test]
+fn a_family_of_many_generations_is_read_in_no_time() {
+    let s = Store::new();
+    let place = [("a", 100, Train), ("b", 200, Train)];
+    s.conversation("a", 100, '1', &["a"]);
+    s.conversation("b", 200, '1', &["b"]);
+    let host = s.host(&place);
+    let r = s.registry();
+    let first = r.record(&id("a"), 1, 2).unwrap();
+    let mut last = vec![first.clone()];
+    for i in 0..40 {
+        let call = r.making(host.clone(), maker(1), &last).unwrap();
+        let two = ["x", "y"].map(|x| task(&format!("{x}{i}")));
+        last = call.finish(two.into()).unwrap();
+    }
+    last.push(first.clone());
+    let call = r.making(host.clone(), maker(1), &last).unwrap();
+    call.events(&first, 1, 9).unwrap();
+    let body = json!({"source": "derived", "events": [{"seq": 2}]});
+    let cut = call.finish(vec![draft(Trajectory, body, &[])]).unwrap();
+    let cut = cut[0].clone();
+
+    let (done, ended) = std::sync::mpsc::channel();
+    let root = s.root().to_path_buf();
+    std::thread::spawn(move || {
+        assert_eq!(r.events(&host, &cut, 1, 9).unwrap().len(), 1);
+        assert_eq!(
+            r.events_shown(&host, &cut, 1, 9, 99, &|_, _| false)
+                .unwrap()
+                .len(),
+            1
+        );
+        r.verify(&cut).unwrap();
+        // What a deletion could not finish keeps all that it was made from.
+        let left = |_: &mut dyn FnMut(&Digest) -> bool| Ok(vec![cut.digest.clone()]);
+        r.revoke_after::<ArtifactError>(&id("b"), left).unwrap();
+        assert!(r.get(&host, &cut).is_ok());
+        // Nor is it looked for again on each way if the first is lost.
+        let name = first.digest.0.strip_prefix("sha256:").unwrap();
+        let kept = files(&root.join("registry/blobs"));
+        fs::remove_file(kept.iter().find(|p| p.ends_with(name)).unwrap()).unwrap();
+        assert!(r.get(&host, &cut).is_err());
+        done.send(()).unwrap();
+    });
+    let ended = ended.recv_timeout(std::time::Duration::from_secs(60));
+    ended.expect("it takes no time");
 }

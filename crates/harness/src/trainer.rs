@@ -7,6 +7,8 @@
 //! and dev windows and no other (T3), and lets a search write in the crate
 //! of one plugin (T2).
 
+mod examples;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicU32;
@@ -15,20 +17,22 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use agent_loop::LoadedPlugin;
 use event_log::{BlobStore, Content, JsonlStore, LocalBlobStore, LogStore};
-use gateway::{Gateway, ModelKey, Secrets, UnconfinedBackend};
+use gateway::{Gateway, SecretHeader, Secrets, UnconfinedBackend};
 use host::{
     Attempt, BuildReport, Host, ModelAdapter, ModelRequest, Outcome, ParamInfo, Policy, Rejection,
     Request, Training,
 };
-use kernel::{Action, Budget, GateSettings, Param, Proposal, Turn, TurnInput};
+use kernel::{Action, Budget, GateSettings, Grant, Param, Proposal, Turn, TurnInput};
 use types::{
     BlobRef, Body, CallId, CandId, CandState, Claims, Commit, ConversationId, Event, PluginKind,
-    Risk, Tier,
+    Risk, Seq, Tier,
 };
 use versions::{Ledger, PluginFile, Rejected, Versions};
 
+use crate::contents::Contents;
 use crate::harness::{BASE, loader, own, store, submit, windows};
 use crate::{Error, shipped};
+use examples::{Examples, Tasks};
 
 /// The most that a search writes in one candidate, in bytes.
 const WRITES: usize = 1 << 20;
@@ -74,19 +78,30 @@ pub struct Tried {
 /// `secrets`.
 ///
 /// It builds what the search wrote, with nobody watching. Where eft has no
-/// sandbox for a build that is refused, unless `unconfined`.
-pub fn train(source: &Path, secrets: Box<dyn Secrets>, unconfined: bool) -> Result<Trained, Error> {
+/// sandbox for a build that is refused, unless `unconfined`. Where the
+/// sandbox can't hold a build it always is.
+///
+/// `tell` gets what the owner has to know of the step, however it ends, and
+/// no plugin does.
+pub fn train(
+    source: &Path,
+    secrets: Box<dyn Secrets>,
+    unconfined: bool,
+    tell: &mut dyn FnMut(String),
+) -> Result<Trained, Error> {
     if !unconfined && !gateway::confine::AVAILABLE {
         return Err(Error::Unconfined);
     }
+    gateway::confine::check().map_err(Error::Sandbox)?;
     let versions = Versions::open(source)?;
     let main = versions.resolve("refs/heads/main")?;
     let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
     let lacks = |what: &str| Error::Recipe(format!("it lacks {what}, which training needs"));
     let trainers = recipe.plugins.clone();
     let trainers = trainers.ok_or_else(|| lacks("[plugins], with attributor and search"))?;
-    let budget = recipe.budget;
-    let budget = budget.ok_or_else(|| lacks("[budget], with model_calls"))?;
+    if recipe.budget.is_none() {
+        return Err(lacks("[budget], with model_calls"));
+    }
 
     let manifest = versions.manifest(&main)?;
     let root = store(source, manifest.store.clone())?;
@@ -110,7 +125,12 @@ pub fn train(source: &Path, secrets: Box<dyn Secrets>, unconfined: bool) -> Resu
     if let Some(newest) = shown {
         held.shows(newest)?;
     }
+    let access = [
+        train::Access::search(&held, &placed)?,
+        train::Access::host(&held, &placed)?,
+    ];
     drop(held);
+    let secrets: Arc<dyn Secrets> = secrets.into();
 
     let (host, kept) = loader(source, &versions)?;
     let built = shipped::built();
@@ -125,10 +145,6 @@ pub fn train(source: &Path, secrets: Box<dyn Secrets>, unconfined: bool) -> Resu
     let search = host
         .search(&load(&trainers.search)?)
         .map_err(|e| bad(&trainers.search, e))?;
-    let adapter = &manifest.model.adapter;
-    let adapter = host
-        .model_adapter(&load(adapter)?)
-        .map_err(|e| bad(adapter, e))?;
     let policies = versions.plugins(&main, &host, &kept, &built)?.policies;
 
     let seen = placed.into_iter().filter_map(|p| match p.window {
@@ -136,13 +152,30 @@ pub fn train(source: &Path, secrets: Box<dyn Secrets>, unconfined: bool) -> Resu
         kernel::Window::Dev => Some((p.id.0, host::Window::Dev)),
         kernel::Window::Gate | kernel::Window::Test => None,
     });
+    let allowed = recipe.fresh.as_ref().map_or(&[][..], |f| &f.secret_files);
+    let contents = Arc::new(Contents::of(&manifest, secrets.clone(), allowed));
+    for secret in contents.unknown() {
+        tell(format!(
+            "{secret}: nothing that the plugins read is searched for it."
+        ));
+    }
+    let asks = Arc::new(Asks::open(source, Box::new(secrets.clone()))?);
     let step = Arc::new(Step {
+        tasks: Tasks::open(
+            source,
+            &root,
+            &recipe,
+            access,
+            (asks.clone(), contents.clone()),
+            secrets,
+        )?,
+        contents,
         source: source.into(),
         ledger: Ledger::open(&root),
         log: JsonlStore::new(&root),
         blobs: LocalBlobStore::new(&root),
         seen: seen.collect(),
-        asks: Asks::new(secrets, manifest.model, adapter, budget.model_calls)?,
+        asks,
         host,
         kept,
         versions,
@@ -153,8 +186,29 @@ pub fn train(source: &Path, secrets: Box<dyn Secrets>, unconfined: bool) -> Resu
             drafts: HashMap::new(),
             tried: Vec::new(),
             unanswered: None,
+            failed: None,
         }),
     });
+    let trained = tried(&step, &trainers, &attributor, &search);
+    if let Some((n, first)) = step.contents.kept_back() {
+        tell(format!(
+            "What was kept back from the plugins, since it has a secret in it: {n} texts or \
+             files. The first has {first} in it."
+        ));
+    }
+    if let Some(why) = step.tasks.index.left_out() {
+        tell(format!("A case was left out: {why}."));
+    }
+    trained
+}
+
+/// What the plugins do in one step, and what came of it.
+fn tried(
+    step: &Arc<Step>,
+    trainers: &train::Trainers,
+    attributor: &host::Attributor,
+    search: &host::Search,
+) -> Result<Trained, Error> {
     let failures = step.failures()?;
     if failures.is_empty() {
         return Ok(Trained::NoFailure);
@@ -165,12 +219,22 @@ pub fn train(source: &Path, secrets: Box<dyn Secrets>, unconfined: bool) -> Resu
         .map_err(|e| crashed(&trainers.attributor, e))?;
     let searched = match critiques.is_empty() {
         true => Ok(()),
-        false => search.step(step.clone(), &critiques).map(drop),
+        false => {
+            step.record()?;
+            let examples = Arc::new(Examples(step.clone()));
+            let index = step.tasks.index.clone();
+            let searched = search.step(step.clone(), index, examples, &critiques);
+            searched.map(drop)
+        }
     };
     let crash = searched.err().map(|e| crashed(&trainers.search, e));
-    let unanswered = step.state().unanswered.take().map(Error::Unanswered);
+    let (unanswered, failed) = {
+        let mut state = step.state();
+        (state.unanswered.take(), state.failed.take())
+    };
+    let crash = crash.or(unanswered.map(Error::Unanswered)).or(failed);
     // What landed is told, also if the search crashed after it.
-    match (step.end()?, crash.or(unanswered)) {
+    match (step.end()?, crash) {
         (tried, Some(crash)) if tried.is_empty() => Err(crash),
         (tried, crash) => Ok(Trained::Tried(tried, crash)),
     }
@@ -192,7 +256,12 @@ struct Step {
     policies: Vec<LoadedPlugin<Policy>>,
     /// The conversations that a plugin may see, oldest first (T3).
     seen: Vec<(String, host::Window)>,
-    asks: Asks,
+    /// What no plugin gets.
+    contents: Arc<Contents>,
+    /// One count for all that the step asks the model.
+    asks: Arc<Asks>,
+    /// What a search may ask for besides replay.
+    tasks: Tasks,
     state: Mutex<State>,
 }
 
@@ -201,6 +270,9 @@ struct State {
     tried: Vec<Tried>,
     /// Why the model did not answer, if that is how the last call of it ended.
     unanswered: Option<String>,
+    /// Why something that the search asked for failed, for you: the search
+    /// is told that it did, and no more.
+    failed: Option<Error>,
 }
 
 /// A candidate of this step: what the search wrote.
@@ -230,13 +302,13 @@ impl Step {
         Ok((ConversationId(id.clone()), *window))
     }
 
-    /// Conversation `c`, decided again by `policies`.
+    /// Conversation `c` up to its event `head`, decided again by `policies`.
     fn outcome(
         &self,
-        c: &ConversationId,
+        (c, head): (&ConversationId, Seq),
         policies: &[LoadedPlugin<Policy>],
     ) -> Result<train::Outcome, train::Error> {
-        let replay = train::replay(&self.log, &self.blobs, c, u64::MAX, BASE, policies)?;
+        let replay = train::replay(&self.log, &self.blobs, c, head, BASE, policies)?;
         Ok(replay.outcome())
     }
 
@@ -244,7 +316,7 @@ impl Step {
     /// checks: it says nothing, and does not end the step.
     fn scored(
         &self,
-        c: &ConversationId,
+        c: (&ConversationId, Seq),
         policies: &[LoadedPlugin<Policy>],
     ) -> Result<Outcome, String> {
         match self.outcome(c, policies) {
@@ -265,12 +337,13 @@ impl Step {
     fn failures(&self) -> Result<Vec<String>, Error> {
         let mut failures = Vec::new();
         for (id, _) in &self.seen {
-            let outcome = match self.outcome(&ConversationId(id.clone()), &self.policies) {
-                Ok(outcome) => outcome,
-                // Its arguments were redacted: it says nothing.
-                Err(train::Error::Args(_)) => continue,
-                Err(e) => return Err(e.into()),
-            };
+            let outcome =
+                match self.outcome((&ConversationId(id.clone()), Seq::MAX), &self.policies) {
+                    Ok(outcome) => outcome,
+                    // Its arguments were redacted: it says nothing.
+                    Err(train::Error::Args(_)) => continue,
+                    Err(e) => return Err(e.into()),
+                };
             let checks: Vec<_> = outcome.checks.iter().map(|c| (c.0.as_str(), c.1)).collect();
             if kernel::passes(&checks, &self.recipe.objective.outcomes) == Some(false) {
                 failures.push(id.clone());
@@ -354,6 +427,23 @@ impl Step {
         }
     }
 
+    /// The policies of a candidate's `commit`, once it is built and loads. The
+    /// inner error is the search's to mend.
+    fn policies_of(
+        &self,
+        commit: &Commit,
+    ) -> Result<Result<Vec<LoadedPlugin<Policy>>, String>, String> {
+        let plugins = self
+            .versions
+            .plugins(commit, &self.host, &self.kept, &shipped::built());
+        match plugins {
+            Ok(plugins) => Ok(Ok(plugins.policies)),
+            Err(versions::Error::Build(_, why)) => Ok(Err(why)),
+            Err(e @ versions::Error::Plugin(..)) => Ok(Err(text(e))),
+            Err(e) => Err(text(e)),
+        }
+    }
+
     /// Ends the step: a candidate that was not submitted, or that `main`
     /// moved under, is removed. Those of a step that was stopped stay.
     fn end(&self) -> Result<Vec<Tried>, Error> {
@@ -382,24 +472,34 @@ pub(crate) struct Asks {
 }
 
 impl Asks {
-    pub(crate) fn new(
-        secrets: Box<dyn Secrets>,
-        model: versions::ModelEntry,
-        adapter: ModelAdapter,
-        most: u32,
-    ) -> Result<Asks, Error> {
+    /// The model of the agent at `source`, as often as `[budget] model_calls`
+    /// of its recipe says.
+    pub(crate) fn open(source: &Path, secrets: Box<dyn Secrets>) -> Result<Asks, Error> {
+        let versions = Versions::open(source)?;
+        let main = versions.resolve("refs/heads/main")?;
+        let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
+        let model = versions.manifest(&main)?.model;
+        let (host, kept) = loader(source, &versions)?;
+        let (_, bytes) = versions.plugin(&main, &model.adapter, &kept, &shipped::built())?;
+        let adapter = host.model_adapter(&bytes);
+        let adapter = adapter.map_err(|e| Error::Plugin(model.adapter.clone(), e))?;
         Ok(Asks {
             gateway: Gateway::new(Box::new(UnconfinedBackend), secrets)?,
             model,
             adapter,
-            most,
+            most: recipe.budget.map_or(0, |budget| budget.model_calls),
             calls: AtomicU32::new(0),
         })
     }
 
+    /// Whether it was not asked yet.
+    pub(crate) fn unasked(&self) -> bool {
+        self.calls.load(Relaxed) == 0
+    }
+
     /// The model's reply, or why there is none. `None` once the budget is
     /// spent.
-    pub(crate) fn complete(&self, request: &Request) -> Option<Result<String, String>> {
+    pub(crate) fn complete(&self, request: &Request) -> Option<Result<String, NoReply>> {
         let one_more = |calls| (calls < self.most).then_some(calls + 1);
         let call = self.calls.try_update(Relaxed, Relaxed, one_more).ok()?;
         Some(self.ask(request, u64::from(call) + 1))
@@ -407,7 +507,7 @@ impl Asks {
 
     /// Asks the model of `main`, through the gateway. The kernel makes the
     /// grant, for the model's host alone, as it does for the loop.
-    fn ask(&self, request: &Request, call: u64) -> Result<String, String> {
+    fn ask(&self, request: &Request, call: u64) -> Result<String, NoReply> {
         let m = &self.model;
         let request = ModelRequest {
             model: m.name.clone(),
@@ -441,35 +541,8 @@ impl Asks {
             },
             claims: Some(claims),
         };
-        let on = |input| {
-            let mut turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
-            turn.on(input).map_err(|e| format!("{e:?}"))
-        };
-        let mut actions = on(TurnInput::Propose(vec![proposal]))?;
-        let mut seq = 0;
-        let grant = loop {
-            let mut next = Vec::new();
-            let mut grant = None;
-            for action in actions {
-                match action {
-                    Action::Append { .. } => {
-                        seq += 1;
-                        next.extend(on(TurnInput::Durable(seq))?);
-                    }
-                    Action::CollectVotes(call) => {
-                        next.extend(on(TurnInput::Voted(call, vec![]))?);
-                    }
-                    Action::Run(granted) => grant = Some(granted),
-                    Action::AskUser(_) => {}
-                }
-            }
-            match grant {
-                Some(grant) => break grant,
-                None if next.is_empty() => return Err("the kernel grants no model call".into()),
-                None => actions = next,
-            }
-        };
-        let key = m.key.as_ref().map(|k| ModelKey {
+        let grant = grant(&turn, proposal)?;
+        let key = m.key.as_ref().map(|k| SecretHeader {
             secret: k.secret.clone(),
             header: k.header.clone(),
             prefix: k.prefix.clone(),
@@ -483,10 +556,66 @@ impl Asks {
         let read = |_| Err("the reply is a stream, which was not asked for".into());
         let reply = self
             .gateway
-            .model(&turn, &grant, &left, http, key.as_ref(), &read)
-            .map_err(text)?;
-        let reply = self.adapter.decode(&reply.into()).map_err(text)??;
+            .model(&turn, &grant, &left, http, key.as_ref(), &read);
+        let reply = reply.map_err(|e| NoReply {
+            why: text(e),
+            outage: true,
+        })?;
+        let failure = kernel::Failure {
+            status: Some(reply.status),
+            retry_after_ms: None,
+        };
+        let outage = !(200..300).contains(&reply.status) && kernel::outage(&failure);
+        let reply = self.adapter.decode(&reply.into()).map_err(text);
+        let reply = reply.and_then(|reply| reply);
+        let reply = reply.map_err(|why| NoReply { why, outage })?;
         Ok(reply.content)
+    }
+}
+
+/// Why the model gave no reply that can be used.
+pub(crate) struct NoReply {
+    pub(crate) why: String,
+    /// Whether that is its provider's fault: the same may work later.
+    pub(crate) outage: bool,
+}
+
+impl From<String> for NoReply {
+    fn from(why: String) -> NoReply {
+        NoReply { why, outage: false }
+    }
+}
+
+/// The grant for `proposal` in `turn`, which the kernel makes as it does for
+/// the loop. No policy votes: it is for a call that eft itself makes.
+pub(crate) fn grant(turn: &Mutex<Turn>, proposal: Proposal) -> Result<Grant, String> {
+    let on = |input| {
+        let mut turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        turn.on(input).map_err(|e| format!("{e:?}"))
+    };
+    let mut actions = on(TurnInput::Propose(vec![proposal]))?;
+    let mut seq = 0;
+    loop {
+        let mut next = Vec::new();
+        let mut grant = None;
+        for action in actions {
+            match action {
+                Action::Append { .. } => {
+                    seq += 1;
+                    next.extend(on(TurnInput::Durable(seq))?);
+                }
+                Action::CollectVotes(call) => {
+                    next.extend(on(TurnInput::Voted(call, vec![]))?);
+                }
+                Action::Run(granted) => grant = Some(granted),
+                Action::AskUser(_) => {}
+            }
+        }
+        match grant {
+            Some(grant) => return Ok(grant),
+            None if next.is_empty() => return Err("the kernel grants no call".into()),
+            None => actions = next,
+        }
     }
 }
 
@@ -521,13 +650,14 @@ impl Training for Step {
                 Body::CallDeclared(call) if call.tool != agent_loop::MODEL_TOOL => ARGS,
                 _ => SHOWN,
             };
-            let read = |blob: &types::Digest, most| match self.blobs.get_prefix(blob, most) {
+            let read = |blob: &types::Digest| match self.blobs.get(blob) {
                 Ok(Content::Present(bytes)) => Ok(Some(bytes)),
-                Ok(_) => Ok(None),
+                Ok(_) | Err(event_log::Error::Changed(_)) => Ok(None),
                 Err(e) => Err(text(e)),
             };
-            train::show(&mut body, most, &read)?;
-            Ok((e, body.to_string()))
+            let keep_back = |text: &str| self.contents.text(text).is_some();
+            train::show(&mut body, most, &read, &keep_back)?;
+            Ok((e, self.contents.body(body.to_string()).0))
         };
         events.into_iter().map(shown).collect()
     }
@@ -537,7 +667,7 @@ impl Training for Step {
         if at != "main" && at != self.main.0 {
             return Err(format!("`{at}` is not main, which this step started at"));
         }
-        self.scored(&id, &self.policies)
+        self.scored((&id, Seq::MAX), &self.policies)
     }
 
     fn params(&self) -> Result<Vec<ParamInfo>, String> {
@@ -677,16 +807,10 @@ impl Training for Step {
             Err(why) => return Ok(Err(why)),
         };
         // It loads as what its slot needs, too.
-        let shipped = shipped::built();
-        match self
-            .versions
-            .plugins(&commit, &self.host, &self.kept, &shipped)
-        {
-            Ok(_) => {}
-            Err(versions::Error::Build(_, why)) => return Ok(Err(why)),
-            Err(e @ versions::Error::Plugin(..)) => return Ok(Err(text(e))),
-            Err(e) => return Err(text(e)),
+        if let Err(why) = self.policies_of(&commit)? {
+            return Ok(Err(why));
         }
+        let shipped = shipped::built();
         let name = match &self.state().drafts[cand].param {
             Some((_, name)) => name.clone(),
             None => return Ok(Err("nothing is written in it".into())),
@@ -701,16 +825,13 @@ impl Training for Step {
 
     fn eval_dev(&self, cand: &str, on: &[String]) -> Result<Vec<Outcome>, String> {
         let commit = self.commit(cand)??;
-        let plugins = self
-            .versions
-            .plugins(&commit, &self.host, &self.kept, &shipped::built());
-        let policies = plugins.map_err(text)?.policies;
+        let policies = self.policies_of(&commit)??;
         let score = |id: &String| {
             let (c, window) = self.seen(id)?;
             if window != host::Window::Dev {
                 return Err(format!("`{id}` is not of the dev window"));
             }
-            self.scored(&c, &policies)
+            self.scored((&c, Seq::MAX), &policies)
         };
         on.iter().map(score).collect()
     }
@@ -767,6 +888,7 @@ impl Training for Step {
         let Some(reply) = self.asks.complete(request) else {
             return Ok(Err("the budget of model calls is spent".into()));
         };
+        let reply = reply.map_err(|none| none.why);
         self.state().unanswered = reply.as_ref().err().cloned();
         Ok(reply)
     }

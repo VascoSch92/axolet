@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_loop::{Config, Model, Plugins};
 use event_log::{EventDraft, JsonlStore, LocalBlobStore, Log, LogStore};
-use gateway::{ModelKey, SandboxBackend, Secrets, UnconfinedBackend};
+use gateway::{SandboxBackend, SecretHeader, Secrets, UnconfinedBackend};
 use host::Host;
 use kernel::{Budget, Judged};
 use train::{Asked, Held, Record};
@@ -17,7 +17,7 @@ use types::{
 };
 use versions::{Bumped, Ledger, Passed, RecipeFile, Review, Rules, Upstream, Versions};
 
-use crate::{Conversation, Error, shipped, snapshot};
+use crate::{Conversation, Error, fresh, shipped, snapshot};
 
 /// What each plugin call may use (W1).
 const PLUGIN_LIMITS: host::Limits = host::Limits {
@@ -250,13 +250,21 @@ pub fn bump(source: &Path) -> Result<Option<Bumped>, Error> {
     Ok(versions.bump(&upstream, &host, &kept, &shipped::built())?)
 }
 
-/// Deletes the conversation `id` of the store at `root` for good: its log,
+/// Deletes the conversation `id` of the store at `root` for good: its log and
+/// those of its sub-agents,
 /// the messages, outputs and files that no other conversation has too, and
-/// all that was made from it to train on.
-/// Fails with [`Error::Leased`] while a turn of it runs.
+/// all that was made from it to train on, with the fresh runs of that. A
+/// workspace that is open now goes when its run ends.
+/// Fails with [`Error::Leased`] while a turn of it runs, and with
+/// [`Error::Running`] while a fresh run of it does. With [`Error::Left`] it is
+/// deleted, but a workspace that a run left is not.
 pub fn delete(root: &Path, id: &ConversationId) -> Result<(), Error> {
     let log = JsonlStore::new(root);
-    if !log.exists(id)? {
+    let registry = train::Registry::open(root);
+    // Without a log there may still be what was made from it: a deletion that
+    // was cut short leaves that, and so did one of an older eft.
+    let there = log.exists(id)?;
+    if !there && !registry.holds(id)? {
         return Err(Error::NotFound(id.clone()));
     }
     if log.held(id)? {
@@ -265,19 +273,33 @@ pub fn delete(root: &Path, id: &ConversationId) -> Result<(), Error> {
     // The log goes last: it is what says that there is something to delete.
     // What was made from it to train on goes first. From then on none of
     // that is read, also if this is cut short.
-    let registry = train::Registry::open(root);
+    fresh::idle(root, &registry, id)?;
+    let forget = || snapshot::forget(root, id).map_err(Error::Snapshot);
     let revoke = || {
-        let revoked = registry.revoke(id);
-        revoked.map_err(|e| Error::Artifacts(e.to_string()))
+        registry.revoke_after(id, |gone| {
+            let left = fresh::sweep(root, &registry, id, gone)?;
+            // Without a log only what was made says that something is left.
+            if !there {
+                forget()?;
+            }
+            Ok::<_, Error>(left)
+        })
     };
     let revoked = revoke()?;
-    snapshot::forget(root, id).map_err(Error::Snapshot)?;
-    log.delete(id)?;
+    let cleaned = fresh::clean(root);
+    if there {
+        forget()?;
+        // Its sub-agents before it: their ids say that they are its.
+        for agent in log.agents(id)? {
+            log.delete(&agent)?;
+        }
+        log.delete(id)?;
+    }
     // The first of all artifacts may have been made meanwhile.
     if !revoked {
         revoke()?;
     }
-    Ok(())
+    cleaned
 }
 
 /// What a harness shares with its conversations.
@@ -380,7 +402,7 @@ impl Harness {
                 max_tokens: m.model.max_tokens,
                 effort: m.model.effort,
                 stream: m.model.stream.unwrap_or(true),
-                key: m.model.key.map(|k| ModelKey {
+                key: m.model.key.map(|k| SecretHeader {
                     secret: k.secret,
                     header: k.header,
                     prefix: k.prefix,
@@ -388,6 +410,7 @@ impl Harness {
                 url: m.model.url,
             },
             commit,
+            capped: false,
         };
         Ok(Harness {
             shared: Arc::new(Shared {
@@ -544,6 +567,8 @@ pub(crate) fn now_ms() -> u64 {
 mod tests {
     use super::*;
 
+    use event_log::{BlobStore, Content};
+
     #[test]
     fn a_deleted_conversation_takes_what_was_made_from_it_with_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -562,6 +587,42 @@ mod tests {
         };
         let fence = log.acquire(&id).unwrap();
         log.append(&id, draft, fence).unwrap();
+        // With a sub-agent that it started.
+        let agent = event_log::agent_id(&id, &types::CallId("1.1.1".into()), 1);
+        let draft = EventDraft {
+            ts: Timestamp::from_ms(2),
+            call: None,
+            cand: None,
+            by: By::Kernel,
+            body: Body::ConversationStarted(ConversationStarted {
+                workspace: "/w".into(),
+                snapshot: None,
+            }),
+        };
+        let its = log.acquire(&agent).unwrap();
+        log.append(&agent, draft, its).unwrap();
+        let blobs = LocalBlobStore::new(root);
+        let reply = blobs.put(&blobs.hold().unwrap(), b"what it read").unwrap();
+        let draft = EventDraft {
+            ts: Timestamp::from_ms(3),
+            call: None,
+            cand: None,
+            by: By::Kernel,
+            body: Body::ModelResponse(types::ModelResponse {
+                model: "m".into(),
+                response: reply.clone(),
+                tokens: types::Tokens {
+                    input: 1,
+                    output: 1,
+                    reasoning: 0,
+                },
+                reasoning: None,
+            }),
+        };
+        log.append(&agent, draft, its).unwrap();
+        log.release(&agent, its).unwrap();
+        assert_eq!(log.conversations().unwrap(), std::slice::from_ref(&id));
+        assert_eq!(log.agents(&id).unwrap(), std::slice::from_ref(&agent));
         let registry = train::Registry::open(root);
         let made = registry.record(&id, 1, 1).unwrap();
         let kept = LocalBlobStore::new(root.join(event_log::REGISTRY));
@@ -576,6 +637,8 @@ mod tests {
         delete(root, &id).unwrap();
         assert!(registry.verify(&made).is_err());
         assert!(!manifest.exists());
+        assert!(!log.exists(&agent).unwrap());
+        assert_eq!(blobs.get(&reply.blob).unwrap(), Content::Missing);
     }
 
     /// eft may make the first artifact of a store while its conversation is

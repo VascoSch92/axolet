@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore};
 use gateway::{
     CUT, CUT_HEADER, Command, DirEntry, EntryKind, Gateway, GatewayError, HttpRequest, LINE_LIMIT,
-    Listing, Live, Match, ModelKey, OUTPUT_LIMIT, Piece, Pipe, Secret, Secrets, UnconfinedBackend,
+    Listing, Live, Match, OUTPUT_LIMIT, Piece, Pipe, Secret, SecretHeader, Secrets,
+    UnconfinedBackend,
 };
 use kernel::{Action, Budget, Grant, Proposal, ToolOutput, Turn, TurnInput};
 use types::{BlobRef, By, CallId, Claims, ConversationId, Decision, Digest, Retention, Risk};
@@ -30,6 +31,10 @@ struct Vault(HashMap<&'static str, &'static str>);
 impl Secrets for Vault {
     fn resolve(&self, name: &str) -> Option<Secret> {
         self.0.get(name).map(|v| Secret::new(*v))
+    }
+
+    fn any_in(&self, _: &[u8]) -> bool {
+        false
     }
 }
 
@@ -182,6 +187,93 @@ fn a_workspace_file_is_read_only_inside_it_and_never_a_secret_or_a_pipe() {
     let read = |root: &Path, path: &str| bound.workspace_file(s(root), path, 4);
     assert!(read(&work, "AGENTS.md").unwrap().is_some());
     assert!(not_granted(read(&dir, "outside.md")));
+}
+
+/// The files that a context plugin's pattern matches: in the workspace, and
+/// in the home folder only the skills, for a gateway that was given one.
+#[cfg(unix)]
+#[test]
+fn a_pattern_matches_files_in_the_workspace_and_only_skills_at_home() {
+    use std::os::unix::fs::symlink;
+    let (_d, dir) = dir();
+    let (work, home) = (dir.join("work"), dir.join("home"));
+    let skill = |root: &Path, name: &str| {
+        let at = root.join("skills").join(name);
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join("SKILL.md"), format!("{name}, a skill")).unwrap();
+    };
+    for name in ["b", "a", ".trash"] {
+        skill(&work, name);
+    }
+    fs::create_dir(work.join("skills/empty")).unwrap();
+    fs::write(work.join("skills/README.md"), "r").unwrap();
+    skill(&dir, "outside");
+    symlink(dir.join("skills/outside"), work.join("skills/out")).unwrap();
+    skill(&home, "h");
+    skill(&home, "secrets");
+    fs::write(home.join("diary.md"), "d").unwrap();
+    symlink("h", home.join("skills/link")).unwrap();
+    fs::create_dir(home.join("skills/trick")).unwrap();
+    symlink("../../diary.md", home.join("skills/trick/SKILL.md")).unwrap();
+
+    let gw = gateway().with_home(Some(&home));
+    let find = |gw: &Gateway, pattern: &str, most: usize| {
+        let found = gw.matching_files(s(&work), pattern, 4, most).unwrap();
+        let of = found.files.into_iter().map(|f| {
+            let read = f.read.map(|r| (r.real, r.data, r.left_out));
+            (f.path, read.ok())
+        });
+        (of.collect::<Vec<_>>(), found.more)
+    };
+    let hit = |path: &str, real: &Path, data: &str, left_out: u64| {
+        let read = (s(real).to_string(), data.as_bytes().to_vec(), left_out);
+        (path.to_string(), Some(read))
+    };
+    let a = hit(
+        "skills/a/SKILL.md",
+        &work.join("skills/a/SKILL.md"),
+        "a, a",
+        6,
+    );
+    let b = hit(
+        "skills/b/SKILL.md",
+        &work.join("skills/b/SKILL.md"),
+        "b, a",
+        6,
+    );
+    let out = ("skills/out/SKILL.md".to_string(), None);
+    let pattern = "skills/*/SKILL.md";
+    assert_eq!(find(&gw, pattern, 9), (vec![a.clone(), b, out], false));
+    assert_eq!(find(&gw, pattern, 1), (vec![a], true));
+    assert_eq!(find(&gw, "none/*/SKILL.md", 9), (vec![], false));
+    let readme = hit("skills/README.md", &work.join("skills/README.md"), "r", 0);
+    assert_eq!(find(&gw, "*/README.md", 9), (vec![readme], false));
+
+    let real = home.join("skills/h/SKILL.md");
+    let at_home = vec![
+        hit("~/skills/h/SKILL.md", &real, "h, a", 6),
+        hit("~/skills/link/SKILL.md", &real, "h, a", 6),
+        ("~/skills/secrets/SKILL.md".to_string(), None),
+        ("~/skills/trick/SKILL.md".to_string(), None),
+    ];
+    assert_eq!(find(&gw, "~/skills/*/SKILL.md", 9), (at_home, false));
+    // As in a fresh run.
+    assert_eq!(find(&gateway(), "~/skills/*/SKILL.md", 9), (vec![], false));
+
+    let refused = [
+        "~/diary.md",
+        "~/*",
+        "~/../skills/*/SKILL.md",
+        "../skills/*/SKILL.md",
+        "*/*/SKILL.md",
+    ];
+    for pattern in refused {
+        let found = gw.matching_files(s(&work), pattern, 4, 9);
+        assert!(
+            found.is_err_and(|e| matches!(e, GatewayError::NotGranted(_))),
+            "{pattern}"
+        );
+    }
 }
 
 #[test]
@@ -1027,6 +1119,17 @@ fn a_fresh_run_touches_its_workspace_and_its_hosts_and_gets_no_secret() {
     assert!(not_granted(gw.fetch(&turn, &g, get(port, "/"))));
     let mut allowed = get(port, "/");
     allowed.url = allowed.url.replace("127.0.0.1", "localhost");
+    let secret = SecretHeader {
+        secret: "api".into(),
+        header: "x-key".into(),
+        prefix: String::new(),
+    };
+    assert!(not_granted(gw.fetch_with_secrets(
+        &turn,
+        &g,
+        allowed.clone(),
+        &[secret]
+    )));
     assert_eq!(gw.fetch(&turn, &g, allowed).unwrap().status, 200);
     server.join().unwrap();
 
@@ -1515,6 +1618,47 @@ fn fetch_reaches_only_claimed_hosts() {
 }
 
 #[test]
+fn a_secret_in_a_fetch_is_claimed_and_never_seen_nor_sent_in_the_clear() {
+    let gw = gateway();
+    let secret = |name: &str| SecretHeader {
+        secret: name.into(),
+        header: "authorization".into(),
+        prefix: "Bearer ".into(),
+    };
+    let (port, server) = serve(1, "200 OK");
+    let (turn, g) = grant(claims(&["host:127.0.0.1", "secret:api"], &[]));
+    let mut req = get(port, "/");
+    req.headers.push(("Authorization".into(), "mine".into()));
+    let resp = gw
+        .fetch_with_secrets(&turn, &g, req, &[secret("api")])
+        .unwrap();
+    // The server got it once, and what it says of it is masked.
+    let head = &server.join().unwrap()[0];
+    assert!(
+        head.contains("authorization: Bearer s3cr3t-api-value\r\n") && !head.contains("mine"),
+        "{head}"
+    );
+    let body = String::from_utf8(resp.body).unwrap();
+    assert!(body.contains("authorization: Bearer ***\r\n"), "{body}");
+
+    // None of these gets to a server.
+    let other = gw.fetch_with_secrets(&turn, &g, get(port, "/"), &[secret("model")]);
+    assert!(not_granted(other));
+    let (turn, g) = grant(claims(&["host:127.0.0.1"], &[]));
+    let unclaimed = gw.fetch_with_secrets(&turn, &g, get(port, "/"), &[secret("api")]);
+    assert!(not_granted(unclaimed));
+    let (turn, g) = grant(claims(&["host:mcp.example", "secret:api"], &[]));
+    let mut clear = get(port, "/");
+    clear.url = "http://mcp.example/".into();
+    assert!(not_granted(gw.fetch_with_secrets(
+        &turn,
+        &g,
+        clear,
+        &[secret("api")]
+    )));
+}
+
+#[test]
 fn an_http_body_is_cut_at_the_limit() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1646,7 +1790,7 @@ fn a_connection_that_fails_before_the_response_is_told_from_one_that_fails_in_it
         server.join().unwrap();
         match r {
             Err(GatewayError::NoResponse(_)) => assert!(!responded),
-            Err(GatewayError::Failed(_)) => assert!(responded),
+            Err(GatewayError::BrokeOff(_)) => assert!(responded),
             r => panic!("{r:?}"),
         }
     }
@@ -1662,8 +1806,8 @@ fn a_connection_that_fails_before_the_response_is_told_from_one_that_fails_in_it
     assert!(matches!(r, Err(GatewayError::Failed(_))), "{r:?}");
 }
 
-fn key() -> ModelKey {
-    ModelKey {
+fn key() -> SecretHeader {
+    SecretHeader {
         secret: "model".into(),
         header: "authorization".into(),
         prefix: "Bearer ".into(),
@@ -1743,6 +1887,10 @@ fn a_model_call_without_a_key_adds_no_header_and_reads_no_secret() {
         fn resolve(&self, name: &str) -> Option<Secret> {
             panic!("resolved `{name}`")
         }
+
+        fn any_in(&self, _: &[u8]) -> bool {
+            false
+        }
     }
     let gw = Gateway::new(Box::new(UnconfinedBackend), Box::new(NoSecrets)).unwrap();
     let (port, server) = serve(1, "200 OK");
@@ -1818,7 +1966,7 @@ fn no_secret_value_appears_in_any_event_or_blob() {
     let p = Proposal {
         call: CallId("1".into()),
         tool: "t".into(),
-        args: blobs.put(args.as_bytes()).unwrap(),
+        args: blobs.put(&blobs.hold().unwrap(), args.as_bytes()).unwrap(),
         claims: Some(claims(
             &["host:127.0.0.1", "secret:api", "secret:nope"],
             &["workspace:*"],
@@ -1851,7 +1999,7 @@ fn no_secret_value_appears_in_any_event_or_blob() {
         "{text}"
     );
     let out = ToolOutput {
-        output: blobs.put(&output).unwrap(),
+        output: blobs.put(&blobs.hold().unwrap(), &output).unwrap(),
         retention: Retention::Pinned,
     };
     for a in turn

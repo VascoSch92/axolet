@@ -2,15 +2,16 @@
 //! written by hand and with no policy. Real policies vote again in the
 //! tests of `eft`, on conversations that it ran.
 
+use std::fs;
 use std::sync::Arc;
 
 use event_log::{BlobStore, EventDraft, Fence, JsonlStore, LocalBlobStore, LogStore};
 use kernel::{DENIED_BY_YOU, Effect, Said};
 use train::{Decided, Error, Outcome, decided, measure, replay, votes};
 use types::{
-    Body, By, CallDeclared, CallId, CallState, CallStateChange, CallVote, Claims, Commit,
-    ConversationId, ConversationState, Decision, Digest, EndReason, ModelResponse, Risk, Timestamp,
-    Tokens, TurnEnded, Vote,
+    AgentEnded, AgentStarted, Body, By, CallDeclared, CallId, CallState, CallStateChange, CallVote,
+    Claims, Commit, ConversationId, ConversationState, Decision, Digest, EndReason, ModelResponse,
+    Risk, Timestamp, Tokens, TurnEnded, Vote,
 };
 
 /// A log that a test writes, as the loop would.
@@ -73,7 +74,10 @@ impl Log {
         let declared = CallDeclared {
             tool: tool.into(),
             claims: claims(args),
-            args: self.blobs.put(args.as_bytes()).unwrap(),
+            args: self
+                .blobs
+                .put(&self.blobs.hold().unwrap(), args.as_bytes())
+                .unwrap(),
         };
         let body = Body::CallDeclared(declared.clone());
         self.push(Some(call), By::Kernel, body);
@@ -258,7 +262,7 @@ fn a_replay_is_scored_against_what_you_answered() {
     let log = Log::new();
     let model = ModelResponse {
         model: "m".into(),
-        response: log.blobs.put(b"reply").unwrap(),
+        response: log.blobs.put(&log.blobs.hold().unwrap(), b"reply").unwrap(),
         tokens: Tokens {
             input: 10,
             output: 5,
@@ -321,6 +325,45 @@ fn a_replay_is_scored_against_what_you_answered() {
     assert_eq!(r.outcome().checks, want);
 }
 
+/// A replay has no model and no gateway, so it starts no sub-agent: its call
+/// is one as any other, and what it spent is what the log says.
+#[test]
+fn a_call_that_started_a_sub_agent_is_decided_again_as_any_other() {
+    let log = Log::new();
+    let declared = log.declare("1.1.1", "agent", "one");
+    log.decide("1.1.1", policy(), &[Vote::Allow]);
+    log.state("1.1.1", CallState::Granted, Some(Decision::Allow), None);
+    let id = event_log::agent_id(&log.c, &CallId("1.1.1".into()), 1);
+    let started = AgentStarted {
+        conversation: id.clone(),
+    };
+    log.push(Some("1.1.1"), By::Kernel, Body::AgentStarted(started));
+    let ended = AgentEnded {
+        conversation: id.clone(),
+        reason: EndReason::Completed,
+        model_calls: 2,
+        tokens: Tokens {
+            input: 20,
+            output: 10,
+            reasoning: 0,
+        },
+    };
+    log.push(Some("1.1.1"), By::Kernel, Body::AgentEnded(ended));
+    log.state("1.1.1", CallState::Done, None, None);
+    log.end(commit(1));
+
+    let head = log.store.head(&log.c).unwrap();
+    let (store, base) = (&*log.store, Decision::Deny);
+    let r = replay(store, &*log.blobs, &log.c, u64::MAX, base, &[]).unwrap();
+    assert_eq!(r.calls.len(), 1);
+    assert_eq!(r.calls[0].decided.args, declared.args);
+    assert_eq!(r.calls[0].verdict, Decision::Deny);
+    assert_eq!(r.tokens, 30);
+    // It wrote nothing.
+    assert_eq!(store.head(&log.c).unwrap(), head);
+    assert!(store.agents(&log.c).unwrap().is_empty());
+}
+
 #[test]
 fn a_call_whose_arguments_are_gone_gets_no_vote() {
     let log = Log::new();
@@ -350,6 +393,11 @@ fn a_call_whose_arguments_are_gone_gets_no_vote() {
 
     // Never there.
     d.args.blob = Digest(format!("sha256:{:064x}", 1));
+    gone(votes(&[], &*log.blobs, &log.c, &d).unwrap_err());
+
+    // Changed.
+    d.args = log.blobs.put(&log.blobs.hold().unwrap(), b"two").unwrap();
+    fs::write(log.blobs.path(&d.args.blob).unwrap(), "TWO").unwrap();
     gone(votes(&[], &*log.blobs, &log.c, &d).unwrap_err());
 }
 

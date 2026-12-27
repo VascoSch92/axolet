@@ -11,9 +11,12 @@ use wasmtime::component::{Resource, ResourceTable};
 
 use crate::bindings::tool::harness::api::gateway as wit_gateway;
 use crate::bindings::tool::harness::api::{
-    log_read, plugin_types, side_model, types as wit, wire_types,
+    log_read, plugin_types, settings, side_model, sub_agent, types as wit, wire_types,
 };
-use crate::{Clock, Grant, HttpRequest, HttpResponse, Making, Memory, SideModel, Training};
+use crate::{
+    Clock, Examples, Grant, HttpRequest, HttpResponse, Index, Making, Memory, SideModel,
+    ToolSettings, Training,
+};
 
 /// The state of one call: what its `log-read` import may see, for `invoke`
 /// where its `gateway` import goes, and what it has used.
@@ -25,12 +28,19 @@ pub struct Ctx {
     pub(crate) reads: Option<(ConversationId, Seq)>,
     /// The gateway, and the turn that says whether the grant is live.
     pub(crate) effects: Option<(Arc<Gateway>, Arc<dyn Live>)>,
-    /// What answers a tool's questions to the model, for `invoke`.
+    /// What answers a tool's questions to the model and runs its sub-agents,
+    /// for `invoke`.
     pub(crate) side_model: Option<Arc<dyn SideModel>>,
+    /// What a tool may read of `eft.toml`.
+    pub(crate) settings: ToolSettings,
     /// What answers the imports of a training plugin.
     pub(crate) training: Option<Arc<dyn Training>>,
     /// The same for a plugin that makes artifacts.
     pub(crate) making: Option<Arc<dyn Making>>,
+    /// The same for one that chooses among them.
+    pub(crate) index: Option<Arc<dyn Index>>,
+    /// The same for a search that asks for examples.
+    pub(crate) examples: Option<Arc<dyn Examples>>,
     pub(crate) memory: Memory,
     pub(crate) clock: Clock,
     pub(crate) table: ResourceTable,
@@ -187,7 +197,10 @@ impl log_read::Host for Ctx {
         let bytes = match content {
             Ok(Content::Present(bytes)) => bytes,
             Ok(Content::Redacted { .. } | Content::Missing) => return Ok(None),
-            Err(event_log::Error::InvalidDigest(_)) => return Ok(None),
+            // What was stored is as lost as if the file were gone.
+            Err(event_log::Error::InvalidDigest(_) | event_log::Error::Changed(_)) => {
+                return Ok(None);
+            }
             Err(e) => wasmtime::bail!("{e}"),
         };
         // A character the cut split in two is left out, not shown as U+FFFD:
@@ -335,6 +348,35 @@ impl wit_gateway::Host for Ctx {
             .map(Into::into)
             .map_err(wit_error))
     }
+
+    fn fetch_with_secrets(
+        &mut self,
+        g: Resource<Grant>,
+        req: HttpRequest,
+        secrets: Vec<wit_gateway::SecretHeader>,
+    ) -> wasmtime::Result<Result<HttpResponse, wit_gateway::GatewayError>> {
+        let Some((gateway, live, grant)) = self.effect(&g)? else {
+            return Ok(Err(outside_invoke()));
+        };
+        let secrets: Vec<_> = secrets
+            .into_iter()
+            .map(|h| gateway::SecretHeader {
+                secret: h.secret,
+                header: h.name,
+                prefix: h.prefix,
+            })
+            .collect();
+        Ok(gateway
+            .fetch_with_secrets(live, grant, req.into(), &secrets)
+            .map(Into::into)
+            .map_err(wit_error))
+    }
+}
+
+impl settings::Host for Ctx {
+    fn get(&mut self, name: String) -> wasmtime::Result<Option<String>> {
+        Ok(self.settings.get(&name).cloned())
+    }
 }
 
 impl side_model::Host for Ctx {
@@ -351,6 +393,20 @@ impl side_model::Host for Ctx {
     }
 }
 
+impl sub_agent::Host for Ctx {
+    fn run(
+        &mut self,
+        g: Resource<Grant>,
+        task: String,
+        tools: Vec<String>,
+    ) -> wasmtime::Result<Result<String, String>> {
+        let Some(model) = &self.side_model else {
+            return Ok(Err("no grant outside invoke".into()));
+        };
+        Ok(model.run_agent(self.table.get(&g)?, &task, &tools))
+    }
+}
+
 fn outside_invoke() -> wit_gateway::GatewayError {
     wit_gateway::GatewayError::NotGranted("no grant outside invoke".into())
 }
@@ -360,7 +416,7 @@ fn wit_error(e: GatewayError) -> wit_gateway::GatewayError {
         GatewayError::NotGranted(what) => wit_gateway::GatewayError::NotGranted(what),
         GatewayError::StaleVersion(v) => wit_gateway::GatewayError::StaleVersion(v),
         GatewayError::SandboxRefused(why) => wit_gateway::GatewayError::SandboxRefused(why),
-        GatewayError::NoResponse(why) | GatewayError::Failed(why) => {
+        GatewayError::NoResponse(why) | GatewayError::BrokeOff(why) | GatewayError::Failed(why) => {
             wit_gateway::GatewayError::Failed(why)
         }
     }

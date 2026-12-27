@@ -20,15 +20,21 @@ use std::time::{Duration, Instant};
 use agent_loop::{
     AgentLoop, Config, Error, Inbox, InboxItem, LoadedPlugin, Model, Plugins, UserAnswer,
 };
-use event_log::{BlobStore, Content, Fence, Integrity, JsonlStore, LocalBlobStore, LogStore};
-use gateway::{Gateway, ModelKey, Secret, Secrets, UnconfinedBackend};
+use event_log::{
+    BlobStore, Content, EventDraft, Fence, Hold, Integrity, JsonlStore, LocalBlobStore, LogStore,
+};
+use gateway::{Gateway, Secret, SecretHeader, Secrets, Tap, UnconfinedBackend};
 use host::{Host, Limits};
-use kernel::{Budget, RetrySettings};
+use kernel::{Budget, Failure, RetrySettings};
 use serde_json::{Value, json};
 use types::{
-    BlobRef, Body, CallId, CallState, Commit, ConversationId, ConversationState, Decision, Digest,
-    EndReason, Event, Seq, Timestamp, Vote,
+    BlobRef, Body, By, CallId, CallState, Commit, ConversationId, ConversationStarted,
+    ConversationState, Decision, Digest, EndReason, Event, Seq, Timestamp, Vote,
 };
+
+mod held;
+
+use held::Held;
 
 fn wasm(name: &str) -> Vec<u8> {
     let dir = concat!(
@@ -52,6 +58,10 @@ struct Vault;
 impl Secrets for Vault {
     fn resolve(&self, name: &str) -> Option<Secret> {
         (name == "model").then(|| Secret::new("test-key"))
+    }
+
+    fn any_in(&self, _: &[u8]) -> bool {
+        false
     }
 }
 
@@ -175,6 +185,8 @@ struct Setup {
     ask_ms: u64,
     base: Decision,
     tokens: u64,
+    /// The tokens are what is left of somebody else's.
+    capped: bool,
     model_calls: u64,
     wall_ms: u64,
     cost_micro_usd: u64,
@@ -184,6 +196,8 @@ struct Setup {
     tools: Vec<&'static str>,
     /// Bytes the loop's blob store refuses to keep.
     refused_blob: Option<&'static str>,
+    /// What sees a reply as it is streamed.
+    tap: Option<Tap>,
 }
 
 impl Default for Setup {
@@ -195,6 +209,7 @@ impl Default for Setup {
             ask_ms: 10_000,
             base: Decision::Allow,
             tokens: Budget::UNLIMITED,
+            capped: false,
             model_calls: 10,
             wall_ms: Budget::UNLIMITED,
             cost_micro_usd: Budget::UNLIMITED,
@@ -205,6 +220,7 @@ impl Default for Setup {
             adapter: "model-http",
             tools: vec!["tool-fs", "tool-shell"],
             refused_blob: None,
+            tap: None,
         }
     }
 }
@@ -216,11 +232,15 @@ struct Refusing {
 }
 
 impl BlobStore for Refusing {
-    fn put(&self, bytes: &[u8]) -> event_log::Result<BlobRef> {
+    fn hold(&self) -> event_log::Result<Hold> {
+        self.inner.hold()
+    }
+
+    fn put(&self, hold: &Hold, bytes: &[u8]) -> event_log::Result<BlobRef> {
         if self.refused.is_some_and(|r| r.as_bytes() == bytes) {
             return Err(event_log::Error::Io(std::io::Error::other("refused")));
         }
-        self.inner.put(bytes)
+        self.inner.put(hold, bytes)
     }
 
     fn get(&self, blob: &Digest) -> event_log::Result<Content> {
@@ -266,14 +286,15 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             host.messages(b).unwrap().with_limits(fuel(s.context_fuel))
         }),
         context: Vec::new(),
-        models: HashMap::from([(
-            "model-http".to_string(),
-            named("model-http", |b| {
-                host.model_adapter(b)
-                    .unwrap()
-                    .with_limits(fuel(s.adapter_fuel))
-            }),
-        )]),
+        models: ["model-http", "model-responses"]
+            .map(|name| {
+                let load = |b: &[u8]| {
+                    let adapter = host.model_adapter(b).unwrap();
+                    adapter.with_limits(fuel(s.adapter_fuel))
+                };
+                (name.to_string(), named(name, load))
+            })
+            .into(),
         tools: s
             .tools
             .iter()
@@ -283,7 +304,11 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             host.policy(b).unwrap().with_limits(fuel(s.policy_fuel))
         })],
     };
-    let gateway = Arc::new(Gateway::new(Box::new(UnconfinedBackend), Box::new(Vault)).unwrap());
+    let gateway = Gateway::new(Box::new(UnconfinedBackend), Box::new(Vault)).unwrap();
+    let gateway = Arc::new(match s.tap {
+        Some(tap) => gateway.with_tap(tap),
+        None => gateway,
+    });
     let config = Config {
         gate: kernel::GateSettings {
             base: s.base,
@@ -303,7 +328,7 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             max_tokens: 256,
             effort: None,
             stream: false,
-            key: Some(ModelKey {
+            key: Some(SecretHeader {
                 secret: "model".into(),
                 header: "authorization".into(),
                 prefix: "Bearer ".into(),
@@ -311,12 +336,19 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             url: Some(format!("http://127.0.0.1:{port}/v1/chat/completions")),
         },
         commit: Commit("test".into()),
+        capped: s.capped,
     };
     let refusing = Arc::new(Refusing {
         inner: blobs.clone(),
         refused: s.refused_blob,
     });
-    let agent = AgentLoop::new(plugins, store.clone(), refusing, gateway, config)?;
+    let agent = AgentLoop::new(
+        plugins,
+        Arc::new(Held::new(store.clone())),
+        refusing,
+        gateway,
+        config,
+    )?;
     Ok((agent, store, blobs))
 }
 
@@ -1555,6 +1587,8 @@ fn the_wait_the_server_asks_for_is_used_instead() {
     server.bodies.join().unwrap();
     let log = events(&*store);
     assert_eq!(retries(&log), [(Some(429), 1000), (Some(503), 1000)]);
+    // It answered in the end.
+    assert_eq!(agent.unanswered(), None);
     // The next attempt came after the wait.
     let waits = position(&log, |e| matches!(e.body, Body::ModelRetry(_)));
     let next = position(&log, |e| e.call == Some(id("1.2.model")));
@@ -1587,6 +1621,8 @@ fn the_turn_fails_at_once_when_another_attempt_is_no_use_or_too_late() {
             "{first}"
         );
         assert_eq!(server.bodies.join().unwrap().len(), 1);
+        let status = agent.unanswered().unwrap().status;
+        assert_eq!(status, Some(first[..3].parse().unwrap()));
         let log = events(&*store);
         assert_eq!(retries(&log), []);
         let failed = position(&log, |e| is_state(e, &id("1.1.model"), CallState::Failed));
@@ -1618,12 +1654,501 @@ fn a_provider_that_always_fails_ends_the_turn_when_the_attempts_are_used_up() {
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Failed)
     );
+    assert_eq!(agent.unanswered().unwrap().status, Some(500));
     let log = events(&*store);
     assert_eq!(retries(&log).len(), 3);
     assert_eq!(server.bodies.join().unwrap().len(), 5);
     assert_eq!(ended(&log), [EndReason::Failed]);
     final_states(&log);
     verifies(&store);
+}
+
+/// Whatever its status, a reply that can't be used is none, and only what the
+/// request can cause is no outage.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_reply_that_can_not_be_used_is_none() {
+    let stream = "200 X\r\nContent-Type: text/event-stream";
+    let error = "data: {\"error\": {\"code\": 502, \"message\": \"gone\"}}\n\n";
+    // The connection is closed after one piece, or in the middle of a page.
+    let breaks = format!("{stream}\r\nTransfer-Encoding: chunked");
+    let half = "data: {\"choices\": [{\"delta\": {\"content\": \"Hal\"}}]}\n\n";
+    let half = format!("{:x}\r\n{half}\r\n", half.len());
+    let cut = "200 X\r\nTransfer-Encoding: chunked";
+    for (first, body, status, outage) in [
+        (&breaks[..], &half[..], None, true),
+        (stream, error, Some(502), true),
+        ("200 X", "<html>Back soon</html>", Some(200), true),
+        (cut, "ff\r\n{", None, true),
+        ("401 X", "{}", Some(401), true),
+        ("402 X", "{}", Some(402), true),
+        ("400 X", "{}", Some(400), false),
+        ("413 X", "{}", Some(413), false),
+    ] {
+        let d = dirs();
+        let replies = vec![(first.to_string(), body.to_string())];
+        let server = serve_heads(replies, Box::new(|_, _| {}));
+        let setup = Setup {
+            retry: RetrySettings {
+                attempts: 1,
+                first_ms: 1,
+            },
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap();
+        assert_eq!(end, Some(EndReason::Failed), "{first}: {body}");
+        server.bodies.join().unwrap();
+        let failure = agent.unanswered().unwrap();
+        assert_eq!(failure.status, status, "{first}: {body}");
+        assert_eq!(kernel::outage(&failure), outage, "{first}: {body}");
+    }
+}
+
+const STREAM: &str = "200 X\r\nContent-Type: text/event-stream";
+
+/// A chunk of a streamed chat completion that adds `delta`.
+fn chunk(delta: Value) -> String {
+    format!("data: {}\n\n", json!({"choices": [{"delta": delta}]}))
+}
+
+/// A stream of `chunks` whose connection is cut after them.
+fn cut(chunks: &str) -> (String, String) {
+    let head = format!("{STREAM}\r\nTransfer-Encoding: chunked");
+    (head, format!("{:x}\r\n{chunks}\r\n", chunks.len()))
+}
+
+/// A call of `tool-fs` that would write a file, but only a part of it unless
+/// `whole`.
+fn write_call(whole: bool) -> Value {
+    let args = r#"{"op": "write_file", "path": "never.txt", "content": "x"}"#;
+    let args = if whole { args } else { &args[..20] };
+    json!({"tool_calls": [{"index": 0, "id": "c1", "type": "function",
+        "function": {"name": "fs", "arguments": args}}]})
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_reply_that_broke_off_is_asked_for_again_and_nothing_of_it_runs() {
+    let half = chunk(json!({"content": "Half"}));
+    let error = r#"{"error": {"code": 502, "message": "gone"}}"#;
+    let page = "200 X\r\nTransfer-Encoding: chunked";
+    // What breaks off, the status it is tried again for, and the bytes of its
+    // text that came.
+    for (adapter, broken, status, came) in [
+        ("model-http", cut(&half), None, 4),
+        ("model-http", cut(&chunk(write_call(false))), None, 0),
+        ("model-http", cut(&chunk(write_call(true))), None, 0),
+        (
+            "model-http",
+            (
+                STREAM.into(),
+                format!("{half}{}data: {error}\n\n", chunk(write_call(true))),
+            ),
+            Some(502),
+            4,
+        ),
+        ("model-http", (page.into(), "ff\r\n{".into()), None, 0),
+        // Its reasoning counts as its text does.
+        (
+            "model-http",
+            cut(&chunk(
+                json!({"reasoning_content": "Hmm, ", "content": "Half"}),
+            )),
+            None,
+            9,
+        ),
+        // The stream ends in good order in the middle of an event.
+        (
+            "model-http",
+            (
+                STREAM.into(),
+                format!("{half}data: {{\"choices\": [{{\"del"),
+            ),
+            None,
+            4,
+        ),
+        (
+            "model-responses",
+            (
+                STREAM.into(),
+                "data: {\"type\": \"response.completed\", \"response\": {\"status\": \"compl"
+                    .into(),
+            ),
+            None,
+            0,
+        ),
+        // It ends in good order, but with no event that says how.
+        (
+            "model-responses",
+            (
+                STREAM.into(),
+                "data: {\"type\": \"response.output_text.delta\", \"delta\": \"Half\"}\n\n".into(),
+            ),
+            None,
+            4,
+        ),
+    ] {
+        let d = dirs();
+        let whole = match adapter {
+            "model-http" => reply("done", &[]),
+            _ => json!({"status": "completed", "output": [
+                {"type": "message", "content": [{"type": "output_text", "text": "done"}]}]})
+            .to_string(),
+        };
+        let replies = vec![broken.clone(), broken, ("200 X".into(), whole)];
+        let server = serve_heads(replies, Box::new(|_, _| {}));
+        // Each attempt spends one model call.
+        let setup = Setup {
+            model_calls: 3,
+            adapter,
+            ..Setup::default()
+        };
+        let (mut agent, store, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap();
+        assert_eq!(end, Some(EndReason::Completed), "{adapter}");
+        assert_eq!(agent.unanswered(), None);
+        // The same request each time: the model is told of no half reply.
+        let bodies = server.bodies.join().unwrap();
+        assert_eq!(bodies.len(), 3);
+        assert!(bodies.iter().all(|b| *b == bodies[0]));
+
+        let log = events(&*store);
+        let states = final_states(&log);
+        assert_eq!(states[&id("1.1.model")], CallState::Failed);
+        assert_eq!(states[&id("1.2.model")], CallState::Failed);
+        assert_eq!(states[&id("1.3.model")], CallState::Done);
+        // No other call was even proposed.
+        assert_eq!(states.len(), 3);
+        assert!(!d.work.join("never.txt").exists());
+        // The waits of any other failure.
+        let retried = retries(&log);
+        assert_eq!(retried, [(status, 1), (status, retried[1].1)]);
+        assert!((2..=3).contains(&retried[1].1), "{retried:?}");
+        let took: Vec<_> = log
+            .iter()
+            .filter(|e| matches!(e.body, Body::ModelRetry(_)))
+            .map(|e| e.body.tokens().map(|t| (t.input, t.output)))
+            .collect();
+        let sent = bodies[0].len().div_ceil(4) as u64;
+        assert_eq!(took, [Some((sent, u64::div_ceil(came, 4))); 2]);
+        verifies(&store);
+    }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_reply_that_came_whole_or_has_an_error_that_stays_is_not_asked_for_again() {
+    let error = |error: Value| {
+        let half = chunk(json!({"content": "Half"}));
+        let error = json!({ "error": error });
+        (STREAM.to_string(), format!("{half}data: {error}\n\n"))
+    };
+    let cut_short = json!({"type": "response.incomplete", "response": {
+        "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}});
+    for (adapter, reply) in [
+        ("model-http", error(json!({"code": 400, "message": "no"}))),
+        // It names no status.
+        ("model-http", error(json!({"message": "no"}))),
+        // Whole, but it can't be used.
+        (
+            "model-http",
+            ("200 X".into(), "<html>Back soon</html>".into()),
+        ),
+        (
+            "model-http",
+            (
+                "200 X".into(),
+                r#"{"choices": [{"message": {"tool_calls": [{}]}}]}"#.into(),
+            ),
+        ),
+        (
+            "model-responses",
+            (STREAM.into(), format!("data: {cut_short}\n\n")),
+        ),
+    ] {
+        let d = dirs();
+        let server = serve_heads(vec![reply.clone()], Box::new(|_, _| {}));
+        let setup = Setup {
+            adapter,
+            ..Setup::default()
+        };
+        let (mut agent, store, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap();
+        assert_eq!(end, Some(EndReason::Failed), "{reply:?}");
+        server.bodies.join().unwrap();
+        assert_eq!(retries(&events(&*store)), [], "{reply:?}");
+    }
+}
+
+/// What a broken reply took counts before the model is called again.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_reply_that_broke_off_spends_the_turns_tokens() {
+    let run = |tokens, breaks| {
+        let d = dirs();
+        let half = cut(&chunk(json!({"content": "Half"})));
+        let mut replies = vec![half; breaks];
+        replies.push(("200 X".into(), reply("done", &[])));
+        let server = serve_heads(replies, Box::new(|_, _| {}));
+        let setup = Setup {
+            tokens,
+            ..Setup::default()
+        };
+        let (mut agent, store, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap().unwrap();
+        let log = events(&*store);
+        let took = log.iter().filter(|e| matches!(e.body, Body::ModelRetry(_)));
+        let took = took.filter_map(|e| e.body.tokens());
+        (end, took.map(|t| t.input + t.output).collect::<Vec<_>>())
+    };
+    let (end, took) = run(Budget::UNLIMITED, 1);
+    assert_eq!((end, took.len()), (EndReason::Completed, 1));
+    // Nothing would be left after the second.
+    let (end, tried) = run(2 * took[0], 2);
+    assert_eq!((end, tried), (EndReason::Failed, took.clone()));
+    let (end, tried) = run(2 * took[0] + 1, 2);
+    assert_eq!((end, tried.len()), (EndReason::Completed, 2));
+}
+
+/// How long the model says nothing at first, and after its first word: that is
+/// what counts, and not that it began.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_stop_in_the_middle_of_a_reply_finds_a_model_that_is_slow_or_silent() {
+    const LONG: Duration = Duration::from_secs(2);
+    for question in [false, true] {
+        assert_eq!(stopped_after_a_word(question, LONG, Duration::ZERO), None);
+        let silent = stopped_after_a_word(question, Duration::ZERO, LONG);
+        assert_eq!(silent.unwrap().status, None);
+    }
+}
+
+/// What the turn says of a model whose reply has one word, which takes it
+/// `first`, and that is stopped `then` after it. The reply is to the agent, or
+/// to a `question` of its tool.
+fn stopped_after_a_word(question: bool, first: Duration, then: Duration) -> Option<Failure> {
+    let d = dirs();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let inbox = Inbox::default();
+    let sender = inbox.clone();
+    let stops = inbox.clone();
+    let (release, hold) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let request = || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            stream
+        };
+        if question {
+            let (url, _) = serve_page();
+            let asks = json!({"url": url, "question": "Which number?"});
+            let asks = reply("", &[("fetch", asks)]);
+            let len = asks.len();
+            let out = format!(
+                "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {len}\r\n\
+                 connection: close\r\n\r\n{asks}"
+            );
+            request().write_all(out.as_bytes()).unwrap();
+        }
+        let mut stream = request();
+        thread::sleep(first);
+        let out = "HTTP/1.1 200 X\r\ncontent-type: text/event-stream\r\n\r\n\
+                   data: {\"choices\": [{\"delta\": {\"content\": \"Hal\"}}]}\n\n";
+        stream.write_all(out.as_bytes()).unwrap();
+        if question {
+            // Nothing says when the word was read. It was by then.
+            thread::sleep(then.max(Duration::from_millis(500)));
+            stops.send(InboxItem::Stop);
+        }
+        // Until the turn has ended.
+        let _ = hold.recv_timeout(Duration::from_secs(60));
+    });
+    let setup = Setup {
+        tap: Some(Box::new(move |_, _, _| {
+            let sender = sender.clone();
+            thread::spawn(move || {
+                thread::sleep(then);
+                sender.send(InboxItem::Stop);
+            });
+        })),
+        tools: vec!["tool-fetch"],
+        ..Setup::default()
+    };
+    let (mut agent, _, _) = agent(&d.root, port, setup);
+    inbox.send(InboxItem::Allow(types::Allow::All));
+    inbox.send(InboxItem::Message("Go.".into()));
+    let end = agent.turn(&conv(), &inbox).unwrap();
+    assert_eq!(end, Some(EndReason::StoppedByYou));
+    drop(release);
+    server.join().unwrap();
+    agent.unanswered()
+}
+
+/// The waits of a whole turn count, those of its sub-agents and of what its
+/// tools ask too. The request `slow` takes a while, and the last one is ended.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_model_that_took_as_long_before_is_not_silent() {
+    let go = |replies: Vec<(String, String)>, slow: Option<usize>| {
+        let d = dirs();
+        let inbox = Inbox::default();
+        let (stops, last) = (inbox.clone(), replies.len() - 1);
+        let hook = move |k, _: &str| {
+            if slow == Some(k) {
+                thread::sleep(Duration::from_secs(2));
+            }
+            if k == last {
+                // Longer than the others took.
+                if slow.is_none() {
+                    thread::sleep(Duration::from_secs(1));
+                }
+                stops.send(InboxItem::Stop);
+                thread::sleep(Duration::from_secs(1));
+            }
+        };
+        let server = serve_heads(replies, Box::new(hook));
+        let setup = Setup {
+            tools: vec!["tool-fs", "tool-agent", "tool-fetch"],
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        inbox.send(InboxItem::Allow(types::Allow::All));
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap();
+        assert_eq!(end, Some(EndReason::StoppedByYou));
+        server.bodies.join().unwrap();
+        agent.unanswered()
+    };
+    let ok = |text: &str, calls: &[(&str, Value)]| ("200 X".to_string(), reply(text, calls));
+    let task = ("agent", json!({"task": "Look."}));
+    let look = ("fs", json!({"op": "list_dir", "path": "/"}));
+    // The agent, also with a quick one in between, then its sub-agent.
+    let own = || vec![ok("", std::slice::from_ref(&look)), ok("late", &[])];
+    let quick = || [own().remove(0)].into_iter().chain(own()).collect();
+    let sub = || vec![ok("", std::slice::from_ref(&task)), ok("late", &[])];
+    // The agent, then what a tool asks.
+    let asks = || {
+        let (url, _) = serve_page();
+        let call = ("fetch", json!({"url": url, "question": "Which number?"}));
+        vec![ok("", &[call]), ok("late", &[])]
+    };
+    for replies in [&own as &dyn Fn() -> Vec<_>, &quick, &sub, &asks] {
+        assert_eq!(go(replies(), Some(0)), None);
+        assert!(go(replies(), None).is_some());
+    }
+    // The answer that a tool got was the slow one.
+    let mut answered = asks();
+    answered.insert(1, ok("It is 42.", &[]));
+    assert_eq!(go(answered, Some(1)), None);
+    // One that failed before did not get well.
+    let failing = vec![own().remove(0), head("503 X"), ok("late", &[])];
+    assert!(go(failing, Some(0)).is_some());
+}
+
+/// With what is left of the tokens of somebody else, a reply is no longer than
+/// they are. What that ends says nothing of the agent.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_reply_is_no_longer_than_the_tokens_that_are_left_to_pay_for_it() {
+    let cut = json!({"status": "incomplete",
+                     "incomplete_details": {"reason": "max_output_tokens"}});
+    let whole = json!({"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "done"}]}]});
+    let ok = |body: Value| ("200 X".to_string(), body.to_string());
+    // (adapter, tokens, capped, reply, the most it asks for, cut, an outage)
+    for (adapter, tokens, capped, reply, most, is_cut, outage) in [
+        (
+            "model-http",
+            100,
+            true,
+            ("200 X".into(), reply("done", &[])),
+            100,
+            false,
+            false,
+        ),
+        (
+            "model-http",
+            100,
+            false,
+            ("200 X".into(), reply("done", &[])),
+            256,
+            false,
+            false,
+        ),
+        // It has 5 of output, and no word of where it ends.
+        (
+            "model-http",
+            5,
+            true,
+            ("200 X".into(), reply("do", &[])),
+            5,
+            true,
+            false,
+        ),
+        (
+            "model-http",
+            5,
+            false,
+            ("200 X".into(), reply("do", &[])),
+            256,
+            false,
+            false,
+        ),
+        ("model-responses", 100, true, ok(whole), 100, false, false),
+        (
+            "model-responses",
+            100,
+            true,
+            ok(cut.clone()),
+            100,
+            true,
+            false,
+        ),
+        // At its own limit: the version's failure.
+        ("model-responses", 1_000, true, ok(cut), 256, false, false),
+        // Too few for the provider.
+        ("model-http", 5, true, head("400 X"), 5, true, false),
+        ("model-http", 1_000, true, head("400 X"), 256, false, false),
+        ("model-http", 5, true, head("401 X"), 5, false, true),
+    ] {
+        let d = dirs();
+        let server = serve_heads(vec![reply.clone()], Box::new(|_, _| {}));
+        let setup = Setup {
+            adapter,
+            tokens,
+            capped,
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Message("Go.".into()));
+        agent.turn(&conv(), &inbox).unwrap();
+        let sent: Value = serde_json::from_str(&server.bodies.join().unwrap()[0]).unwrap();
+        let asked = [&sent["max_completion_tokens"], &sent["max_output_tokens"]];
+        assert!(asked.contains(&&json!(most)), "{asked:?} {reply:?}");
+        assert_eq!(agent.cut(), is_cut, "{tokens} {reply:?}");
+        let failure = agent.unanswered();
+        assert_eq!(
+            failure.is_some_and(|f| kernel::outage(&f)),
+            outage,
+            "{reply:?}"
+        );
+    }
 }
 
 #[test]
@@ -1651,6 +2176,8 @@ fn a_stop_during_a_wait_ends_the_turn_at_once() {
     );
     let took = start.elapsed();
     assert!(took < Duration::from_millis(MINUTE_MS), "{took:?}");
+    // Nor had the model answered by then.
+    assert_eq!(agent.unanswered().unwrap().status, Some(429));
     sender.join().unwrap();
     assert_eq!(server.bodies.join().unwrap().len(), 1);
     let log = events(&*store);
@@ -1691,6 +2218,8 @@ fn a_stop_ends_a_request_the_model_has_not_answered() {
     server.bodies.join().unwrap();
     let log = events(&*store);
     assert_eq!(final_states(&log)[&id("1.1.model")], CallState::Cancelled);
+    // It had said nothing.
+    assert_eq!(agent.unanswered().unwrap().status, None);
     // It ran, so it counts as a model call.
     assert!(
         log.iter()
@@ -1880,4 +2409,416 @@ fn a_resumed_turn_keeps_what_a_tools_question_spent() {
     assert!(server.bodies.join().unwrap().is_empty());
     let states = final_states(&events(&*store));
     assert_eq!(states[&id("1.1.1")], CallState::Cancelled);
+}
+
+/// The log of the only sub-agent that the conversation started.
+fn sub_agent(root: &Path) -> Vec<Event> {
+    let store = JsonlStore::new(root);
+    // A list of the conversations does not have it.
+    assert_eq!(store.conversations().unwrap(), [conv()]);
+    let agents = store.agents(&conv()).unwrap();
+    assert_eq!(agents.len(), 1, "{agents:?}");
+    store.read(&agents[0], 1, u32::MAX).unwrap()
+}
+
+/// The `agent.ended` of a log.
+fn agent_ended(log: &[Event]) -> &types::AgentEnded {
+    log.iter()
+        .find_map(|e| match &e.body {
+            Body::AgentEnded(a) => Some(a),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// Runs a turn whose model gives `replies`, with the tools `tools` too, and
+/// allows everything in advance.
+fn agent_turn(
+    d: &Dirs,
+    setup: Setup,
+    replies: Vec<String>,
+) -> (EndReason, Vec<Event>, Vec<String>) {
+    let server = serve(replies, Box::new(|_, _| {}));
+    let store = JsonlStore::new(&d.root);
+    let fence = store.acquire(&conv()).unwrap();
+    let draft = EventDraft {
+        ts: Timestamp::from_ms(1),
+        call: None,
+        cand: None,
+        by: By::Kernel,
+        body: Body::ConversationStarted(ConversationStarted {
+            workspace: d.work.to_str().unwrap().into(),
+            snapshot: None,
+        }),
+    };
+    store.append(&conv(), draft, fence).unwrap();
+    store.release(&conv(), fence).unwrap();
+    let (mut agent, store, _) = agent(&d.root, server.port, setup);
+    let inbox = Inbox::default();
+    inbox.send(InboxItem::Allow(types::Allow::All));
+    inbox.send(InboxItem::Message("Look into it, secretly.".into()));
+    let end = agent.turn(&conv(), &inbox).unwrap().unwrap();
+    (end, events(&*store), server.bodies.join().unwrap())
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_sub_agent_reads_the_workspace_and_only_its_answer_reaches_the_agent() {
+    let d = dirs();
+    let file = d.work.join("a.txt");
+    fs::write(&file, "The number is 42.").unwrap();
+    let path = file.to_str().unwrap();
+    let new = d.work.join("new.txt");
+    let write = json!({"op": "write_file", "path": new.to_str().unwrap(), "content": "x"});
+    let outside = d.root.join("outside.txt");
+    fs::write(&outside, "not for it").unwrap();
+    let outside = json!({"op": "read_file", "path": outside.to_str().unwrap()});
+    let (end, log, bodies) = agent_turn(
+        &d,
+        Setup {
+            tools: vec!["tool-fs", "tool-shell", "tool-agent"],
+            ..Setup::default()
+        },
+        vec![
+            reply("", &[("agent", json!({"task": "Which number?"}))]),
+            reply(
+                "",
+                &[
+                    ("fs", json!({"op": "read_file", "path": path})),
+                    ("fs", write),
+                    ("fs", outside),
+                    ("shell", json!({"command": "ls", "cwd": "/"})),
+                ],
+            ),
+            reply("It is 42, in a.txt.", &[]),
+            reply("done", &[]),
+        ],
+    );
+    assert_eq!(end, EndReason::Completed);
+    // It is told the task, and nothing of the conversation.
+    assert!(bodies[1].contains("Task: Which number?") && !bodies[1].contains("secretly"));
+    let asked: Value = serde_json::from_str(&bodies[1]).unwrap();
+    let tools = asked["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["function"]["name"], "fs");
+    // The agent gets the answer, and nothing of what was read.
+    assert!(bodies[3].contains("It is 42, in a.txt.") && !bodies[3].contains("The number is"));
+
+    // It read the file. What this call did not claim is refused, though you
+    // allow everything.
+    let its = sub_agent(&d.root);
+    let states = final_states(&its);
+    let of = |k: u32| {
+        let ends = |id: &&CallId| id.0.ends_with(&format!(".1.{k}"));
+        states[states.keys().find(ends).unwrap()]
+    };
+    assert_eq!(of(1), CallState::Done);
+    for k in [2, 3, 4] {
+        assert_eq!(of(k), CallState::Refused, "{k}");
+    }
+    assert!(!new.exists());
+    assert!(bodies[2].contains("only what the call that started it may"));
+
+    // Each reply is 15 tokens.
+    let ended = agent_ended(&log);
+    assert_eq!((ended.reason, ended.model_calls), (EndReason::Completed, 2));
+    assert_eq!(ended.tokens.input + ended.tokens.output, 30);
+    let started = position(&log, |e| e.kind() == "agent.started");
+    assert!(started < position(&log, |e| e.kind() == "agent.ended"));
+    final_states(&log);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_sub_agent_gets_half_of_what_is_left_and_what_it_spends_counts_in_the_turn() {
+    // Each reply is one call and 15 tokens. One goes to the call of the
+    // agent, and two of the other four to the sub-agent: two are left.
+    for (model_calls, tokens) in [(5, Budget::UNLIMITED), (100, 5 * 15)] {
+        let d = dirs();
+        let work = d.work.to_str().unwrap();
+        let look = || reply("", &[("fs", json!({"op": "list_dir", "path": work}))]);
+        let mut replies = vec![reply("", &[("agent", json!({"task": "Look."}))])];
+        replies.extend((0..4).map(|_| look()));
+        let setup = Setup {
+            model_calls,
+            tokens,
+            tools: vec!["tool-fs", "tool-agent"],
+            ..Setup::default()
+        };
+        let (end, log, bodies) = agent_turn(&d, setup, replies);
+        assert_eq!(end, EndReason::BudgetExhausted);
+        assert_eq!(bodies.len(), 5);
+        let ended = agent_ended(&log);
+        assert_eq!(ended.reason, EndReason::BudgetExhausted);
+        assert_eq!(ended.model_calls, 2);
+        assert!(bodies[3].contains("spent its budget"), "{}", bodies[3]);
+    }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_sub_agent_starts_no_other_and_has_only_tools_there_are() {
+    let d = dirs();
+    let delegate = |tools: &[&str]| ("delegate", json!({"task": "Go.", "tools": tools}));
+    let (end, _, bodies) = agent_turn(
+        &d,
+        Setup {
+            tools: vec!["tool-fs", "fixture-delegates"],
+            ..Setup::default()
+        },
+        vec![
+            reply("", &[delegate(&["delegate"]), delegate(&["nothing"])]),
+            reply("", &[delegate(&["fs"])]),
+            reply("I could not.", &[]),
+            reply("done", &[]),
+        ],
+    );
+    assert_eq!(end, EndReason::Completed);
+    assert!(bodies[2].contains("a sub-agent can't start another one"));
+    assert!(bodies[3].contains("I could not.") && bodies[3].contains("no tool is named `nothing`"));
+    sub_agent(&d.root);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_stop_ends_a_sub_agent_that_waits_for_the_model() {
+    let d = dirs();
+    let inbox = Inbox::default();
+    let (stops, root) = (inbox.clone(), d.root.clone());
+    let hook = move |k, _: &str| {
+        if k == 1 {
+            // While it runs so does the turn: neither log can be deleted.
+            let store = JsonlStore::new(&root);
+            let its = store.agents(&conv()).unwrap().remove(0);
+            assert!(store.held(&conv()).unwrap() && store.held(&its).unwrap());
+            stops.send(InboxItem::Stop);
+            thread::sleep(Duration::from_secs(3));
+        }
+    };
+    let task = ("agent", json!({"task": "Look."}));
+    let server = serve(vec![reply("", &[task]), reply("late", &[])], Box::new(hook));
+    let setup = Setup {
+        tools: vec!["tool-fs", "tool-agent"],
+        ..Setup::default()
+    };
+    let (mut agent, store, _) = agent(&d.root, server.port, setup);
+    inbox.send(InboxItem::Message("Go.".into()));
+    let start = Instant::now();
+    let end = agent.turn(&conv(), &inbox).unwrap();
+    assert_eq!(end, Some(EndReason::StoppedByYou));
+    assert!(start.elapsed() < Duration::from_secs(3));
+    let log = events(&*store);
+    assert_eq!(agent_ended(&log).reason, EndReason::StoppedByYou);
+    assert_eq!(final_states(&log)[&id("1.1.1")], CallState::Cancelled);
+    final_states(&sub_agent(&d.root));
+    server.bodies.join().unwrap();
+}
+
+/// The turn goes on without its answer, which is not the version's fault,
+/// unless what the sub-agent sent is to blame.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn an_outage_that_ends_a_sub_agent_stays_with_the_turn() {
+    let ok = |text: &str, calls: &[(&str, Value)]| ("200 X".to_string(), reply(text, calls));
+    let task = ("agent", json!({"task": "Look."}));
+    for (first, outage) in [("401 X", Some(401)), ("400 X", None)] {
+        let d = dirs();
+        let replies = vec![
+            ok("", std::slice::from_ref(&task)),
+            head(first),
+            ok("I could not look.", &[]),
+            ok("Hello.", &[]),
+        ];
+        let server = serve_heads(replies, Box::new(|_, _| {}));
+        let setup = Setup {
+            tools: vec!["tool-fs", "tool-agent"],
+            ..Setup::default()
+        };
+        let (mut agent, store, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        let mut turn = |text: &str| {
+            inbox.send(InboxItem::Message(text.into()));
+            let end = agent.turn(&conv(), &inbox).unwrap();
+            assert_eq!(end, Some(EndReason::Completed));
+            agent.unanswered()
+        };
+        let failure = turn("Go.");
+        assert_eq!(failure.and_then(|f| f.status), outage);
+        assert_eq!(agent_ended(&events(&*store)).reason, EndReason::Failed);
+        // Of the next turn it says nothing.
+        assert_eq!(turn("Hi."), None);
+        server.bodies.join().unwrap();
+    }
+}
+
+/// The same of a question that a tool asks: the tool goes on without the answer.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn an_outage_that_a_tools_question_meets_stays_with_the_turn() {
+    let ok = |text: &str, calls: &[(&str, Value)]| ("200 X".to_string(), reply(text, calls));
+    // Each reply is 15 tokens. (the reply, tokens, an outage, cut)
+    for (answer, tokens, outage, cut) in [
+        (head("503 X"), 1_000, Some(503), false),
+        (
+            ("200 X".into(), "<html>Back soon</html>".into()),
+            1_000,
+            Some(200),
+            false,
+        ),
+        (head("400 X"), 1_000, None, false),
+        (ok("It is 42.", &[]), 1_000, None, false),
+        // With 20 left for it.
+        (head("400 X"), 35, None, true),
+        (ok("It is 42.", &[]), 40, None, false),
+        (ok("It is 42.", &[]), 20, None, true),
+    ] {
+        let d = dirs();
+        let (url, page) = serve_page();
+        let call = ("fetch", json!({"url": url, "question": "Which number?"}));
+        let mut replies = vec![ok("", &[call]), answer.clone()];
+        if tokens != 20 {
+            replies.push(ok("done", &[]));
+        }
+        let server = serve_heads(replies, Box::new(|_, _| {}));
+        let setup = Setup {
+            tokens,
+            capped: true,
+            tools: vec!["tool-fetch"],
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Allow(types::Allow::All));
+        inbox.send(InboxItem::Message("Go.".into()));
+        agent.turn(&conv(), &inbox).unwrap();
+        page.join().unwrap();
+        server.bodies.join().unwrap();
+        let failure = agent.unanswered();
+        assert_eq!(
+            failure.and_then(|f| f.status),
+            outage,
+            "{answer:?} {tokens}"
+        );
+        assert_eq!(agent.cut(), cut, "{answer:?} {tokens}");
+    }
+}
+
+/// A question's reply that the provider cut is no outage.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_question_whose_reply_was_cut_met_no_outage() {
+    // Within its own limit of 256, and with less than that left.
+    for (tokens, cut) in [(1_000, false), (100, true)] {
+        let d = dirs();
+        let (url, page) = serve_page();
+        let asks = json!({"url": url, "question": "Which number?"}).to_string();
+        let replies = [
+            json!({"status": "completed", "output": [
+                {"type": "function_call", "call_id": "x", "name": "fetch", "arguments": asks}]}),
+            json!({"status": "incomplete",
+                   "incomplete_details": {"reason": "max_output_tokens"}}),
+            json!({"status": "completed", "output": [
+                {"type": "message", "content": [{"type": "output_text", "text": "done"}]}]}),
+        ];
+        let replies = replies.map(|r| r.to_string()).into();
+        let server = serve(replies, Box::new(|_, _| {}));
+        let setup = Setup {
+            adapter: "model-responses",
+            tokens,
+            capped: true,
+            tools: vec!["tool-fetch"],
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Allow(types::Allow::All));
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap();
+        assert_eq!(end, Some(EndReason::Completed));
+        page.join().unwrap();
+        server.bodies.join().unwrap();
+        assert!(agent.unanswered().is_none());
+        assert_eq!(agent.cut(), cut, "{tokens}");
+    }
+}
+
+/// A sub-agent has half of the tokens: with fewer than the agent itself would
+/// give it, what it did not get done is not the version's.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_sub_agent_that_spent_what_was_left_was_cut() {
+    let work = json!({"op": "list_dir", "path": "/"});
+    // With 5 calls of the model it has two, and spends those.
+    for (capped, tokens, model_calls) in [
+        (true, 60, 10),
+        (false, 60, 10),
+        (true, 1_000, 10),
+        (true, 1_000, 5),
+    ] {
+        let d = dirs();
+        let task = ("agent", json!({"task": "Look."}));
+        let mut replies = vec![reply("", &[task])];
+        // Two of them are more than half of 45.
+        replies.extend((0..2).map(|_| reply("", &[("fs", work.clone())])));
+        if tokens == 1_000 && model_calls == 10 {
+            replies.push(reply("Done.", &[]));
+        }
+        replies.push(reply("done", &[]));
+        let server = serve(replies, Box::new(|_, _| {}));
+        let setup = Setup {
+            tokens,
+            capped,
+            model_calls,
+            tools: vec!["tool-fs", "tool-agent"],
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Allow(types::Allow::All));
+        inbox.send(InboxItem::Message("Go.".into()));
+        let end = agent.turn(&conv(), &inbox).unwrap();
+        server.bodies.join().unwrap();
+        assert_eq!(end, Some(EndReason::Completed), "{capped} {tokens}");
+        assert_eq!(agent.cut(), capped && tokens == 60, "{capped} {tokens}");
+    }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_resumed_turn_keeps_what_a_sub_agent_spent() {
+    let d = dirs();
+    // As a crash leaves it while the model answers the sub-agent.
+    let crashed = d.root.with_file_name("crashed");
+    let (root, to) = (d.root.clone(), crashed.clone());
+    let copy = move |k, _: &str| {
+        if k == 1 {
+            copy_dir(&root, &to);
+        }
+    };
+    let setup = |model_calls| Setup {
+        model_calls,
+        tools: vec!["tool-fs", "tool-agent"],
+        ..Setup::default()
+    };
+    let task = ("agent", json!({"task": "Look."}));
+    let replies = vec![reply("", &[task]), reply("a", &[]), reply("b", &[])];
+    let server = serve(replies, Box::new(copy));
+    let (mut first, _, _) = agent(&d.root, server.port, setup(10));
+    let inbox = Inbox::default();
+    inbox.send(InboxItem::Message("Go.".into()));
+    first.turn(&conv(), &inbox).unwrap();
+    server.bodies.join().unwrap();
+
+    // The agent's call and the sub-agent's spent both.
+    let server = serve(vec![], Box::new(|_, _| {}));
+    let (mut resumed, store, _) = agent(&crashed, server.port, setup(2));
+    assert_eq!(
+        resumed.turn(&conv(), &Inbox::default()).unwrap(),
+        Some(EndReason::BudgetExhausted)
+    );
+    assert!(server.bodies.join().unwrap().is_empty());
+    let log = events(&*store);
+    assert_eq!(agent_ended(&log).reason, EndReason::Failed);
+    assert_eq!(agent_ended(&log).model_calls, 1);
+    assert_eq!(final_states(&log)[&id("1.1.1")], CallState::Cancelled);
 }

@@ -6,6 +6,7 @@
 wit_bindgen::generate!({ path: "../../wit", world: "harness:api/generator" });
 
 use harness::api::artifact_read::{events, files, get, read_file};
+use harness::api::generator_settings;
 use harness::api::proposer_model::{Request, complete};
 use harness::api::task_types::NewFile;
 use serde_json::{Value, json};
@@ -62,6 +63,7 @@ fn call(step: &Value, drafts: &mut Vec<ArtifactDraft>) -> Value {
             Some(bytes) => json!(String::from_utf8_lossy(&bytes)),
             None => Value::Null,
         },
+        "settings" => json!(generator_settings::get()),
         "ask" => {
             let reply = complete(&Request {
                 messages: json!([{"role": "user", "content": "x"}]).to_string(),
@@ -89,6 +91,7 @@ fn call(step: &Value, drafts: &mut Vec<ArtifactDraft>) -> Value {
             }
             Value::Null
         }
+        "fail" => Value::Null,
         "loop" => loop {
             std::hint::black_box(0);
         },
@@ -115,6 +118,9 @@ impl Guest for Told {
         let steps = told.next().ok_or("nothing tells it what to do")?;
         let mut drafts = Vec::new();
         let said: Vec<Value> = steps.iter().map(|step| call(step, &mut drafts)).collect();
+        if steps.iter().any(|step| step["do"] == "fail") {
+            return Err(json!(said).to_string());
+        }
         drafts.push(ArtifactDraft {
             kind: ArtifactKind::Task,
             schema: 1,

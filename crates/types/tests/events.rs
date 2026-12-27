@@ -223,17 +223,27 @@ fn examples() -> Vec<Event> {
                 files: vec![
                     ContextFile {
                         path: "AGENTS.md".into(),
+                        real: None,
                         content: Some(blob('e', 65_536)),
                         left_out: 12,
                         error: None,
                     },
                     ContextFile {
                         path: ".env".into(),
+                        real: None,
                         content: None,
                         left_out: 0,
                         error: Some("it often holds secrets".into()),
                     },
+                    ContextFile {
+                        path: "~/.agents/skills/pdf/SKILL.md".into(),
+                        real: Some("/home/me/.agents/skills/pdf/SKILL.md".into()),
+                        content: Some(blob('f', 300)),
+                        left_out: 0,
+                        error: None,
+                    },
                 ],
+                patterns: vec!["~/.agents/skills/*/SKILL.md".into()],
             }),
         ),
         event(
@@ -268,6 +278,31 @@ fn examples() -> Vec<Event> {
                 conversations: vec![GateHead {
                     conversation: ConversationId("conv_01JE7Q".into()),
                     head: 41,
+                    cases: vec![gate_case()],
+                }],
+                inputs: Some(GateInputs {
+                    settings: digest('a'),
+                    grader: digest('b'),
+                }),
+            }),
+        ),
+        event(
+            23,
+            None,
+            By::Kernel,
+            Body::GateCases(GateCases {
+                conversation: ConversationId("conv_01JE7Q".into()),
+                head: 41,
+                with: digest('c'),
+                cases: vec![gate_case()],
+                not_set_up: vec![GateNotSetUp {
+                    task: digest('d'),
+                    environment: digest('e'),
+                    verifier: digest('f'),
+                }],
+                left_out: vec![GateLeftOut {
+                    why: NoCase::Failed,
+                    plugin: Some("task-original".into()),
                 }],
             }),
         ),
@@ -298,6 +333,29 @@ fn examples() -> Vec<Event> {
         event(
             26,
             c,
+            By::Kernel,
+            Body::AgentEnded(AgentEnded {
+                conversation: ConversationId("conv_01JE7Q.agent-5.1.2-1".into()),
+                reason: EndReason::Completed,
+                model_calls: 7,
+                tokens: Tokens {
+                    input: 40_000,
+                    output: 900,
+                    reasoning: 300,
+                },
+            }),
+        ),
+        event(
+            25,
+            c,
+            By::Kernel,
+            Body::AgentStarted(AgentStarted {
+                conversation: ConversationId("conv_01JE7Q.agent-5.1.2-1".into()),
+            }),
+        ),
+        event(
+            26,
+            c,
             plugin("model-http"),
             Body::ModelAnswer(ModelResponse {
                 model: "claude-opus".into(),
@@ -317,6 +375,7 @@ fn examples() -> Vec<Event> {
             Body::ModelRetry(ModelRetry {
                 status: Some(429),
                 wait_ms: 8000,
+                tokens: None,
             }),
         ),
         event(
@@ -377,6 +436,15 @@ fn examples() -> Vec<Event> {
             }),
         ),
     ]
+}
+
+fn gate_case() -> GateCase {
+    GateCase {
+        task: digest('1'),
+        environment: digest('2'),
+        verifier: digest('3'),
+        plan: json!({"runtime": "oci:x"}),
+    }
 }
 
 fn validator(kind: &str) -> jsonschema::Validator {

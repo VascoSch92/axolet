@@ -15,9 +15,10 @@ use types::{Body, By, CallId, CandId, ConversationId, Digest, Event, Seq, Timest
 
 mod blobs;
 mod jsonl;
+mod stops;
 mod subscribe;
 
-pub use blobs::{BlobStore, Content, LocalBlobStore, redactions};
+pub use blobs::{BlobStore, Content, Hold, LocalBlobStore, redactions};
 pub use jsonl::{Break, Integrity, JsonlStore, Problem, default_store};
 pub use subscribe::{Log, Subscription, SubscriptionItem};
 
@@ -34,6 +35,22 @@ pub const GATE: &str = "gate";
 /// train on, and what may not be read any more. See
 /// [`JsonlStore::registry`].
 pub const REGISTRY: &str = "registry";
+
+/// What is between the id of a conversation and the rest of the id of a
+/// sub-agent that it started. No id that eft makes has it otherwise.
+const AGENT: &str = ".agent-";
+
+/// The id of the `k`th sub-agent, from 1, that `call` of `parent` starts. It
+/// says whose it is, so a list of conversations can leave it out, and who
+/// deletes `parent` finds it.
+pub fn agent_id(parent: &ConversationId, call: &CallId, k: u32) -> ConversationId {
+    ConversationId(format!("{}{AGENT}{}-{k}", parent.0, call.0))
+}
+
+/// Whether `id` is of a sub-agent.
+fn is_agent(id: &ConversationId) -> bool {
+    id.0.contains(AGENT)
+}
 
 /// Storage for conversation logs: append-only, durable, read by seq.
 ///
@@ -99,6 +116,9 @@ pub enum Error {
     StaleFence,
     /// The bytes were redacted, so the blob store won't keep them again.
     Redacted(Digest),
+    /// The bytes of this blob are not those that were stored: its file was
+    /// changed.
+    Changed(Digest),
     /// The id can't be used as a directory name.
     InvalidConversation(String),
     /// Not a `sha256:<64 lowercase hex>` digest.
@@ -120,6 +140,7 @@ impl fmt::Display for Error {
             Error::InvalidConversation(id) => write!(f, "invalid conversation id `{id}`"),
             Error::InvalidDigest(d) => write!(f, "invalid blob digest `{d}`"),
             Error::Redacted(d) => write!(f, "blob `{}` was redacted", d.0),
+            Error::Changed(d) => write!(f, "blob `{}` does not match its digest", d.0),
             Error::Corrupt(what) => write!(f, "corrupt store: {what}"),
         }
     }

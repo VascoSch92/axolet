@@ -3,11 +3,13 @@
 
 use event_log::{EventDraft, GATE, JsonlStore, LogStore};
 use kernel::{DENIED_BY_YOU, Measured, Said, Verdict, Window};
-use train::{Asked, Error, NetGain, Placed, ProviderName, Recipe, Record, Recorded, windows};
+use train::{
+    Asked, Error, Evidence, NetGain, Placed, ProviderName, Recipe, Record, Recorded, windows,
+};
 use types::{
     Allow, BlobRef, Body, By, CallDeclared, CallId, CallState, CallStateChange, CandId, Claims,
-    Commit, ConversationId, ConversationStarted, Decision, Digest, GateClosing, Risk, Seq,
-    Timestamp,
+    Commit, ConversationId, ConversationStarted, Decision, Digest, GateCases, GateClosing, Risk,
+    Seq, Timestamp,
 };
 
 use std::cell::{Cell, RefCell};
@@ -103,6 +105,21 @@ fn the_recipe_is_read_whole_or_not_at_all() {
     }
     let tight = RECIPE.replace("net_gain >= 3", "net_gain>=12");
     assert_eq!(Recipe::parse(&tight).unwrap().gate.rule, NetGain(12));
+    // The gate measures the replay, also if the recipe says nothing of it.
+    let says = |evidence| RECIPE.replace("cap = 1", &format!("cap = 1\nevidence = {evidence}"));
+    for replay in [RECIPE, &says("[\"replay\"]")] {
+        let evidence = Recipe::parse(replay).unwrap().gate.evidence;
+        assert!(evidence.replay && !evidence.fresh);
+    }
+    for (evidence, says) in [
+        ("[\"fresh\"]", "can't measure `fresh` yet"),
+        ("[\"replay\", \"fresh\"]", "can't measure `fresh` yet"),
+        ("[]", "there is `[\"replay\"]`"),
+        ("[\"replay\", \"replay\"]", "there is `[\"replay\"]`"),
+    ] {
+        let e = why("cap = 1", &format!("cap = 1\nevidence = {evidence}"));
+        assert!(e.contains(says), "{e}");
+    }
     // An outcome is a check that eft can make.
     let e = why("\"denied_refused\"", "\"tests_pass\"");
     assert!(e.contains("no check is named `tests_pass`"), "{e}");
@@ -154,7 +171,8 @@ fn a_recipe_names_what_makes_artifacts_in_its_order() {
     let old = Recipe::parse(&format!("{RECIPE}{trains}")).unwrap().plugins;
     let old = old.unwrap();
     assert_eq!((old.transformers.len(), old.generators.len()), (0, 0));
-    let one = "resolver = \"plugins/r\"\ntask_verifier = \"plugins/g\"\n";
+    assert_eq!(old.sampler, None);
+    let one = "resolver = \"plugins/r\"\ntask_verifier = \"plugins/g\"\nsampler = \"plugins/c\"\n";
     let makes = "transformers = [\"plugins/t\"]\ngenerators = [\"plugins/z\", \"plugins/b\"]\n";
     let new = Recipe::parse(&format!("{RECIPE}{trains}{one}{makes}")).unwrap();
     let new = new.plugins.unwrap();
@@ -162,11 +180,30 @@ fn a_recipe_names_what_makes_artifacts_in_its_order() {
     // No candidate changes one of these.
     assert_eq!(
         new.names().collect::<Vec<_>>(),
-        ["a", "s", "r", "g", "t", "z", "b"]
+        ["a", "s", "r", "g", "t", "z", "b", "c"]
     );
     let wrong = format!("{RECIPE}{trains}generators = [\"z\"]\n");
     let e = Recipe::parse(&wrong).unwrap_err().to_string();
     assert!(e.contains("`z` names no plugin"), "{e}");
+
+    // What you tell one is passed on as it is, and not lost if misspelt.
+    let tells = |name: &str| format!("{RECIPE}{trains}{makes}[settings.{name}]\nx = [1]\n");
+    let told = Recipe::parse(&tells("b")).unwrap().settings;
+    assert_eq!(told["b"]["x"], serde_json::json!([1]));
+    let e = Recipe::parse(&tells("t")).unwrap_err().to_string();
+    assert!(e.contains("plugins.generators has no `t`"), "{e}");
+}
+
+#[test]
+fn a_recipe_pays_for_no_fresh_run_unless_it_says_so() {
+    let budget = |keys: &str| {
+        let recipe = Recipe::parse(&format!("{RECIPE}\n[budget]\nmodel_calls = 5\n{keys}"));
+        let budget = recipe.unwrap().budget.unwrap();
+        (budget.model_calls, budget.fresh_runs, budget.fresh_tokens)
+    };
+    assert_eq!(budget(""), (5, 0, 0));
+    let keys = "fresh_runs = 20\nfresh_tokens = 1_000_000\n";
+    assert_eq!(budget(keys), (5, 20, 1_000_000));
 }
 
 /// A recipe with these sizes and outcomes.
@@ -632,6 +669,46 @@ fn a_window_stays_as_it_was_first_read_and_so_does_each_conversation_in_it() {
     assert!(first.contains(&("c1".into(), head)), "{first:?}");
     // What left the test window waits behind it, unread.
     assert_eq!(s.windows(&r, 1), [Gate, Gate, Gate, Gate, Test]);
+}
+
+/// Its cases are of what was read then, whatever you said since.
+#[test]
+fn a_conversation_with_cases_is_read_up_to_where_they_were_made_from() {
+    let mut r = recipe(1, 2, 1, &["denied_refused"]);
+    let s = store_of(3);
+    let all = ["c1", "c2", "c3"].map(|c| s.store.head(&ConversationId(c.into())).unwrap());
+    assert!(all.iter().all(|head| *head > 1));
+    let record = Record::open(s.dir.path());
+    let held = record.hold().unwrap();
+    let tried = |c: &str| GateCases {
+        conversation: ConversationId(c.into()),
+        head: 1,
+        with: Digest("made".into()),
+        cases: vec![],
+        not_set_up: vec![],
+        left_out: vec![],
+    };
+    held.tried(tried("c1")).unwrap();
+    for (fresh, heads) in [(true, [1, all[1]]), (false, [all[0], all[1]])] {
+        r.gate.evidence = Evidence {
+            replay: true,
+            fresh,
+        };
+        let ids = s.store.conversations().unwrap();
+        let gate = train::Gate {
+            record: &held,
+            log: &s.store,
+            ids: &ids,
+            recipe: &r,
+            at: &commit(1),
+            closed: &[],
+        };
+        let now = Recorded::default();
+        let placed = windows(&s.store, &ids, &r, &[], &now).unwrap();
+        let opened = gate.open(&placed, &gate.now().unwrap(), None).unwrap();
+        let opened = opened.unwrap().conversations;
+        assert_eq!(opened.iter().map(|c| c.head).collect::<Vec<_>>(), heads);
+    }
 }
 
 #[test]

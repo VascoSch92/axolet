@@ -50,6 +50,12 @@ pub trait Show {
     /// Whether what is shown is at the start of a line.
     fn fresh(&self) -> bool;
 
+    /// Whether the model's text is shown while it is written. If not, a reply
+    /// is shown once it is whole.
+    fn live(&self) -> bool {
+        true
+    }
+
     /// Shows what the model wrote since last time. `markdown` reads it.
     fn written(&mut self, markdown: &mut Markdown, text: &str);
 
@@ -191,6 +197,12 @@ pub trait View: Show {
     }
 
     fn signaled(&mut self) {}
+
+    /// Gives the screen back to `eft` alone, until [`View::take_again`].
+    fn give_back(&mut self) {}
+
+    /// Has the screen again, with all that was shown meanwhile.
+    fn take_again(&mut self) {}
 }
 
 /// The box, under the conversation.
@@ -393,5 +405,13 @@ impl View for Boxed {
 
     fn signaled(&mut self) {
         self.tui.signaled();
+    }
+
+    fn give_back(&mut self) {
+        self.tui.give_back();
+    }
+
+    fn take_again(&mut self) {
+        self.tui.take_again();
     }
 }

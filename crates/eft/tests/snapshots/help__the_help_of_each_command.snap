@@ -14,6 +14,7 @@ Commands:
   init      Make the agent's source, ~/.eft/source, and the store
   list      List the conversations
   log       Show, verify and tail conversation logs
+  mcp       Add, list and remove MCP servers, whose tools the agent uses
   rollback  Run an earlier version of the agent, or the latest again
   run       Chat with the agent in the terminal
   secret    Set, list and delete secrets
@@ -226,7 +227,7 @@ Usage: eft log [OPTIONS] <COMMAND>
 
 Commands:
   show    Print a conversation's events, one per line: seq, time, kind, call, body
-  verify  Re-hash the chain and check the head file. Exits 4 if the log is broken
+  verify  Re-hash the chain, check the head file, and check each blob that the events refer to. Exits 4 if something was changed or is missing
   tail    Print the events, then each new one as it is appended. Ctrl-C stops it (exit status 130)
   help    Print this message or the help of the given subcommand(s)
 
@@ -267,7 +268,7 @@ Examples:
   eft log show conv_01JE7Q --json | jq .body
 
 ── eft log verify --help ──
-Re-hash the chain and check the head file. Exits 4 if the log is broken
+Re-hash the chain, check the head file, and check each blob that the events refer to. Exits 4 if something was changed or is missing
 
 Usage: eft log verify [OPTIONS] <CONVERSATION>
 
@@ -303,6 +304,69 @@ Options:
 
 Example:
   eft log tail conv_01JE7Q
+
+── eft mcp --help ──
+Add, list and remove MCP servers, whose tools the agent uses
+
+Usage: eft mcp <COMMAND>
+
+Commands:
+  add   Add a server, and ask it for its tools
+  list  Print the servers, one per line: name, URL and the name of the key
+  rm    Remove a server. Its secret stays
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  eft mcp add deepwiki https://mcp.deepwiki.com/mcp
+  eft mcp add github https://api.githubcopilot.com/mcp/readonly --key github
+  eft mcp list
+  eft mcp rm github
+
+The servers are in eft.toml, and each change is a commit, so `eft rollback`
+takes it back. The agent has the tool `mcp` while there is a server.
+
+Exit codes:
+  0  ok
+  1  error
+  2  usage error
+  3  stopped by you: Ctrl-C left eft run
+  4  eft log verify found the log broken
+
+── eft mcp add --help ──
+Add a server, and ask it for its tools
+
+Usage: eft mcp add [OPTIONS] <NAME> <URL>
+
+Arguments:
+  <NAME>  What the agent calls it: letters, digits, `-` and `_`
+  <URL>   Its MCP endpoint: `https`, or `http` to this machine
+
+Options:
+      --key <SECRET>  The secret with its key, sent as `authorization: Bearer <key>`. Without a secret of that name, you are asked for its value
+      --about <TEXT>  What it is for, so that the agent knows when to use it
+  -h, --help          Print help
+
+── eft mcp list --help ──
+Print the servers, one per line: name, URL and the name of the key
+
+Usage: eft mcp list
+
+Options:
+  -h, --help  Print help
+
+── eft mcp rm --help ──
+Remove a server. Its secret stays
+
+Usage: eft mcp rm <NAME>
+
+Arguments:
+  <NAME>  The server's name
+
+Options:
+  -h, --help  Print help
 
 ── eft rollback --help ──
 Run an earlier version of the agent, or the latest again
@@ -358,7 +422,8 @@ Examples:
 
 In a terminal, you type in a box under the conversation; /help lists
 the keys. With --plain, or without a terminal, it reads whole lines:
-the model's text goes to stdout, and the rest goes to stderr.
+the model's text goes to stdout, and the rest goes to stderr. A file
+or a pipe gets each reply once it is whole.
 Ctrl-D leaves. Ctrl-C stops a turn, and a second one exits at once.
 
 With -p, it sends one message and exits when the turn ends: with 0 if
@@ -444,5 +509,5 @@ Usage: eft train [OPTIONS] --once
 
 Options:
       --once        Train one step, and end
-      --unconfined  Build what the agent wrote without a sandbox, where eft has none for a build: on every system but macOS
+      --unconfined  Build what the agent wrote without a sandbox, where eft has none for a build. It has one on macOS and Linux, and does nothing there
   -h, --help        Print help

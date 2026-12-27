@@ -91,6 +91,7 @@ pub mod resolver {
     wasmtime::component::bindgen!({
         path: "../../wit",
         world: "harness:api/resolver",
+        additional_derives: [PartialEq],
         with: { "harness:api/types": super::tool::harness::api::types },
     });
 }
@@ -116,6 +117,39 @@ pub mod transformer {
             "harness:api/types": super::tool::harness::api::types,
             "harness:api/task-types": super::resolver::harness::api::task_types,
             "harness:api/artifact-read": super::generator::harness::api::artifact_read,
+        },
+    });
+}
+
+pub mod sampler {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "harness:api/sampler",
+        imports: { default: trappable },
+        with: {
+            "harness:api/types": super::tool::harness::api::types,
+            "harness:api/train-data": super::search::harness::api::train_data,
+            "harness:api/task-types": super::resolver::harness::api::task_types,
+            "harness:api/artifact-read": super::generator::harness::api::artifact_read,
+        },
+    });
+}
+
+pub mod task_search {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "harness:api/task-search",
+        imports: { default: trappable },
+        with: {
+            "harness:api/types": super::tool::harness::api::types,
+            "harness:api/train-data": super::search::harness::api::train_data,
+            "harness:api/train-types": super::search::harness::api::train_types,
+            "harness:api/ledger": super::search::harness::api::ledger,
+            "harness:api/candidates": super::search::harness::api::candidates,
+            "harness:api/proposer-model": super::search::harness::api::proposer_model,
+            "harness:api/task-types": super::resolver::harness::api::task_types,
+            "harness:api/artifact-read": super::generator::harness::api::artifact_read,
+            "harness:api/artifact-index": super::sampler::harness::api::artifact_index,
         },
     });
 }

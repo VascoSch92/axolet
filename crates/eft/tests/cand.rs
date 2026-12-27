@@ -439,7 +439,9 @@ fn denied(store: &Path, id: &str, at: u64) {
             writes: vec!["dir:/w".into()],
             risk: Risk::Destructive,
         },
-        args: blobs.put(br#"{"command":"rm x"}"#).unwrap(),
+        args: blobs
+            .put(&blobs.hold().unwrap(), br#"{"command":"rm x"}"#)
+            .unwrap(),
     };
     for (call, body) in [
         (None, Body::ConversationStarted(started)),
@@ -714,6 +716,7 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     let opened = GateOpened {
         recipe: recipe.clone(),
         conversations: vec![],
+        inputs: None,
     };
     let draft = EventDraft {
         ts: Timestamp::from_ms(2_000),

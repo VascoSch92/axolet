@@ -3,6 +3,7 @@
 //! "Fresh runs").
 
 use std::fmt;
+use std::time::Duration;
 
 use types::{EndReason, RunEnd};
 
@@ -100,6 +101,47 @@ pub fn run_end(reason: EndReason, late: bool) -> RunEnd {
     }
 }
 
+/// What is left for the fresh runs of one step of training.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunBudget {
+    pub runs: u32,
+    pub tokens: u64,
+}
+
+impl RunBudget {
+    /// What is left once one more run starts. `None` if none may: a run is
+    /// paid for before it starts, whatever becomes of it.
+    pub fn start(self) -> Option<RunBudget> {
+        let runs = self.runs.checked_sub(1)?;
+        (self.tokens > 0).then_some(RunBudget { runs, ..self })
+    }
+
+    /// What is left after a run took `tokens`.
+    pub fn after(self, tokens: u64) -> RunBudget {
+        let tokens = self.tokens.saturating_sub(tokens);
+        RunBudget { tokens, ..self }
+    }
+}
+
+/// Whether a model that said nothing for `silence` is to blame if the time of a
+/// run ends then. It is not if it answered in the same run after a wait of
+/// `longest`: then the run was slow, and that is its own.
+pub fn silent(silence: Duration, longest: Duration) -> bool {
+    silence > longest
+}
+
+/// How a run ended that ended with `end` after `used` tokens. It had `left` of
+/// a budget, and `own` as its own limit: where what is left was less and is
+/// spent, or `cut` a reply or a sub-agent on the way, that is what stopped it,
+/// and the run says nothing of its version.
+pub fn cut_short(end: RunEnd, cut: bool, used: u64, left: u64, own: u64) -> RunEnd {
+    match end {
+        RunEnd::Limit | RunEnd::Finished if cut => RunEnd::CutShort,
+        RunEnd::Limit if left < own && used >= left => RunEnd::CutShort,
+        end => end,
+    }
+}
+
 /// What the check of a task says of one result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grade {
@@ -112,7 +154,10 @@ pub struct Grade {
 /// result from a bad one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exclusion {
-    /// It gave no grade: why, such as an engine that can't be reached.
+    /// No workspace could be set up for it: why, such as an image that is not
+    /// there. It says nothing of the check.
+    NotSetUp(String),
+    /// It gave no grade: why.
     NoGrade(String),
     /// It did not say the same each time, of this result.
     Flaky(String),
@@ -130,6 +175,9 @@ pub enum Exclusion {
 impl fmt::Display for Exclusion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Exclusion::NotSetUp(why) => {
+                write!(f, "a workspace for the check could not be set up: {why}")
+            }
             Exclusion::NoGrade(why) => write!(f, "the check gave no grade: {why}"),
             Exclusion::Flaky(of) => {
                 write!(f, "the check is flaky: its grades of {of} are not the same")

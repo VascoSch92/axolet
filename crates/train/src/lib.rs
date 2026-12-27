@@ -43,11 +43,13 @@ use types::{
 pub use artifact::{Draft, MAKES, Maker, Manifest, NewFile, Parent, SourceFile, Span, show};
 pub use gate::{Asked, Gate, Held, Measure, Record, Recorded};
 pub use recipe::{
-    Fresh, GateLimits, NetGain, Objective, Params, ProviderName, Recipe, TrainBudget, Trainers,
-    Validators, WindowSizes,
+    Evidence, Fresh, GateLimits, NetGain, Objective, Params, ProviderName, Recipe, TrainBudget,
+    Trainers, Validators, WindowSizes,
 };
-pub use registry::{Access, Artifact, ArtifactError, Making, Origin, Registry};
-pub use windows::{Placed, windows};
+pub use registry::{
+    Access, Artifact, ArtifactError, Files, Making, Now, Origin, Registry, run_store, run_stores,
+};
+pub use windows::{Conversations, Placed, windows};
 
 #[derive(Debug)]
 pub enum Error {
@@ -203,9 +205,11 @@ pub fn votes(
     if !kernels.is_empty() {
         return Ok(kernels);
     }
-    let args = match blobs.get(&d.args.blob)? {
-        Content::Present(bytes) => String::from_utf8(bytes).ok(),
-        Content::Redacted { .. } | Content::Missing => None,
+    let args = match blobs.get(&d.args.blob) {
+        Ok(Content::Present(bytes)) => String::from_utf8(bytes).ok(),
+        Ok(Content::Redacted { .. } | Content::Missing) => None,
+        Err(event_log::Error::Changed(_)) => None,
+        Err(e) => return Err(e.into()),
     };
     let args = args.ok_or_else(|| Error::Args(d.call.clone()))?;
     let vote = |p: &LoadedPlugin<Policy>| {

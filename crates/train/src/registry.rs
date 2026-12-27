@@ -18,6 +18,8 @@
 //! was made from it. That is worked out from the conversation at each read:
 //! there is no moment between the two.
 
+use std::cell::RefCell;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
@@ -48,6 +50,8 @@ use crate::{Draft, Held, Maker, Manifest, Parent, Placed, SourceFile, Span};
 /// How long to wait for another writer. One call can make 1,000 files, and
 /// each is flushed to the disk: that took 9 s.
 const WAIT: Duration = Duration::from_secs(60);
+
+const TWO_SOURCES: &str = "they are not made from one source";
 
 #[derive(Debug)]
 pub enum ArtifactError {
@@ -85,7 +89,10 @@ impl std::error::Error for ArtifactError {}
 
 impl From<event_log::Error> for ArtifactError {
     fn from(e: event_log::Error) -> ArtifactError {
-        ArtifactError::Store(e)
+        match e {
+            event_log::Error::Changed(digest) => Changed(digest),
+            e => ArtifactError::Store(e),
+        }
     }
 }
 
@@ -192,7 +199,8 @@ impl State {
 /// has to see what was revoked since.
 #[derive(Default)]
 struct Known {
-    alive: HashMap<Digest, bool>,
+    /// `None` if something that it was made from is missing.
+    alive: HashMap<Digest, Option<bool>>,
     logs: HashMap<ConversationId, Option<Rc<Log>>>,
 }
 
@@ -231,6 +239,17 @@ pub struct Artifact {
     pub body: String,
 }
 
+/// The files that an artifact has, or that a trajectory started from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Files {
+    /// In the registry: [`Registry::read_file`] reads them.
+    Kept(Vec<SourceFile>),
+    /// In the store of the snapshots.
+    Snapshot(Commit),
+    /// Nothing says which files this trajectory started from.
+    Unknown,
+}
+
 /// Where something that you add belongs.
 #[derive(Clone, Debug)]
 pub enum Origin {
@@ -239,6 +258,17 @@ pub enum Origin {
     Window(Window),
     /// The family of these.
     Parents(Vec<ArtifactRef>),
+}
+
+/// Where the fresh runs of the store at `root` have a store of their own each,
+/// by their ids.
+pub fn run_stores(root: &Path) -> PathBuf {
+    root.join("runs/logs")
+}
+
+/// That of the run `id`.
+pub fn run_store(root: &Path, id: &ConversationId) -> PathBuf {
+    run_stores(root).join(&id.0)
 }
 
 /// The registry of one store.
@@ -288,6 +318,11 @@ impl Registry {
         }
     }
 
+    /// The store that it is the registry of.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn lock(&self) -> Result<Lock<'_>> {
         Ok(Lock(self, lease(&self.log, &self.stream, WAIT)?))
     }
@@ -315,7 +350,7 @@ impl Registry {
     /// The bytes that `blob` names.
     fn bytes(&self, blobs: &LocalBlobStore, blob: &Digest) -> Result<Vec<u8>> {
         match blobs.get(blob)? {
-            Content::Present(bytes) if line_digest(&bytes) == *blob => Ok(bytes),
+            Content::Present(bytes) => Ok(bytes),
             _ => Err(Changed(blob.clone())),
         }
     }
@@ -337,32 +372,43 @@ impl Registry {
 
     /// Whether it may be read as far as redactions and deletions go: its
     /// own, and those of all that it was made from. `known` has what was
-    /// worked out so far.
+    /// worked out so far. That something is missing is an error, and does not
+    /// say that it was revoked: a deletion writes that down first, and a
+    /// redaction leaves a mark.
     fn alive(&self, state: &State, digest: &Digest, known: &mut Known) -> Result<bool> {
         if let Some(alive) = known.alive.get(digest) {
-            return Ok(*alive);
+            return alive.ok_or(Unavailable);
         }
-        let alive = self.is_alive(state, digest, known)?;
-        known.alive.insert(digest.clone(), alive);
-        Ok(alive)
+        let alive = self.is_alive(state, digest, known);
+        let says = alive.as_ref().ok().copied();
+        known.alive.insert(digest.clone(), says);
+        alive
     }
 
     fn is_alive(&self, state: &State, digest: &Digest, known: &mut Known) -> Result<bool> {
         if state.find(digest).is_none_or(|m| state.revoked(&m.1)) {
             return Ok(false);
         }
-        let Some(manifest) = self.manifest(digest)? else {
-            return Ok(false);
-        };
+        let manifest = self.manifest(digest)?.ok_or(Unavailable)?;
         for blob in manifest.blobs() {
             if self.redacted(&blob.blob)? {
                 return Ok(false);
             }
         }
+        // One that was revoked says more than one that is missing, and more
+        // than the log: that of a run is deleted with what it was of.
+        let mut missing = Ok(true);
+        for parent in &manifest.parents {
+            match self.alive(state, &parent.artifact.digest, known) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                // The first has the reason.
+                Err(e) => missing = missing.and(Err(e)),
+            }
+        }
         if let Some(span) = &manifest.recorded {
-            let Some(log) = self.log_of(&span.conversation, known)? else {
-                return Ok(false);
-            };
+            let log = self.log_of(&span.conversation, span.run, known)?;
+            let log = log.ok_or(Unavailable)?;
             let part = log.part(span.first, span.last);
             if log.gone[part.clone()].contains(&true) {
                 return Ok(false);
@@ -371,20 +417,19 @@ impl Registry {
                 return Err(Changed(digest.clone()));
             }
         }
-        for parent in &manifest.parents {
-            if !self.alive(state, &parent.artifact.digest, known)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        missing
     }
 
-    /// The log of a conversation, as it is now. `None` if it is not there.
-    fn log_of(&self, c: &ConversationId, known: &mut Known) -> Result<Option<Rc<Log>>> {
+    /// The log of a conversation, or of a `run`, as it is now. `None` if it is
+    /// not there.
+    fn log_of(&self, c: &ConversationId, run: bool, known: &mut Known) -> Result<Option<Rc<Log>>> {
         if let Some(log) = known.logs.get(c) {
             return Ok(log.clone());
         }
-        let lines = self.conversations.read_raw(c, 1, u32::MAX)?;
+        let lines = match run {
+            true => JsonlStore::new(run_store(&self.root, c)).read_raw(c, 1, u32::MAX)?,
+            false => self.conversations.read_raw(c, 1, u32::MAX)?,
+        };
         let parse = |line: &Vec<u8>| {
             serde_json::from_slice::<Event>(line).map_err(|_| Changed(line_digest(line)))
         };
@@ -416,6 +461,32 @@ impl Registry {
         Ok(log)
     }
 
+    /// The first of `all` that may not be used: it was revoked, or it can't be
+    /// read now. One that was never here may be.
+    pub fn unusable<'a>(&self, all: &[&'a Digest]) -> Result<Option<&'a Digest>> {
+        let state = self.state()?;
+        let mut known = Known::default();
+        for digest in all.iter().filter(|d| state.find(d).is_some()) {
+            match self.alive(&state, digest, &mut known) {
+                Ok(true) => {}
+                Ok(false) | Err(Unavailable) => return Ok(Some(digest)),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Of each artifact that `all` names, whether it was made from the
+    /// conversation `c`.
+    pub fn made_from(&self, all: &[&Digest], c: &ConversationId) -> Result<Vec<bool>> {
+        let state = self.state()?;
+        let of = |digest: &&Digest| {
+            let family = state.find(digest).map(|m| &m.1);
+            matches!(family, Some(Family::Conversation { conversation, .. }) if conversation == c)
+        };
+        Ok(all.iter().map(of).collect())
+    }
+
     /// Whether the reader may name `r` now, and its manifest.
     fn named(
         &self,
@@ -444,12 +515,21 @@ impl Registry {
 
     /// The same if it may also see what is in it.
     fn readable(&self, access: &Access, r: &ArtifactRef, known: &mut Known) -> Result<Manifest> {
-        let state = self.state()?;
+        self.readable_in(&self.state()?, access, r, known)
+    }
+
+    fn readable_in(
+        &self,
+        state: &State,
+        access: &Access,
+        r: &ArtifactRef,
+        known: &mut Known,
+    ) -> Result<Manifest> {
         let window = state.find(&r.digest).and_then(|m| access.window(&m.1));
         if !kernel::may_read(access.reader, window, r.kind == ArtifactKind::Verifier) {
             return Err(Unavailable);
         }
-        self.named(&state, access, r, known)
+        self.named(state, access, r, known)
     }
 
     /// The artifacts of `kind` that are in `window` now, in the order they
@@ -461,27 +541,20 @@ impl Registry {
         window: Window,
         kind: ArtifactKind,
     ) -> Result<Vec<ArtifactRef>> {
-        let state = self.state()?;
-        let mut known = Known::default();
-        let mut found = Vec::new();
-        for (made, family) in &state.made {
-            let now = access.window(family);
-            if made.artifact.kind != kind
-                || now != Some(window)
-                || !kernel::may_name(access.reader, now)
-            {
-                continue;
-            }
-            if let Ok(true) = self.alive(&state, &made.artifact.digest, &mut known) {
-                found.push(made.artifact.clone());
-            }
-        }
-        Ok(found)
+        Ok(self.now()?.find(access, window, kind))
     }
 
     pub fn get(&self, access: &Access, r: &ArtifactRef) -> Result<Artifact> {
-        let manifest = self.readable(access, r, &mut Known::default())?;
-        self.artifact(manifest).map_err(|e| access.hide(e))
+        self.now()?.get(access, r)
+    }
+
+    /// What it says at this moment, for a call that looks up many things.
+    pub fn now(&self) -> Result<Now<'_>> {
+        Ok(Now {
+            registry: self,
+            state: self.state()?,
+            known: RefCell::default(),
+        })
     }
 
     fn artifact(&self, manifest: Manifest) -> Result<Artifact> {
@@ -512,9 +585,10 @@ impl Registry {
         limit: u32,
         known: &mut Known,
     ) -> Result<Vec<Event>> {
-        let events = self.events_of(manifest, start, limit, known)?;
+        let events = self.events_of(manifest.clone(), start, limit, known)?;
+        let runs = self.runs_of(manifest)?;
         for blob in blobs_of(&events) {
-            self.bytes(&self.payloads, &blob)?;
+            self.payload(&runs, &blob)?;
         }
         Ok(events)
     }
@@ -533,7 +607,7 @@ impl Registry {
         }
         let mut events = match &manifest.recorded {
             Some(span) => {
-                let log = self.log_of(&span.conversation, known)?;
+                let log = self.log_of(&span.conversation, span.run, known)?;
                 let log = log.ok_or(Unavailable)?;
                 let part = log.part(span.first.max(start), span.last);
                 log.events[part]
@@ -553,26 +627,165 @@ impl Registry {
         Ok(events)
     }
 
+    /// The blobs of the fresh runs that `manifest` is of, or was made from.
+    fn runs_of(&self, manifest: Manifest) -> Result<Vec<LocalBlobStore>> {
+        let (mut runs, mut looked) = (Vec::new(), HashSet::new());
+        let mut left = vec![manifest];
+        while let Some(manifest) = left.pop() {
+            if let Some(span) = manifest.recorded.filter(|span| span.run) {
+                let root = run_store(&self.root, &span.conversation);
+                runs.push(LocalBlobStore::new(&root));
+            }
+            for parent in manifest.parents {
+                if looked.insert(parent.artifact.digest.clone()) {
+                    left.extend(self.manifest(&parent.artifact.digest)?);
+                }
+            }
+        }
+        Ok(runs)
+    }
+
+    /// The bytes that an event names: those of a conversation, or of one of
+    /// these runs.
+    fn payload(&self, runs: &[LocalBlobStore], blob: &Digest) -> Result<Vec<u8>> {
+        for blobs in [&self.payloads].into_iter().chain(runs) {
+            if blobs.get_prefix(blob, 0)? != Content::Missing {
+                return self.bytes(blobs, blob);
+            }
+        }
+        Err(Changed(blob.clone()))
+    }
+
+    /// The same for a plugin: each event with its body as JSON, and next to
+    /// the hash of each blob its text. They end after `bytes` of these, but
+    /// with one event at least if there is one. A text of which `keep_back`
+    /// says so is null.
+    pub fn events_shown(
+        &self,
+        access: &Access,
+        r: &ArtifactRef,
+        start: Seq,
+        limit: u32,
+        bytes: usize,
+        keep_back: &dyn Fn(&Event, &str) -> bool,
+    ) -> Result<Vec<(Event, String)>> {
+        let mut known = Known::default();
+        let manifest = self.readable(access, r, &mut known)?;
+        self.shown_of(manifest, start, limit, bytes, &mut known, keep_back)
+            .map_err(|e| access.hide(e))
+    }
+
+    fn shown_of(
+        &self,
+        manifest: Manifest,
+        start: Seq,
+        limit: u32,
+        bytes: usize,
+        known: &mut Known,
+        keep_back: &dyn Fn(&Event, &str) -> bool,
+    ) -> Result<Vec<(Event, String)>> {
+        let events = self.events_of(manifest.clone(), start, limit, known)?;
+        let runs = self.runs_of(manifest)?;
+        let (mut all, mut size) = (Vec::new(), 0);
+        for event in events {
+            if size >= bytes {
+                break;
+            }
+            let body = self.shown(&runs, &event, keep_back)?;
+            size += body.len();
+            all.push((event, body));
+        }
+        Ok(all)
+    }
+
     /// The body of an event of an artifact that may be read, with the text of
     /// what it refers to. The bytes are checked as a whole, and read now: one
     /// that was redacted since is not there.
-    fn shown(&self, event: &Event) -> Result<String> {
+    fn shown(
+        &self,
+        runs: &[LocalBlobStore],
+        event: &Event,
+        keep_back: &dyn Fn(&Event, &str) -> bool,
+    ) -> Result<String> {
         let mut body = event.body.to_json();
         let body = body.as_mut().map_err(|e| Refused(e.to_string()))?;
         let most = match &event.body {
+            // What it refers to is the plan, which is yours alone.
+            Body::RunStarted(_) => return Ok(body.to_string()),
             // A call of the model has the whole conversation in it.
             Body::CallDeclared(call) if call.tool == agent_loop::MODEL_TOOL => 8 << 10,
             Body::ModelRequest(_) => 8 << 10,
             _ => SHOWN,
         };
-        show(body, most, &|blob, _| {
-            self.bytes(&self.payloads, blob).map(Some)
-        })?;
+        let read = |blob: &Digest| self.payload(runs, blob).map(Some);
+        show(body, most, &read, &|text| keep_back(event, text))?;
         Ok(body.to_string())
     }
 
+    /// The files of `r`, or those that it started from if it is a
+    /// trajectory. An environment has only its own here, not those of what
+    /// its `files_from` names.
+    pub fn files(&self, access: &Access, r: &ArtifactRef) -> Result<Files> {
+        let manifest = self.readable(access, r, &mut Known::default())?;
+        self.files_of(manifest).map_err(|e| access.hide(e))
+    }
+
+    fn files_of(&self, manifest: Manifest) -> Result<Files> {
+        let manifest = self.start(manifest)?;
+        let files = match &manifest.recorded {
+            Some(span) => span
+                .snapshot
+                .clone()
+                .map_or(Files::Unknown, Files::Snapshot),
+            None if manifest.kind == ArtifactKind::Trajectory && manifest.files.is_empty() => {
+                Files::Unknown
+            }
+            None => Files::Kept(manifest.files.clone()),
+        };
+        Ok(files)
+    }
+
+    /// The manifest that says which files a trajectory started from: its own
+    /// if it has files, or else that of what it was made from, up to the
+    /// recorded one. All parents are of one conversation, so the first will
+    /// do. What is no trajectory says it itself.
+    fn start(&self, mut manifest: Manifest) -> Result<Manifest> {
+        if manifest.kind != ArtifactKind::Trajectory {
+            return Ok(manifest);
+        }
+        loop {
+            let says = manifest.kind == ArtifactKind::Trajectory && !manifest.files.is_empty();
+            if says || manifest.recorded.is_some() {
+                return Ok(manifest);
+            }
+            let Some(parent) = manifest.parents.first() else {
+                return Ok(manifest);
+            };
+            let parent = self.manifest(&parent.artifact.digest)?;
+            manifest = parent.ok_or(Unavailable)?;
+        }
+    }
+
+    /// Refuses artifacts that are not made from one source. One that was
+    /// never here says nothing.
+    pub fn one_source(&self, all: &[&Digest]) -> Result<()> {
+        let state = self.state()?;
+        let mut of = all.iter().filter_map(|digest| Some(&state.find(digest)?.1));
+        let first = of.next();
+        match of.all(|family| Some(family) == first) {
+            true => Ok(()),
+            false => Err(Refused(TWO_SOURCES.into())),
+        }
+    }
+
+    /// Whether these bytes are something that was redacted in any
+    /// conversation. They are not to be shown again, wherever they are.
+    pub fn was_redacted(&self, bytes: &[u8]) -> Result<bool> {
+        self.redacted(&line_digest(bytes))
+    }
+
     /// Bytes of a file of `r`, from byte `start` on, `max` at most. Which
-    /// files there are is in its manifest.
+    /// files there are says [`files`](Registry::files).
     pub fn read_file(
         &self,
         access: &Access,
@@ -587,6 +800,7 @@ impl Registry {
     }
 
     fn file(&self, manifest: &Manifest, path: &str, start: u64, max: usize) -> Result<Vec<u8>> {
+        let manifest = self.start(manifest.clone())?;
         let file = manifest.files.iter().find(|f| f.path == path);
         let file = file.ok_or_else(|| Refused(format!("it has no file `{path}`")))?;
         let bytes = self.bytes(&self.blobs, &file.data.blob)?;
@@ -594,41 +808,9 @@ impl Registry {
         Ok(bytes.into_iter().skip(start).take(max).collect())
     }
 
-    /// The window that a case, a task with an environment and a verifier, is
-    /// in now. It is there only if the three are of one family. Where it is
-    /// held back, it is not there either once a search has seen the same
-    /// three in another family.
+    /// As [`Now::case`].
     pub fn case(&self, access: &Access, case: [&ArtifactRef; 3]) -> Result<Window> {
-        use ArtifactKind::*;
-        if case.map(|r| r.kind) != [Task, Environment, Verifier] {
-            let why = "a case is a task, an environment and a verifier";
-            return Err(Refused(why.into()));
-        }
-        let state = self.state()?;
-        let mut known = Known::default();
-        for r in case {
-            self.named(&state, access, r, &mut known)?;
-        }
-        let all: Vec<_> = case.iter().filter_map(|r| state.find(&r.digest)).collect();
-        let family = &all[0].1;
-        if all.iter().any(|m| m.1 != *family) {
-            return Err(Refused("they are not made from one source".into()));
-        }
-        let window = access.window(family).ok_or(Unavailable)?;
-        // Which of the three each family has that a search has seen.
-        let mut others: HashMap<&Family, [bool; 3]> = HashMap::new();
-        for (made, family) in &state.made {
-            for (i, own) in all.iter().enumerate() {
-                if made.content == own.0.content && access.seen(family) {
-                    others.entry(family).or_default()[i] = true;
-                }
-            }
-        }
-        let seen = others.values().any(|has| *has == [true; 3]);
-        match kernel::may_enter(window, seen) {
-            true => Ok(window),
-            false => Err(Unavailable),
-        }
+        self.now()?.case(access, case)
     }
 
     /// Checks every byte of `r` and of all that it was made from, and that
@@ -639,8 +821,11 @@ impl Registry {
         }
         let state = self.state()?;
         let mut known = Known::default();
-        let mut left = vec![r.clone()];
+        let (mut left, mut looked) = (vec![r.clone()], HashSet::new());
         while let Some(r) = left.pop() {
+            if !looked.insert(r.digest.clone()) {
+                continue;
+            }
             let manifest = self.living(&state, &r, &mut known)?;
             for blob in manifest.blobs() {
                 self.bytes(&self.blobs, &blob.blob)?;
@@ -668,7 +853,8 @@ impl Registry {
         if state.revoked(&family) {
             return Err(Unavailable);
         }
-        let log = self.log_of(c, &mut Known::default())?.ok_or(Unavailable)?;
+        let log = self.log_of(c, false, &mut Known::default())?;
+        let log = log.ok_or(Unavailable)?;
         let part = log.part(first, last);
         if first == 0 || part.is_empty() || part.len() as u64 != last - first + 1 {
             return Err(Refused("the conversation has no such events".into()));
@@ -680,8 +866,10 @@ impl Registry {
             conversation: c.clone(),
             first,
             last,
+            run: false,
             lines: line_digest(&log.lines[part].join(&b'\n')),
-            snapshot: log.snapshot(),
+            // Before a later event the agent may have changed them.
+            snapshot: (first == 1).then(|| log.snapshot()).flatten(),
         };
         let body = json!({
             "source": "recorded",
@@ -699,6 +887,69 @@ impl Registry {
             of: Of::Family(family),
             recorded: Some(span),
             parents: vec![],
+            maker: None,
+        };
+        let made = self.make(&lock, &state, how, vec![(draft, body)])?;
+        Ok(made[0].clone())
+    }
+
+    /// The fresh run `run` of `case`, a task with an environment and a
+    /// verifier, as a trajectory. It is of the family of its case, and is gone
+    /// with it. Which version ran and on what plan is in its log.
+    pub fn ran(
+        &self,
+        run: &ConversationId,
+        case: &[ArtifactRef; 3],
+        seed: u64,
+    ) -> Result<ArtifactRef> {
+        let lock = self.lock()?;
+        let state = self.state()?;
+        let mut known = Known::default();
+        for r in case {
+            self.living(&state, r, &mut known)?;
+        }
+        let family = one_family(&state, case)?;
+        let log = self.log_of(run, true, &mut known)?.ok_or(Unavailable)?;
+        let of = log.events.iter().find_map(|event| match &event.body {
+            Body::RunStarted(began) => Some([&began.task, &began.environment]),
+            _ => None,
+        });
+        if of != Some([&case[0].digest, &case[1].digest]) {
+            return Err(Refused("the run is of another case".into()));
+        }
+        if log.gone.contains(&true) {
+            return Err(Unavailable);
+        }
+        let last = log.lines.len() as Seq;
+        let span = Span {
+            conversation: run.clone(),
+            first: 1,
+            last,
+            run: true,
+            lines: line_digest(&log.lines.join(&b'\n')),
+            snapshot: None,
+        };
+        let body = json!({
+            "source": "fresh",
+            "run": run,
+            "first": 1,
+            "last": last,
+            "seed": seed,
+        });
+        let draft = Draft {
+            kind: ArtifactKind::Trajectory,
+            schema: SCHEMA,
+            body: body.to_string(),
+            files: vec![],
+        };
+        let parent = |r: &ArtifactRef| Parent {
+            artifact: r.clone(),
+            events: None,
+        };
+        let how = How {
+            of: Of::Family(family),
+            recorded: Some(span),
+            parents: case.iter().map(parent).collect(),
             maker: None,
         };
         let made = self.make(&lock, &state, how, vec![(draft, body)])?;
@@ -841,8 +1092,10 @@ impl Registry {
                 new.push(Made { artifact, content });
             }
         }
+        // This has the registry alone, so nothing here waits for it.
+        let hold = self.blobs.hold()?;
         for bytes in writes {
-            self.blobs.put(&bytes)?;
+            self.blobs.put(&hold, &bytes)?;
         }
         if let (Some(family), false) = (family, new.is_empty()) {
             let by = maker.map_or(By::Kernel, |m| By::Plugin {
@@ -859,23 +1112,16 @@ impl Registry {
     }
 
     /// What says which files the trajectory `digest` started from, if they
-    /// were kept: the hash of its own, or else those of what it was made from,
-    /// up to the commit of the recorded one. All parents are of one
-    /// conversation, so the first will do.
+    /// were kept: their hash, or the commit of the snapshot.
     fn started(&self, digest: &Digest) -> Option<String> {
-        let mut manifest = self.manifest(digest).ok()??;
+        let manifest = self.manifest(digest).ok()??;
         if manifest.kind != ArtifactKind::Trajectory {
             return None;
         }
-        loop {
-            if manifest.kind == ArtifactKind::Trajectory && !manifest.files.is_empty() {
-                return Some(line_digest(json!(manifest.files).to_string().as_bytes()).0);
-            }
-            if let Some(span) = manifest.recorded {
-                return span.snapshot.map(|commit| commit.0);
-            }
-            let parent = &manifest.parents.first()?.artifact.digest;
-            manifest = self.manifest(parent).ok()??;
+        match self.files_of(manifest).ok()? {
+            Files::Kept(files) => Some(line_digest(json!(files).to_string().as_bytes()).0),
+            Files::Snapshot(commit) => Some(commit.0),
+            Files::Unknown => None,
         }
     }
 
@@ -899,7 +1145,34 @@ impl Registry {
     /// nothing. Something can be made until the conversation is deleted, so
     /// call it again after that.
     pub fn revoke(&self, c: &ConversationId) -> Result<bool> {
-        if !self.log.exists(&self.stream)? {
+        self.revoke_after(c, |_| Ok(Vec::new()))
+    }
+
+    /// Whether something of the conversation `c` is still here: nothing is
+    /// after [`revoke`](Registry::revoke) went to its end.
+    pub fn holds(&self, c: &ConversationId) -> Result<bool> {
+        for (made, family) in &self.state()?.made {
+            if matches!(family, Family::Conversation { conversation, .. } if conversation == c)
+                && self.blobs.get_prefix(&made.artifact.digest, 0)? != Content::Missing
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The same, but first `before` deletes what is kept elsewhere of the
+    /// artifacts that are deleted here: it can ask of each whether it is one.
+    /// It returns those that it could not do this for. They are not read
+    /// either, but what says that they were revoked stays, for the next call:
+    /// of one that a redaction revoked nothing else does.
+    pub fn revoke_after<E: From<ArtifactError>>(
+        &self,
+        c: &ConversationId,
+        before: impl FnOnce(&mut dyn FnMut(&Digest) -> bool) -> std::result::Result<Vec<Digest>, E>,
+    ) -> std::result::Result<bool, E> {
+        let there = self.log.exists(&self.stream);
+        if !there.map_err(ArtifactError::from)? {
             return Ok(false);
         }
         let lock = self.lock()?;
@@ -910,21 +1183,36 @@ impl Registry {
             };
             lock.write(By::Kernel, Body::ArtifactRevoked(revoked))?;
         }
-        self.sweep(&state)?;
+        let mut known = Known::default();
+        let left = before(&mut |digest| {
+            state.find(digest).is_some()
+                && matches!(self.alive(&state, digest, &mut known), Ok(false))
+        })?;
+        self.sweep(&state, &mut known, left)?;
         Ok(true)
     }
 
     /// Deletes every blob that no artifact has which may still be read: also
     /// those of one that a redaction revoked, and of a call that was cut
-    /// short. The caller holds the registry.
-    fn sweep(&self, state: &State) -> Result<()> {
-        let mut known = Known::default();
+    /// short. Of those in `left` the manifests stay, and those of all that
+    /// they were made from. The caller holds the registry.
+    fn sweep(&self, state: &State, known: &mut Known, mut left: Vec<Digest>) -> Result<()> {
         let mut keep = HashSet::new();
+        while let Some(digest) = left.pop() {
+            if !keep.insert(digest.clone()) {
+                continue;
+            }
+            match self.manifest(&digest) {
+                Ok(Some(m)) => left.extend(m.parents.into_iter().map(|p| p.artifact.digest)),
+                Ok(None) | Err(Changed(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
         for (made, _) in &state.made {
             let digest = &made.artifact.digest;
             // One whose conversation can't be read is not revoked: what it
             // names stays, and the others go on.
-            if let Ok(false) = self.alive(state, digest, &mut known) {
+            if let Ok(false) = self.alive(state, digest, known) {
                 continue;
             }
             keep.insert(digest.clone());
@@ -936,6 +1224,7 @@ impl Registry {
                 Err(e) => return Err(e),
             }
         }
+        let mut drop = Vec::new();
         let mut dirs = vec![self.root.join(REGISTRY).join("blobs")];
         while let Some(dir) = dirs.pop() {
             let entries = match fs::read_dir(&dir) {
@@ -946,14 +1235,123 @@ impl Registry {
             for entry in entries {
                 let entry = entry?;
                 let name = entry.file_name().to_string_lossy().into_owned();
+                let blob = Digest(format!("sha256:{name}"));
                 if entry.file_type()?.is_dir() {
                     dirs.push(entry.path());
-                } else if !keep.contains(&Digest(format!("sha256:{name}"))) {
-                    fs::remove_file(entry.path())?;
+                } else if !keep.contains(&blob) {
+                    drop.push((state.at.get(&blob), entry.path()));
                 }
             }
         }
+        // The manifests go last, and what was made from an artifact before it:
+        // if this is cut short, they still say what is to be deleted.
+        drop.sort_by_key(|(at, _)| (at.is_some(), Reverse(*at)));
+        for (_, path) in drop {
+            fs::remove_file(path)?;
+        }
         Ok(())
+    }
+}
+
+/// The registry as it was when this was made: its log and each conversation
+/// are read once. It does not see what is revoked after that, so keep it for
+/// one call and no longer, and look again before you run what it gave you.
+pub struct Now<'a> {
+    registry: &'a Registry,
+    state: State,
+    known: RefCell<Known>,
+}
+
+impl Now<'_> {
+    /// As [`Registry::get`].
+    pub fn get(&self, access: &Access, r: &ArtifactRef) -> Result<Artifact> {
+        let (registry, mut known) = (self.registry, self.known.borrow_mut());
+        let manifest = registry.readable_in(&self.state, access, r, &mut known)?;
+        registry.artifact(manifest).map_err(|e| access.hide(e))
+    }
+
+    /// As [`Registry::find`].
+    pub fn find(&self, access: &Access, window: Window, kind: ArtifactKind) -> Vec<ArtifactRef> {
+        let found = self.found(access, window, |k| k == kind);
+        found.into_iter().map(|(r, _)| r).collect()
+    }
+
+    /// The tasks, environments and verifiers that are in `window`, as
+    /// [`Registry::find`] has them, but those of each family together.
+    pub fn families(&self, access: &Access, window: Window) -> Vec<Vec<ArtifactRef>> {
+        let mut families: Vec<Vec<ArtifactRef>> = Vec::new();
+        let mut at = HashMap::new();
+        for (r, family) in self.found(access, window, |k| k != ArtifactKind::Trajectory) {
+            let i = *at.entry(family).or_insert(families.len());
+            if i == families.len() {
+                families.push(Vec::new());
+            }
+            families[i].push(r);
+        }
+        families
+    }
+
+    fn found(
+        &self,
+        access: &Access,
+        window: Window,
+        of: impl Fn(ArtifactKind) -> bool,
+    ) -> Vec<(ArtifactRef, Family)> {
+        let (state, mut known) = (&self.state, self.known.borrow_mut());
+        let mut found = Vec::new();
+        for (made, family) in &state.made {
+            let now = access.window(family);
+            if !of(made.artifact.kind)
+                || now != Some(window)
+                || !kernel::may_name(access.reader, now)
+            {
+                continue;
+            }
+            if let Ok(true) = self
+                .registry
+                .alive(state, &made.artifact.digest, &mut known)
+            {
+                found.push((made.artifact.clone(), family.clone()));
+            }
+        }
+        found
+    }
+
+    /// The window that a case, a task with an environment and a verifier, is
+    /// in now. It is there only if the three are of one family. Where it is
+    /// held back, it is not there either once a search has seen the same
+    /// three in another family.
+    pub fn case(&self, access: &Access, case: [&ArtifactRef; 3]) -> Result<Window> {
+        use ArtifactKind::*;
+        if case.map(|r| r.kind) != [Task, Environment, Verifier] {
+            let why = "a case is a task, an environment and a verifier";
+            return Err(Refused(why.into()));
+        }
+        let state = &self.state;
+        for r in case {
+            let mut known = self.known.borrow_mut();
+            self.registry.named(state, access, r, &mut known)?;
+        }
+        let all: Vec<_> = case.iter().filter_map(|r| state.find(&r.digest)).collect();
+        let family = &all[0].1;
+        if all.iter().any(|m| m.1 != *family) {
+            return Err(Refused(TWO_SOURCES.into()));
+        }
+        let window = access.window(family).ok_or(Unavailable)?;
+        // Which of the three each family has that a search has seen.
+        let mut others: HashMap<&Family, [bool; 3]> = HashMap::new();
+        for (made, family) in &state.made {
+            for (i, own) in all.iter().enumerate() {
+                if made.content == own.0.content && access.seen(family) {
+                    others.entry(family).or_default()[i] = true;
+                }
+            }
+        }
+        let seen = others.values().any(|has| *has == [true; 3]);
+        match kernel::may_enter(window, seen) {
+            true => Ok(window),
+            false => Err(Unavailable),
+        }
     }
 }
 
@@ -981,7 +1379,7 @@ fn one_family(state: &State, all: &[ArtifactRef]) -> Result<Family> {
     let family = of(family).ok_or(Unavailable)?;
     match all.iter().all(|r| of(r).as_ref() == Some(&family)) {
         true => Ok(family),
-        false => Err(Refused("they are not made from one source".into())),
+        false => Err(Refused(TWO_SOURCES.into())),
     }
 }
 
@@ -1039,40 +1437,31 @@ impl Making {
         Ok(events)
     }
 
-    /// The same for a plugin: each event with its body as JSON, and next to
-    /// the hash of each blob its text. They end after `bytes` of these, but
-    /// with one event at least if there is one.
+    /// As [`Registry::events_shown`].
     pub fn shown(
         &self,
         r: &ArtifactRef,
         start: Seq,
         limit: u32,
         bytes: usize,
+        keep_back: &dyn Fn(&Event, &str) -> bool,
     ) -> Result<Vec<(Event, String)>> {
         let mut known = Known::default();
         let input = self.input(r, &mut known)?;
-        let shown = || {
-            let events = self.registry.events_of(input, start, limit, &mut known)?;
-            let (mut all, mut size) = (Vec::new(), 0);
-            for event in events {
-                if size >= bytes {
-                    break;
-                }
-                let body = self.registry.shown(&event)?;
-                size += body.len();
-                all.push((event, body));
-            }
-            Ok(all)
-        };
-        let shown = shown().map_err(|e| self.access.hide(e))?;
+        let shown = self
+            .registry
+            .shown_of(input, start, limit, bytes, &mut known, keep_back);
+        let shown = shown.map_err(|e| self.access.hide(e))?;
         let events: Vec<Event> = shown.iter().map(|(event, _)| event.clone()).collect();
         self.reads(r, &events);
         Ok(shown)
     }
 
-    /// The files that it has itself.
-    pub fn files(&self, r: &ArtifactRef) -> Result<Vec<SourceFile>> {
-        Ok(self.input(r, &mut Known::default())?.files)
+    /// As [`Registry::files`].
+    pub fn files(&self, r: &ArtifactRef) -> Result<Files> {
+        let input = self.input(r, &mut Known::default())?;
+        let files = self.registry.files_of(input);
+        files.map_err(|e| self.access.hide(e))
     }
 
     fn reads(&self, r: &ArtifactRef, events: &[Event]) {

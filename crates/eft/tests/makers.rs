@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -13,13 +14,14 @@ use std::thread;
 
 use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore, REGISTRY};
 use gateway::{Secret, Secrets};
-use harness::{Error, Makers};
+use harness::{Contents, Error, Index, Input, Makers, Runs};
+use host::Reading;
 use kernel::Window;
 use serde_json::{Value, json};
 use train::{Access, Draft, NewFile, Origin, Record, Registry};
 use types::{
-    ArtifactKind, ArtifactRef, BlobRef, Body, By, CallDeclared, CallId, Claims, ConversationId,
-    ConversationStarted, Digest, InputBody, Risk, Timestamp,
+    ArtifactKind, ArtifactRef, BlobRef, Body, By, CallDeclared, CallId, Claims, Commit,
+    ConversationId, ConversationStarted, Digest, InputBody, Risk, Snapshot, Timestamp,
 };
 
 use ArtifactKind::{Environment, Task, Trajectory, Verifier};
@@ -30,9 +32,13 @@ impl Secrets for NoKey {
     fn resolve(&self, _: &str) -> Option<Secret> {
         None
     }
+
+    fn any_in(&self, _: &[u8]) -> bool {
+        false
+    }
 }
 
-const PLUGINS: [&str; 7] = [
+const PLUGINS: [&str; 8] = [
     "context-basic",
     "policy-base",
     "model-http",
@@ -40,9 +46,10 @@ const PLUGINS: [&str; 7] = [
     "fixture-first",
     "fixture-asks",
     "fixture-told",
+    "resolve-first",
 ];
 
-fn git(source: &Path, args: &[&str]) {
+fn git(source: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(source)
@@ -52,6 +59,7 @@ fn git(source: &Path, args: &[&str]) {
         .output()
         .unwrap();
     assert!(out.status.success(), "{args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
 /// An agent, and the store of its conversations.
@@ -118,9 +126,8 @@ impl World {
     }
 
     fn blob(&self, text: &str) -> BlobRef {
-        LocalBlobStore::new(&self.store)
-            .put(text.as_bytes())
-            .unwrap()
+        let blobs = LocalBlobStore::new(&self.store);
+        blobs.put(&blobs.hold().unwrap(), text.as_bytes()).unwrap()
     }
 
     fn append(&self, c: &str, call: Option<&str>, body: Body) {
@@ -139,9 +146,18 @@ impl World {
 
     /// The conversation `c` with these messages, as a trajectory.
     fn conversation(&self, c: &str, messages: &[&str]) -> ArtifactRef {
+        self.started_with(c, messages, None)
+    }
+
+    /// The same, which started from the files of a commit.
+    fn started_with(&self, c: &str, messages: &[&str], commit: Option<Commit>) -> ArtifactRef {
+        let snapshot = commit.is_some().then(|| Snapshot {
+            commit,
+            ..Snapshot::default()
+        });
         let started = ConversationStarted {
             workspace: "/w".into(),
-            snapshot: None,
+            snapshot,
         };
         self.append(c, None, Body::ConversationStarted(started));
         for text in messages {
@@ -459,6 +475,7 @@ fn a_call_that_does_what_it_may_not_leaves_nothing() {
         .tells(&makers, &[&input, &large], json!(steps))
         .unwrap_err();
     assert!(why.contains("it read more than"), "{why}");
+    assert!(!why.contains("wasm"), "{why}");
     // No end, which its fuel or its time stops.
     let why = fails(json!({"do": "loop"}));
     assert!(why.contains("out of"), "{why}");
@@ -686,17 +703,26 @@ fn what_was_revoked_is_shown_to_no_plugin() {
         };
         let inputs = std::slice::from_ref(&input);
         let began = makers.registry().making(host.clone(), by, inputs).unwrap();
-        let shown = began.shown(&input, 1, 9, 1 << 20).unwrap();
+        let shown = began.shown(&input, 1, 9, 1 << 20, &|_, _| false).unwrap();
         assert!(shown[2].1.contains("a secret"));
         // One event at least, and then as many as fit.
-        assert_eq!(began.shown(&input, 1, 9, 0).unwrap().len(), 0);
-        assert_eq!(began.shown(&input, 1, 9, 1).unwrap().len(), 1);
+        assert_eq!(
+            began.shown(&input, 1, 9, 0, &|_, _| false).unwrap().len(),
+            0
+        );
+        assert_eq!(
+            began.shown(&input, 1, 9, 1, &|_, _| false).unwrap().len(),
+            1
+        );
 
         match deletes {
             true => harness::delete(&w.store, &ConversationId("c".into())).unwrap(),
             false => w.redact("c", "a secret"),
         }
-        let none = began.shown(&input, 1, 9, 1 << 20).unwrap_err().to_string();
+        let none = began
+            .shown(&input, 1, 9, 1 << 20, &|_, _| false)
+            .unwrap_err()
+            .to_string();
         assert_eq!(none, "there is no such artifact to read");
         assert!(began.finish(vec![]).is_err());
         made.push(input);
@@ -725,6 +751,313 @@ fn what_was_revoked_is_shown_to_no_plugin() {
             assert!(out.stdout.is_empty(), "{out:?}");
         }
     }
+}
+
+/// The files that a conversation started from are read from the store of the
+/// snapshots, also by way of a trajectory that was made from it.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn the_files_that_a_conversation_started_from_can_be_read() {
+    let w = World::new();
+    let snapshots = w.store.join("snapshots.git");
+    fs::create_dir_all(w.store.join("files")).unwrap();
+    let files = w.store.join("files");
+    fs::write(files.join("a b.txt"), "0123456789").unwrap();
+    fs::write(files.join("old"), "a secret").unwrap();
+    fs::create_dir(files.join(".aws")).unwrap();
+    fs::write(files.join(".aws/config"), "T0KEN").unwrap();
+    symlink("/etc/hosts", files.join("link")).unwrap();
+    git(&files, &["init", "-q"]);
+    git(&files, &["add", "."]);
+    git(&files, &["commit", "-q", "-m", "x"]);
+    let commit = Commit(git(&files, &["rev-parse", "HEAD"]));
+    let to = snapshots.to_str().unwrap();
+    git(&files, &["clone", "-q", "--bare", ".", to]);
+
+    let c = w.started_with("c", &["fix it"], Some(commit));
+    let part = w.add(
+        &c,
+        Trajectory,
+        json!({"source": "derived", "events": []}),
+        "",
+    );
+    let makers = w.told();
+    for r in [&c, &part] {
+        let read = |path: &str| step("read", r, json!({"path": path, "start": 2, "max": 3}));
+        let steps = json!([
+            step("files", r, json!({})),
+            read("a b.txt"),
+            step("settings", r, json!({}))
+        ]);
+        let (said, _) = w.tells(&makers, &[r], steps).unwrap();
+        let all = json!([
+            [".aws/config", 5],
+            ["a b.txt", 10],
+            ["link", 10],
+            ["old", 8]
+        ]);
+        assert_eq!(said, [all, json!("234"), json!("{}")]);
+        for no in ["link", "none", ".aws/config"] {
+            let (said, _) = w.tells(&makers, &[r], json!([read(no)])).unwrap();
+            assert_eq!(said, [Value::Null], "{no}");
+        }
+    }
+    // A search and a sampler read them by the same rules.
+    let index = |window, runs| {
+        let of = |host| w.access(host, &[("c", window)]);
+        let contents = Arc::new(Contents::open(&w.source, Arc::new(NoKey)).unwrap());
+        Index::open(
+            makers.registry().clone(),
+            of(false),
+            of(true),
+            runs,
+            contents,
+        )
+    };
+    let search = index(Window::Train, None);
+    for r in [&c, &part] {
+        let files = search.files(r).unwrap().unwrap();
+        let files: Vec<_> = files.iter().map(|f| (&*f.path, f.size)).collect();
+        let all = [
+            (".aws/config", 5),
+            ("a b.txt", 10),
+            ("link", 10),
+            ("old", 8),
+        ];
+        assert_eq!(files, all);
+        let read = |path: &str| search.read_file(r, path, 2, 3).unwrap();
+        assert_eq!(read("a b.txt").unwrap(), b"234");
+        for no in ["link", "none", ".aws/config"] {
+            assert_eq!(read(no), None, "{no}");
+        }
+        let held = index(Window::Gate, None);
+        assert!(held.files(r).unwrap().is_none());
+        assert_eq!(held.read_file(r, "a b.txt", 0, 9).unwrap(), None);
+    }
+
+    // Unless the owner allowed the file.
+    let recipe = w.source.join("train.toml");
+    let text = fs::read_to_string(&recipe).unwrap();
+    let text = text.replace(
+        "[plugins]",
+        "[plugins]\nresolver = \"plugins/resolve-first\"",
+    ) + "[fresh]\nprovider = \"fixture\"\nruntimes = {}\nsecret_files = [\".aws/config\"]\n";
+    fs::write(&recipe, text).unwrap();
+    git(&w.source, &["commit", "-q", "-a", "-m", "allows"]);
+    let allows = Makers::open(&w.source, Box::new(NoKey)).unwrap();
+    let keys = json!([step("read", &c, json!({"path": ".aws/config"}))]);
+    assert_eq!(w.tells(&allows, &[&c], keys).unwrap().0, ["T0KEN"]);
+    let runs = Arc::new(Runs::open(&w.source).unwrap());
+    let read = index(Window::Train, Some(runs)).read_file(&c, ".aws/config", 0, 9);
+    assert_eq!(read.unwrap().unwrap(), b"T0KEN");
+
+    // What was redacted in any conversation is shown to none.
+    w.conversation("held", &["a secret"]);
+    let old = step("read", &c, json!({"path": "old"}));
+    let (said, _) = w.tells(&makers, &[&c], json!([old])).unwrap();
+    assert_eq!(said, ["a secret"]);
+    let read = || search.read_file(&c, "old", 0, 9).unwrap();
+    assert_eq!(read().unwrap(), b"a secret");
+    w.redact("held", "a secret");
+    assert_eq!(read(), None);
+    let why = w.tells(&makers, &[&c], json!([old])).unwrap_err();
+    assert_eq!(why, "it asked for an artifact that it may not read");
+    let from = |leaves: &[&str]| {
+        let body = json!({"files_from": c.digest, "leave_out": leaves, "requires": [],
+                          "limits": {"seconds": 1, "memory_mb": 1}});
+        let e = w.add(&c, Environment, body, "");
+        Input::stored(makers.registry(), &w.host(), &e)
+    };
+    for no in ["", "old/", "/old", "./old", "*", "a/../old"] {
+        let why = from(&["link", no]).unwrap_err().to_string();
+        assert!(why.contains(&format!("`{no}`, which is no plain")), "{why}");
+    }
+    let why = from(&["link"]).unwrap_err().to_string();
+    assert!(why.contains("`old` was redacted"), "{why}");
+    let left = from(&["link", "old"]).unwrap().files;
+    assert_eq!(left.len(), 2);
+}
+
+/// As a real one looks, and made here: no scanner finds it in this file.
+fn token() -> String {
+    format!("ghp_{}", "aB3dE6gH9".repeat(4))
+}
+
+/// The secrets that `eft.toml` names.
+struct Own;
+
+impl Secrets for Own {
+    fn resolve(&self, name: &str) -> Option<Secret> {
+        ["model", "docs"]
+            .contains(&name)
+            .then(|| Secret::new(own(name)))
+    }
+
+    fn any_in(&self, _: &[u8]) -> bool {
+        false
+    }
+}
+
+fn own(name: &str) -> String {
+    format!("own-{name}-value")
+}
+
+/// The files below `dir` that have one of `texts`.
+fn holding(dir: &Path, texts: &[String]) -> Vec<String> {
+    let mut grep = Command::new("grep");
+    grep.arg("-rlaF");
+    for text in texts {
+        grep.arg("-e").arg(text);
+    }
+    let out = grep.arg(dir).output().unwrap();
+    let mut all: Vec<_> = str::from_utf8(&out.stdout)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    all.sort();
+    all
+}
+
+/// A plugin that makes something of it, and a search, get nothing of what has
+/// a secret in it. Only the owner learns why.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn what_has_a_secret_in_it_is_kept_back() {
+    let w = World::new();
+    let line = "-".repeat(5);
+    let pem = format!(
+        "{line}BEGIN PRIVATE KEY{line}\n{}\n{line}END PRIVATE KEY{line}\n",
+        "aB3dE6gH9".repeat(7)
+    );
+    let secrets = [token(), pem.clone(), own("model"), own("docs")];
+    // `grep` looks for lines.
+    let texts = secrets
+        .clone()
+        .map(|s| s.lines().nth(1).unwrap_or(&s).to_string());
+    let files = w.store.join("files");
+    fs::create_dir_all(&files).unwrap();
+    for (name, text) in [
+        ("token", &secrets[0]),
+        ("allowed", &secrets[0]),
+        ("pem", &pem),
+        ("model", &secrets[2]),
+        ("docs", &secrets[3]),
+        ("plain", &"nothing".to_string()),
+    ] {
+        fs::write(files.join(name), format!("x = {text}\n")).unwrap();
+    }
+    git(&files, &["init", "-q"]);
+    git(&files, &["add", "."]);
+    git(&files, &["commit", "-q", "-m", "x"]);
+    let commit = Commit(git(&files, &["rev-parse", "HEAD"]));
+    let to = w.store.join("snapshots.git");
+    git(
+        &files,
+        &["clone", "-q", "--bare", ".", to.to_str().unwrap()],
+    );
+    let messages: Vec<_> = secrets.iter().map(|s| format!("use {s}")).collect();
+    let mut messages: Vec<_> = messages.iter().map(String::as_str).collect();
+    // All of it but one character is in what is shown.
+    let cut = "w ".repeat(128 << 10);
+    let cut = format!(
+        "{}{}",
+        &cut[..cut.len() - 39],
+        token().replace("ghp_", " ghp_")
+    );
+    messages.extend(["fix it", &cut]);
+    let c = w.started_with("c", &messages, Some(commit));
+    // The registry took these from another version of eft.
+    let task = w.add(&c, Task, json!({"prompt": messages[0], "needs": []}), "");
+    let environment = w.add(&c, Environment, json!({"requires": []}), &secrets[2]);
+
+    w.told();
+    let write = |file: &str, change: &dyn Fn(String) -> String| {
+        let file = w.source.join(file);
+        fs::write(&file, change(fs::read_to_string(&file).unwrap())).unwrap();
+    };
+    let key = "{ secret = \"model\", header = \"authorization\", prefix = \"Bearer \" }";
+    write("eft.toml", &|text| {
+        text.replace("max_tokens", &format!("key = {key}\nmax_tokens"))
+            + "[mcp.docs]\nurl = \"https://a.example/mcp\"\nkey = \"docs\"\n"
+    });
+    write("train.toml", &|text| {
+        text.replace(
+            "[plugins]",
+            "[plugins]\nresolver = \"plugins/resolve-first\"",
+        ) + "[fresh]\nprovider = \"fixture\"\nruntimes = {}\n\
+             secret_files = [\"allowed\", \"model\"]\n"
+    });
+    git(&w.source, &["commit", "-q", "-a", "-m", "keys"]);
+    let makers = Makers::open(&w.source, Box::new(Own)).unwrap();
+    let contents = Arc::new(Contents::open(&w.source, Arc::new(Own)).unwrap());
+    let of = |host| w.access(host, &[("c", Window::Train)]);
+    let registry = makers.registry().clone();
+    let search = Index::open(registry, of(false), of(true), None, contents);
+
+    let before = holding(w._tmp.path(), &texts);
+    let read = |r: &ArtifactRef, path: &str| step("read", r, json!({"path": path}));
+    let fails = json!({"do": "fail"});
+    for (path, r, what) in [
+        ("token", &c, "what looks like a GitHub token"),
+        ("pem", &c, "what looks like a private key"),
+        // To allow the file does not allow that.
+        ("model", &c, "your secret `model`"),
+        ("docs", &c, "your secret `docs`"),
+        ("a.txt", &environment, "your secret `model`"),
+    ] {
+        let (said, _) = w.tells(&makers, &[r], json!([read(r, path)])).unwrap();
+        assert_eq!(said, [Value::Null], "{path}");
+        assert_eq!(search.read_file(r, path, 0, 99).unwrap(), None, "{path}");
+        // Nor a part that does not have it.
+        assert_eq!(search.read_file(r, path, 0, 1).unwrap(), None, "{path}");
+        let steps = json!([read(r, path), fails]);
+        let why = w.tells(&makers, &[r], steps).unwrap_err();
+        assert!(why.contains(&format!("`{path}` has {what} in it")), "{why}");
+        assert!(!texts.iter().any(|s| why.contains(s)), "{why}");
+    }
+    for path in ["allowed", "plain"] {
+        // It keeps what it reads: not the token.
+        let start = step("read", &c, json!({"path": path, "max": 3}));
+        let (said, _) = w.tells(&makers, &[&c], json!([start])).unwrap();
+        assert_eq!(said, ["x ="], "{path}");
+        assert!(search.read_file(&c, path, 0, 99).unwrap().is_some());
+    }
+
+    let events = json!([step("events", &c, json!({"start": 1})), fails]);
+    let why = w.tells(&makers, &[&c], events).unwrap_err();
+    assert!(
+        why.contains("event 2 has what looks like a GitHub token"),
+        "{why}"
+    );
+    assert!(!texts.iter().any(|s| why.contains(s)), "{why}");
+    let last = json!([step("events", &c, json!({"start": 7})), fails]);
+    let why = w.tells(&makers, &[&c], last).unwrap_err();
+    assert!(
+        why.contains("event 7 has what looks like a GitHub token"),
+        "{}",
+        why.len()
+    );
+    assert!(!why.contains(&token()[..30]));
+    let seen = search.events(&c, 1, 99).unwrap().unwrap();
+    let said: Vec<Value> = seen[1..]
+        .iter()
+        .map(|(_, body)| serde_json::from_str::<Value>(body).unwrap()["message"]["text"].clone())
+        .collect();
+    let null = Value::Null;
+    assert_eq!(
+        said,
+        [&null, &null, &null, &null, &"fix it".into(), &null].map(Clone::clone)
+    );
+    let body = search.get(&task).unwrap().unwrap().body;
+    assert_eq!(body, r#"{"needs":[],"prompt":null}"#);
+    let steps = json!([step("get", &task, json!({})), fails]);
+    let why = w.tells(&makers, &[&c, &task], steps).unwrap_err();
+    assert!(!texts.iter().any(|s| why.contains(s)), "{why}");
+
+    // Nothing of all that wrote one down.
+    assert!(!before.is_empty());
+    assert_eq!(holding(w._tmp.path(), &texts), before);
 }
 
 /// Whatever a verifier says of itself, it is a proposal: no window, no

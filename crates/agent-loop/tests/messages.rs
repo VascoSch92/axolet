@@ -20,7 +20,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use agent_loop::{AgentLoop, Config, Inbox, InboxItem, LoadedPlugin, Model, Plugins, UserAnswer};
-use event_log::{BlobStore, Content, EventDraft, Fence, JsonlStore, LocalBlobStore, LogStore};
+use event_log::{
+    BlobStore, Content, EventDraft, Fence, Hold, JsonlStore, LocalBlobStore, LogStore,
+};
 use gateway::{Gateway, Secret, Secrets, UnconfinedBackend};
 use host::{CrashKind, Host, Limits};
 use kernel::Budget;
@@ -35,6 +37,10 @@ const LIMITS: Limits = Limits {
     time_ms: 5_000,
     memory_bytes: 64 << 20,
 };
+
+mod held;
+
+use held::Held;
 
 fn wasm(name: &str) -> Vec<u8> {
     let dir = concat!(
@@ -106,6 +112,10 @@ struct NoSecrets;
 impl Secrets for NoSecrets {
     fn resolve(&self, _: &str) -> Option<Secret> {
         None
+    }
+
+    fn any_in(&self, _: &[u8]) -> bool {
+        false
     }
 }
 
@@ -331,6 +341,8 @@ struct Setup {
     views: Vec<&'static str>,
     /// With context-agents-md after them.
     agents_md: bool,
+    /// With context-skills last, and this home folder.
+    skills: Option<PathBuf>,
     /// What the messages plugin builds, in place of context-basic.
     built: Option<String>,
     /// Bytes the loop's blob store refuses to keep, as a full disk would.
@@ -346,6 +358,7 @@ impl Default for Setup {
             ask_ms: 10_000,
             views: vec![],
             agents_md: false,
+            skills: None,
             built: None,
             refused_blob: None,
         }
@@ -359,11 +372,15 @@ struct Refusing {
 }
 
 impl BlobStore for Refusing {
-    fn put(&self, bytes: &[u8]) -> event_log::Result<BlobRef> {
+    fn hold(&self) -> event_log::Result<Hold> {
+        self.inner.hold()
+    }
+
+    fn put(&self, hold: &Hold, bytes: &[u8]) -> event_log::Result<BlobRef> {
         if self.refused.as_ref().is_some_and(|r| r.as_bytes() == bytes) {
             return Err(event_log::Error::Io(std::io::Error::other("refused")));
         }
-        self.inner.put(bytes)
+        self.inner.put(hold, bytes)
     }
 
     fn get(&self, blob: &Digest) -> event_log::Result<Content> {
@@ -423,6 +440,11 @@ fn start(d: &Dirs, port: u16, s: Setup) -> (AgentLoop, Arc<JsonlStore>) {
                 s.agents_md
                     .then(|| named("context-agents-md", |b| host.projection(b).unwrap())),
             )
+            .chain(
+                s.skills
+                    .iter()
+                    .map(|_| named("context-skills", |b| host.projection(b).unwrap())),
+            )
             .collect(),
         models: HashMap::from([(
             "model-http".to_string(),
@@ -434,7 +456,8 @@ fn start(d: &Dirs, port: u16, s: Setup) -> (AgentLoop, Arc<JsonlStore>) {
             .collect(),
         policies: vec![named("policy-base", |b| host.policy(b).unwrap())],
     };
-    let gateway = Arc::new(Gateway::new(Box::new(UnconfinedBackend), Box::new(NoSecrets)).unwrap());
+    let gateway = Gateway::new(Box::new(UnconfinedBackend), Box::new(NoSecrets)).unwrap();
+    let gateway = Arc::new(gateway.with_home(s.skills.as_deref()));
     let config = Config {
         gate: kernel::GateSettings {
             base: types::Decision::Allow,
@@ -461,12 +484,20 @@ fn start(d: &Dirs, port: u16, s: Setup) -> (AgentLoop, Arc<JsonlStore>) {
             url: Some(format!("http://127.0.0.1:{port}/v1/chat/completions")),
         },
         commit: types::Commit("test".into()),
+        capped: false,
     };
     let refusing = Arc::new(Refusing {
         inner: blobs,
         refused: s.refused_blob,
     });
-    let agent = AgentLoop::new(plugins, store.clone(), refusing, gateway, config).unwrap();
+    let agent = AgentLoop::new(
+        plugins,
+        Arc::new(Held::new(store.clone())),
+        refusing,
+        gateway,
+        config,
+    )
+    .unwrap();
     (agent, store)
 }
 
@@ -926,6 +957,67 @@ fn a_workspace_with_no_agents_md_adds_nothing_and_a_long_one_is_cut() {
         let found = ("AGENTS.md".to_string(), text.is_some());
         assert_eq!(context_files(&store), [[found]]);
     }
+}
+
+/// The prompt lists the skills that the conversation began with, also in a
+/// loop that starts later from the log, and the model reads one at the path
+/// that the list has.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn the_model_sees_the_skills_that_the_conversation_began_with_and_reads_one() {
+    let d = dirs();
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let skill = |root: &Path, name: &str, about: &str| {
+        let at = root.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&at).unwrap();
+        let text = format!("---\nname: {name}\ndescription: {about}\n---\nThe steps.\n");
+        std::fs::write(at.join("SKILL.md"), text).unwrap();
+        at.join("SKILL.md")
+    };
+    let release = skill(&d.work, "release", "Make a release.");
+    let pdf = skill(&home, "pdf", "Fill in a PDF.");
+    let read = (
+        "fs",
+        json!({"op": "read_file", "path": pdf.to_str().unwrap()}),
+    );
+    let replies = vec![reply("", &[read]), reply("ok", &[]), reply("ok", &[])];
+    let server = serve(replies, Strict { reasoning: false });
+    let setup = || Setup {
+        skills: Some(home.clone()),
+        ..Setup::default()
+    };
+    let inbox = Inbox::default();
+    let (mut agent, store) = start(&d, server.port, setup());
+    inbox.send(InboxItem::Allow(types::Allow::All));
+    inbox.send(InboxItem::Message("Hello.".into()));
+    assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+    drop(agent);
+    skill(&home, "late", "Come late.");
+    let (mut agent, _) = start(&d, server.port, setup());
+    inbox.send(InboxItem::Message("Hello.".into()));
+    assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+
+    let bodies = server.bodies();
+    assert_eq!(bodies.len(), 3);
+    for body in &bodies {
+        let ms = messages(body);
+        let system = ms[0]["content"].as_str().unwrap();
+        let end = format!(
+            "the directory of its file.\n- release: Make a release. ({})\n- pdf: Fill in a PDF. ({})",
+            release.display(),
+            pdf.display()
+        );
+        assert!(system.ends_with(&end), "{system}");
+    }
+    let last = messages(&bodies[1]);
+    let result = last.last().unwrap()["content"].as_str().unwrap();
+    assert!(result.contains("The steps."), "{result}");
+    let logged = [
+        (".agents/skills/release/SKILL.md".to_string(), true),
+        ("~/.agents/skills/pdf/SKILL.md".to_string(), true),
+    ];
+    assert_eq!(context_files(&store), [logged]);
 }
 
 #[test]

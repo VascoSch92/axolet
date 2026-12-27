@@ -11,6 +11,7 @@ use std::num::NonZeroU32;
 
 use kernel::{Lists, Param, Rule, WindowBudget};
 use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 use types::Allow;
 
 use crate::Error;
@@ -29,6 +30,10 @@ pub struct Recipe {
     /// the budget.
     pub plugins: Option<Trainers>,
     pub budget: Option<TrainBudget>,
+    /// `[settings.<plugin>]`: what you tell a generator, by its name. It
+    /// checks its keys itself.
+    #[serde(default)]
+    pub settings: BTreeMap<String, Map<String, Value>>,
     /// Where a task is run again. Without it, training is replay alone.
     pub fresh: Option<Fresh>,
 }
@@ -69,6 +74,41 @@ pub struct GateLimits {
     pub cap: NonZeroU32,
     /// How many candidates it may be asked about.
     pub queries: NonZeroU32,
+    /// What it measures. Without the key that is the replay.
+    #[serde(default)]
+    pub evidence: Evidence,
+}
+
+/// `evidence = ["replay", "fresh"]`: the replay of a conversation, runs of the
+/// cases that were made from it, or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct Evidence {
+    pub replay: bool,
+    pub fresh: bool,
+}
+
+impl Default for Evidence {
+    fn default() -> Evidence {
+        Evidence {
+            replay: true,
+            fresh: false,
+        }
+    }
+}
+
+impl TryFrom<Vec<String>> for Evidence {
+    type Error = String;
+
+    fn try_from(all: Vec<String>) -> Result<Evidence, String> {
+        match all.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["replay"] => Ok(Evidence::default()),
+            _ if all.iter().any(|e| e == "fresh") => {
+                Err("the gate can't measure `fresh` yet".into())
+            }
+            _ => Err("there is `[\"replay\"]`, and no other yet".into()),
+        }
+    }
 }
 
 /// The `N` of a rule `net_gain >= N`, the one rule there is so far.
@@ -169,6 +209,9 @@ pub struct Trainers {
     /// after the transformers.
     #[serde(default, deserialize_with = "plugins")]
     pub generators: Vec<String>,
+    /// The name of the one that chooses what a search looks at.
+    #[serde(default, deserialize_with = "some_plugin")]
+    pub sampler: Option<String>,
 }
 
 impl Trainers {
@@ -180,6 +223,7 @@ impl Trainers {
             .chain(&self.task_verifier)
             .chain(&self.transformers)
             .chain(&self.generators)
+            .chain(&self.sampler)
     }
 }
 
@@ -193,6 +237,11 @@ pub struct Fresh {
     /// The hosts that an environment may ask for.
     #[serde(default)]
     pub hosts: Vec<String>,
+    /// The files that may go into a workspace, and be read by what makes
+    /// artifacts, although their names often hold secrets or something in them
+    /// looks like one: by their paths.
+    #[serde(default)]
+    pub secret_files: Vec<String>,
     /// Your answer to every ask of a run, given in advance.
     #[serde(default)]
     pub allow: Allow,
@@ -214,6 +263,12 @@ pub enum ProviderName {
 }
 
 impl ProviderName {
+    pub const ALL: [ProviderName; 3] = [
+        ProviderName::Container,
+        ProviderName::Podman,
+        ProviderName::Fixture,
+    ];
+
     /// Its name, as the recipe has it.
     pub fn name(self) -> &'static str {
         match self {
@@ -230,6 +285,14 @@ impl ProviderName {
 pub struct TrainBudget {
     /// How often its plugins may call the model, both together.
     pub model_calls: u32,
+    /// How many fresh runs its search may ask for. The gate's are not among
+    /// them.
+    #[serde(default)]
+    pub fresh_runs: u32,
+    /// The tokens of those runs, in and out. A run that is under way when they
+    /// are spent can go over by one model call.
+    #[serde(default)]
+    pub fresh_tokens: u64,
 }
 
 fn plugin<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
@@ -331,6 +394,12 @@ impl Recipe {
         if recipe.fresh.is_some() && resolver.is_none() {
             let why = "[fresh] needs plugins.resolver, which picks the runtime of a run";
             return Err(Error::Recipe(why.into()));
+        }
+        let generators = recipe.plugins.iter().flat_map(|p| &p.generators);
+        let generators: Vec<_> = generators.collect();
+        if let Some(name) = recipe.settings.keys().find(|n| !generators.contains(n)) {
+            let why = format!("[settings.{name}]: plugins.generators has no `{name}`");
+            return Err(Error::Recipe(why));
         }
         Ok(recipe)
     }

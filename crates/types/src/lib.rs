@@ -353,18 +353,27 @@ pub struct ConversationStarted {
     pub snapshot: Option<Snapshot>,
 }
 
-/// Body of `context.files`: the files of the workspace that the context
-/// plugins asked for and that the log did not have yet, as they were then.
+/// Body of `context.files`: the files that the context plugins asked for and
+/// that the log did not have yet, as they were then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextFiles {
     pub files: Vec<ContextFile>,
+    /// The patterns they asked for, such as `.agents/skills/*/SKILL.md`. The
+    /// files that match are in `files`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<String>,
 }
 
 /// One of them. With neither `content` nor `error`, it was not there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextFile {
-    /// Its path in the workspace, as the plugin gave it.
+    /// Its path in the workspace, as the plugin gave it or as its pattern
+    /// matched it. One in your home folder starts with `~/`. It is the
+    /// pattern itself in an error that is about no single file.
     pub path: String,
+    /// Its absolute, canonical path, if a pattern matched it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub real: Option<String>,
     /// Its start, or all of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<BlobRef>,
@@ -430,10 +439,13 @@ pub struct InputBody {
 
 impl Body {
     /// The tokens of a finished model call: a reply to the agent, or the
-    /// answer to a tool's question.
+    /// answer to a tool's question. Or those of all the calls of a sub-agent,
+    /// or about how many a reply that broke off took.
     pub fn tokens(&self) -> Option<&Tokens> {
         match self {
             Body::ModelResponse(r) | Body::ModelAnswer(r) => Some(&r.tokens),
+            Body::AgentEnded(a) => Some(&a.tokens),
+            Body::ModelRetry(r) => r.tokens.as_ref(),
             _ => None,
         }
     }
@@ -470,15 +482,38 @@ pub struct Tokens {
     pub reasoning: u64,
 }
 
+/// Body of `agent.started`: the call of this event starts a sub-agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentStarted {
+    /// The conversation of the sub-agent, with a log of its own.
+    pub conversation: ConversationId,
+}
+
+/// Body of `agent.ended`: the sub-agent that the call of this event started
+/// has ended, and what it spent, which counts in the turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentEnded {
+    pub conversation: ConversationId,
+    /// `Failed` too if eft crashed while it ran.
+    pub reason: EndReason,
+    pub model_calls: u64,
+    pub tokens: Tokens,
+}
+
 /// Body of `model.retry`: the model call just before it failed, as its final
 /// state says, and the model is called again after a wait.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelRetry {
-    /// The HTTP status it failed with. `None` if the connection failed
-    /// before a response came.
+    /// The HTTP status it failed with, or the one that a stream gave with its
+    /// error. `None` if the connection failed, or the reply ended halfway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
     pub wait_ms: u64,
+    /// If a part of the reply came: about what it took, since the provider
+    /// counts only a whole one. One token for every four bytes of the request
+    /// and of the text and the reasoning that came. Its calls are not counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Tokens>,
 }
 
 /// Body of `call.proposed`: the model emitted a call.
@@ -546,6 +581,29 @@ pub struct GateHead {
     /// Its last event when the gate first read the window. What it grows
     /// by after that is not read.
     pub head: Seq,
+    /// Its cases, if the recipe asks for fresh runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<GateCase>,
+}
+
+/// A case that the gate may run: the digests of a task, an environment and a
+/// verifier, and the execution plan that they were admitted on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateCase {
+    pub task: Digest,
+    pub environment: Digest,
+    pub verifier: Digest,
+    pub plan: Value,
+}
+
+/// What a gate window is measured with, besides its cases and the recipe: with
+/// another, the window is closed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateInputs {
+    /// The hash of `eft.toml` on `main` without `[plugins]`.
+    pub settings: Digest,
+    /// The build of the plugin that grades.
+    pub grader: Digest,
 }
 
 /// Body of `gate.opened`: the gate of training reads a gate window for
@@ -557,6 +615,63 @@ pub struct GateOpened {
     /// is closed.
     pub recipe: Commit,
     pub conversations: Vec<GateHead>,
+    /// `None` if nothing is run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<GateInputs>,
+}
+
+/// Body of `gate.cases`: eft tried to make cases from a conversation that is
+/// held back, for the gate window. The last one of a conversation holds. It is
+/// for you.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateCases {
+    pub conversation: ConversationId,
+    /// Up to which event it was read. With more of them it is tried again.
+    pub head: Seq,
+    /// The hash of all else that decides what is made and admitted. With
+    /// another, it is tried again.
+    pub with: Digest,
+    pub cases: Vec<GateCase>,
+    /// What no workspace could be set up for, so that nothing was found out of
+    /// it. Only that is tried again the next time, and nothing is made anew.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_set_up: Vec<GateNotSetUp>,
+    /// Why there is no other case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<GateLeftOut>,
+}
+
+/// The digests of what may be a case.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateNotSetUp {
+    pub task: Digest,
+    pub environment: Digest,
+    pub verifier: Digest,
+}
+
+/// Why there is no case. It has no words of a plugin: they can have some of
+/// the conversation, and would stay here after that was deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateLeftOut {
+    pub why: NoCase,
+    /// The plugin that made nothing, by its name in the recipe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoCase {
+    /// The conversation can't be read, as after a redaction.
+    Gone,
+    /// The plugin failed.
+    Failed,
+    /// The plugin needs more calls of the model than `[budget]` has.
+    Budget,
+    /// Nothing that was made is a task with its check and an environment.
+    Nothing,
+    /// One was made, and was not admitted.
+    NotAdmitted,
 }
 
 /// Body of `gate.query`: what the gate measured of one candidate on the
@@ -585,6 +700,8 @@ pub enum GateClosing {
     Queries,
     /// You changed the recipe.
     Recipe,
+    /// Something else that it froze changed, or a case of it is gone.
+    Changed,
 }
 
 /// Body of `gate.closed`: the gate window that the gate read closed, and
@@ -708,6 +825,9 @@ pub enum RunEnd {
     /// The workspace could not be set up. The agent did nothing, so this
     /// is in a report and in no log.
     SetupFailed,
+    /// The budget that paid for it was spent. This is in a report alone: the
+    /// log of one that had begun says `limit`.
+    CutShort,
     /// What checks the task gave no answer, so this is no failed task. The
     /// log ends before the check: this is in a report too, and in no log.
     Ungraded,
@@ -802,6 +922,8 @@ kinds! {
     "model.response" => ModelResponse(ModelResponse),
     "model.answer" => ModelAnswer(ModelResponse),
     "model.retry" => ModelRetry(ModelRetry),
+    "agent.started" => AgentStarted(AgentStarted),
+    "agent.ended" => AgentEnded(AgentEnded),
     "call.proposed" => CallProposed(CallProposed),
     "call.declared" => CallDeclared(CallDeclared),
     "call.vote" => CallVote(CallVote),
@@ -809,6 +931,7 @@ kinds! {
     "call.result" => CallResult(CallResult),
     "turn.ended" => TurnEnded(TurnEnded),
     "candidate.state" => CandidateState(CandStateChange),
+    "gate.cases" => GateCases(GateCases),
     "gate.opened" => GateOpened(GateOpened),
     "gate.query" => GateQuery(GateQuery),
     "gate.closed" => GateClosed(GateClosed),

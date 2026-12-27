@@ -1,13 +1,15 @@
 //! Meet, scheduler, budget, continue rule, when a model call is tried
 //! again, the state machines of a call and of a candidate, the score of a
-//! replayed policy, the windows and the gate of training, who may read what
-//! is made for it, and what a candidate may change, as pure functions.
+//! replayed policy, the windows and the gate of training, the comparison of
+//! two versions in fresh runs, who may read what is made for training, and
+//! what a candidate may change, as pure functions.
 
 mod allow;
 mod artifact;
 mod budget;
 mod call;
 mod cand;
+mod compare;
 mod decide;
 mod fresh;
 mod gate;
@@ -23,8 +25,15 @@ pub use artifact::{LEAST, MakeLimits, Reader, may_enter, may_name, may_read, ref
 pub use budget::{Budget, Next, Vetoes, keep_going};
 pub use call::State;
 pub use cand::{CandStep, cand_next, tells_why};
+pub use compare::{
+    Compared, Comparison, CostCap, FamilyCases, Missing, Paired, RunLimits, Shown, Side, Unfit,
+    family_broken, family_fixed, outage, shown,
+};
 pub use decide::{admits, counts_as, decide, meet};
-pub use fresh::{Capabilities, Exclusion, Grade, Offer, admit, run_end, trusted, unmet};
+pub use fresh::{
+    Capabilities, Exclusion, Grade, Offer, RunBudget, admit, cut_short, run_end, silent, trusted,
+    unmet,
+};
 pub use gate::{Judged, Measured, Rule, Spent, Verdict, WindowBudget, broken, fixed, gate, passes};
 pub use params::{FrozenBy, Lists, Param, frozen, frozen_unknown, is_name, reviewed, tiers};
 pub use retry::{Failure, RetrySettings, retry};

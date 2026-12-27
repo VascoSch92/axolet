@@ -322,18 +322,24 @@ fn a_store_elsewhere_is_written_in_the_manifest() {
 }
 
 /// The default plugins.
-const DEFAULTS: [&str; 13] = [
+const DEFAULTS: &[&str] = &[
     "attrib-trace",
     "context-agents-md",
     "context-basic",
+    "context-skills",
+    "env-snapshot",
     "grade-tests",
     "model-http",
     "model-responses",
     "policy-base",
     "resolve-first",
+    "sample-failures",
     "search-policy",
+    "task-original",
+    "tool-agent",
     "tool-fetch",
     "tool-fs",
+    "tool-mcp",
     "tool-shell",
     "verify-tests",
 ];
@@ -418,17 +424,31 @@ fn a_default_plugin_is_built_only_once_it_is_changed() {
 fn the_source_that_init_writes_builds_into_what_eft_ships() {
     let (_tmp, home) = home();
     init(&home, &[]);
-    // Both model adapters, so that every plugin is loaded but those that train
-    // the agent.
+    // Both model adapters, the skills, the MCP tool and the
+    // sub-agents, so that every plugin is loaded
+    // but those that train the agent.
     let source = home.join(".eft/source");
     let manifest = fs::read_to_string(source.join("eft.toml")).unwrap();
-    let both = manifest.replace(
-        "\nmodels = [\"model-responses\"]",
-        "\nmodels = [\"model-responses\", \"model-http\"]",
-    );
-    assert_ne!(both, manifest);
-    fs::write(source.join("eft.toml"), both).unwrap();
-    let commit = ["commit.gpgSign=false", "commit", "-qam", "Both adapters"];
+    let mut all = manifest;
+    for (from, to) in [
+        (
+            "\nmodels = [\"model-responses\"]",
+            "\nmodels = [\"model-responses\", \"model-http\"]",
+        ),
+        (
+            "[\"context-agents-md\"]",
+            "[\"context-agents-md\", \"context-skills\"]",
+        ),
+        (
+            "\"tool-fetch\"]",
+            "\"tool-fetch\", \"tool-mcp\", \"tool-agent\"]",
+        ),
+    ] {
+        assert!(all.contains(from), "{all}");
+        all = all.replace(from, to);
+    }
+    fs::write(source.join("eft.toml"), all).unwrap();
+    let commit = ["commit.gpgSign=false", "commit", "-qam", "Every plugin"];
     git(
         &source,
         &[
@@ -443,7 +463,7 @@ fn the_source_that_init_writes_builds_into_what_eft_ships() {
     assert!(stderr(&out).contains("is not set"), "{out:?}");
     assert!(!home.join("built").exists());
     let shipped = files(&home.join(".eft/store/artifacts"));
-    assert_eq!(shipped.len(), DEFAULTS.len() - 5);
+    assert_eq!(shipped.len(), DEFAULTS.len() - 8);
 
     // What the source builds into, when nothing is shipped.
     let root = home.join("logs");
@@ -467,6 +487,7 @@ fn the_source_that_init_writes_builds_into_what_eft_ships() {
         "attrib-trace",
         "grade-tests",
         "resolve-first",
+        "sample-failures",
         "search-policy",
         "verify-tests",
     ] {

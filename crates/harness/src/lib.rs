@@ -46,6 +46,12 @@
 //! model_calls = 50
 //! tokens = 200000                # optional, unlimited if left out
 //! wall_ms = 600000               # optional, unlimited if left out
+//!
+//! [mcp.github]                   # optional: a remote MCP server, for the plugin tool-mcp
+//! url = "https://api.githubcopilot.com/mcp/readonly"
+//! about = "issues and pull requests"  # optional: when the agent should use it
+//! key = "github"                 # optional: a secret, sent as "authorization: Bearer …",
+//!                                # or { secret, header, prefix } as the model's
 //! ```
 //!
 //! The model's key names a secret, never its value: the gateway resolves it
@@ -57,14 +63,21 @@
 //! [`Harness::version`] names exactly what runs; a source that is not a
 //! git repo is refused.
 
+mod contents;
 mod conversation;
 #[cfg(unix)]
 mod fresh;
 mod harness;
+#[cfg(unix)]
+mod index;
 mod makers;
+mod mcp;
+#[cfg(unix)]
+mod sealed;
 #[cfg(unix)]
 mod secrets;
 pub mod shipped;
+mod skills;
 mod snapshot;
 mod trainer;
 
@@ -75,6 +88,7 @@ use std::path::PathBuf;
 use types::{CallId, CandId, ConversationId};
 
 pub use agent_loop::{Model, UserAnswer};
+pub use contents::Contents;
 pub use conversation::{Chunk, Conversation, Watch};
 #[cfg(unix)]
 pub use fresh::{
@@ -85,10 +99,16 @@ pub use harness::{
     ASK_MS, ConversationSpec, Harness, agent_store, answer, bump, default_source, delete, ledger,
     review, submit, unmatched_params, windows,
 };
+#[cfg(unix)]
+pub use index::{Index, Sampler};
 pub use kernel::{Exclusion, Grade};
 pub use makers::Makers;
+pub use mcp::mcp_tools;
+#[cfg(unix)]
+pub use sealed::{Cases, gate_cases};
 #[cfg(unix)]
 pub use secrets::{FileSecrets, default_secrets};
+pub use skills::{Skill, skills};
 pub use trainer::{Trained, Tried, train};
 
 #[derive(Debug)]
@@ -113,13 +133,24 @@ pub enum Error {
     /// The plugin with this name, which makes training artifacts, made
     /// nothing: why.
     Makes(String, String),
+    /// The plugin with this name, which chooses what a search looks at, chose
+    /// nothing that eft takes: why.
+    Samples(String, String),
     /// The model did not answer what trains the agent: why.
     Unanswered(String),
     /// This system has no sandbox for the build of what a search writes.
     Unconfined,
+    /// The sandbox that eft has for this system can't hold a build here:
+    /// why.
+    Sandbox(String),
     /// A fresh run may not start: which requirement is not met, or what
     /// does not fit. Nothing was opened.
     Refused(String),
+    /// A fresh run goes on of the conversation that is to be deleted.
+    Running,
+    /// The conversation is deleted, but the workspace of a run that was
+    /// stopped is still there: which, and why.
+    Left(String),
     /// The ledger can't be read or written, or it refused a step.
     Ledger(String),
     /// Another eft is at the gate of training.
@@ -183,12 +214,21 @@ impl fmt::Display for Error {
             Error::Rejected(id, why) => write!(f, "candidate `{}`: {why}", id.0),
             Error::Trainer(name, why) => write!(f, "the plugin `{name}` crashed: {why}"),
             Error::Makes(name, why) => write!(f, "the plugin `{name}` made nothing: {why}"),
+            Error::Samples(name, why) => write!(f, "the plugin `{name}` chose nothing: {why}"),
             Error::Unanswered(why) => write!(f, "the model did not answer: {why}"),
             Error::Unconfined => f.write_str(
                 "training builds code that no one looked at, and eft has no sandbox for a \
                  build on this system yet",
             ),
+            Error::Sandbox(why) => write!(f, "nothing can be built here: {why}"),
             Error::Refused(why) => write!(f, "the run was refused: {why}"),
+            Error::Running => {
+                f.write_str("a fresh run of it still goes on; try again when it has ended")
+            }
+            Error::Left(why) => write!(
+                f,
+                "a workspace that a run left can't be removed, so remove it yourself: {why}"
+            ),
             Error::Ledger(why) => write!(f, "the ledger: {why}"),
             Error::GateBusy => write!(f, "{}", train::Error::Busy),
             Error::GateUnread => write!(f, "{}", train::Error::Unread),
@@ -223,6 +263,12 @@ impl std::error::Error for Error {
             Error::Workspace(_, e) => Some(e),
             _ => None,
         }
+    }
+}
+
+impl From<train::ArtifactError> for Error {
+    fn from(e: train::ArtifactError) -> Self {
+        Error::Artifacts(e.to_string())
     }
 }
 

@@ -62,15 +62,19 @@ pub struct SourceFile {
     pub executable: bool,
 }
 
-/// Events of a conversation, from `first` to `last`.
+/// Events of a conversation or of a fresh run, from `first` to `last`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     pub conversation: ConversationId,
     pub first: Seq,
     pub last: Seq,
+    /// It is a fresh run, whose log is in a store of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run: bool,
     /// The hash of these lines of its log, as they are on disk.
     pub lines: Digest,
-    /// The files that the conversation started from, if they were kept.
+    /// The files that the first of these events started from, if they are
+    /// known: eft keeps those that the conversation started from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<Commit>,
 }
@@ -203,26 +207,36 @@ pub(crate) fn sizes_in(
 }
 
 /// Puts the text of each blob that `value` refers to next to its hash: up to
-/// `most` bytes of what `read` gives of it. Next to it is the size of the
-/// whole.
+/// `most` bytes of what `read` gives, or null if `keep_back` says so of all
+/// that it gives. Next to it is the size of the whole.
 pub fn show<E>(
     value: &mut Value,
     most: usize,
-    read: &impl Fn(&Digest, usize) -> Result<Option<Vec<u8>>, E>,
+    read: &impl Fn(&Digest) -> Result<Option<Vec<u8>>, E>,
+    keep_back: &impl Fn(&str) -> bool,
 ) -> Result<(), E> {
     match value {
         Value::Object(fields) => {
             if let Some(Value::String(blob)) = fields.get("blob")
                 && is_digest(blob)
-                && let Some(mut bytes) = read(&Digest(blob.clone()), most)?
+                && let Some(mut bytes) = read(&Digest(blob.clone()))?
             {
-                bytes.truncate(most);
-                let shown = String::from_utf8_lossy(&bytes).into_owned();
-                fields.insert("text".into(), shown.into());
+                let text = match keep_back(&String::from_utf8_lossy(&bytes)) {
+                    true => Value::Null,
+                    false => {
+                        bytes.truncate(most);
+                        String::from_utf8_lossy(&bytes).into()
+                    }
+                };
+                fields.insert("text".into(), text);
             }
-            fields.values_mut().try_for_each(|v| show(v, most, read))
+            fields
+                .values_mut()
+                .try_for_each(|v| show(v, most, read, keep_back))
         }
-        Value::Array(all) => all.iter_mut().try_for_each(|v| show(v, most, read)),
+        Value::Array(all) => all
+            .iter_mut()
+            .try_for_each(|v| show(v, most, read, keep_back)),
         _ => Ok(()),
     }
 }
@@ -398,4 +412,26 @@ pub(crate) fn content(
 fn inside(path: &str) -> bool {
     let plain = |name: &str| !matches!(name, "" | "." | "..") && !name.eq_ignore_ascii_case(".git");
     path.len() <= PATH && !path.contains(['\\', '\0']) && path.split('/').all(plain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_looked_at_before_it_is_cut() {
+        let blob = format!("sha256:{}", "0".repeat(64));
+        let shown = |text: &str| {
+            let read = |_: &Digest| Ok::<_, ()>(Some(text.as_bytes().to_vec()));
+            let mut value = serde_json::json!({"blob": blob});
+            let secret = |text: &str| text.contains("secret");
+            show(&mut value, 10, &read, &secret).unwrap();
+            value["text"].clone()
+        };
+        assert_eq!(shown("nothing is in here"), "nothing is");
+        assert_eq!(shown("it is a secret"), Value::Null);
+        assert_eq!(shown("a secret"), Value::Null);
+        let far = format!("it starts {}secret", " ".repeat(9_000));
+        assert_eq!(shown(&far), Value::Null);
+    }
 }

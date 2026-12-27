@@ -31,15 +31,17 @@
 mod check;
 mod error;
 mod inbox;
+mod sub_agent;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use event_log::{BlobStore, EventDraft, Fence, LogStore};
-use gateway::{Gateway, GatewayError, HttpRequest, Live, ModelKey, Piece};
+use event_log::{BlobStore, EventDraft, Fence, Hold, LogStore};
+use gateway::{Gateway, GatewayError, HttpRequest, Live, Piece, SecretHeader};
 use host::{
     Messages, ModelAdapter, ModelRequest, ModelResponse, Policy, Projection, SideModel, Tool,
 };
@@ -133,7 +135,7 @@ pub struct Model {
     pub stream: bool,
     /// Where the gateway finds the provider's key. `None` for a server
     /// that takes none, as one on this machine.
-    pub key: Option<ModelKey>,
+    pub key: Option<SecretHeader>,
     /// Send the request here instead of to the adapter's URL, as for a
     /// server that speaks the same API elsewhere.
     pub url: Option<String>,
@@ -151,6 +153,60 @@ pub struct Config {
     pub model: Model,
     /// The harness commit the turns run (I6).
     pub commit: Commit,
+    /// Whether the tokens of `budget` are what is left of somebody else's, so
+    /// that a reply may be no longer than they are.
+    pub capped: bool,
+}
+
+impl Config {
+    /// How long a reply may be with `left`.
+    fn max_tokens(&self, left: &Budget) -> u32 {
+        let most = self.model.max_tokens;
+        match self.capped {
+            true => u32::try_from(left.tokens).map_or(most, |left| most.min(left)),
+            false => most,
+        }
+    }
+}
+
+/// What the model's provider did in a turn, for the agent, its sub-agents and
+/// the questions of its tools.
+#[derive(Default)]
+struct Heard {
+    /// The outage that a sub-agent or a question met.
+    outage: Option<Failure>,
+    /// The longest wait that ended with something of a reply.
+    longest: Duration,
+    /// See [`AgentLoop::cut`].
+    cut: bool,
+}
+
+/// How long one request has waited for the next piece of its reply.
+struct Waiting<'a> {
+    heard: &'a Mutex<Heard>,
+    since: Cell<Instant>,
+}
+
+impl Waiting<'_> {
+    fn new(heard: &Mutex<Heard>) -> Waiting<'_> {
+        Waiting {
+            heard,
+            since: Cell::new(Instant::now()),
+        }
+    }
+
+    /// A piece of the reply came, or all of it.
+    fn heard(&self) {
+        let now = Instant::now();
+        let waited = now - self.since.replace(now);
+        let mut heard = lock(self.heard);
+        heard.longest = heard.longest.max(waited);
+    }
+
+    /// Whether the model is to blame if the request is ended now.
+    fn silent(&self) -> bool {
+        kernel::silent(self.since.get().elapsed(), lock(self.heard).longest)
+    }
 }
 
 /// A turn in progress: the seq and time of its first event, its last
@@ -190,7 +246,15 @@ impl Open {
                 self.used.tokens += r.tokens.input + r.tokens.output;
                 self.retries = 0;
             }
-            (Body::ModelRetry(_), _) => self.retries += 1,
+            (Body::ModelRetry(r), _) => {
+                self.used.tokens += r.tokens.as_ref().map_or(0, |t| t.input + t.output);
+                self.retries += 1;
+            }
+            // All that a sub-agent spent, once it ended.
+            (Body::AgentEnded(a), _) => {
+                self.used.model_calls += a.model_calls;
+                self.used.tokens += a.tokens.input + a.tokens.output;
+            }
             // A model call is spent once it may run.
             (Body::CallState(s), Some(call))
                 if s.state == CallState::Enforcing && *call == self.call_id("model") =>
@@ -218,6 +282,13 @@ impl Open {
 /// The most of one file of the workspace that the log keeps for the context
 /// plugins.
 const CONTEXT_FILE_BYTES: u64 = 64 << 10;
+
+/// The same for a file that a pattern matches: of a skill, the log needs
+/// only what it says of itself at its start.
+pub const MATCHING_FILE_BYTES: u64 = 8 << 10;
+
+/// The most files that one pattern matches.
+pub const MATCHING_FILES: usize = 100;
 
 const NOTHING: Budget = Budget {
     tokens: 0,
@@ -266,8 +337,12 @@ struct Run<'a> {
     /// The model's reply in this step, once its call is done: its
     /// `model.response` body, and each call's tool and arguments.
     reply: Option<(types::ModelResponse, Vec<(String, String)>)>,
-    /// How the model call of this step failed, if the model did not answer.
-    failure: Option<Failure>,
+    /// How the model call of this step failed, if the model gave no whole
+    /// reply, and about what the part that came took.
+    failure: Option<(Failure, Option<Tokens>)>,
+    /// From the first put to when the events that name what was put are
+    /// appended.
+    hold: Option<Hold>,
 }
 
 impl Run<'_> {
@@ -308,6 +383,13 @@ pub struct AgentLoop {
     /// The tools as the model sees them, and each tool's index by name.
     tool_list: String,
     tool_index: HashMap<String, usize>,
+    /// See [`unanswered`](Self::unanswered).
+    unanswered: Mutex<Option<Failure>>,
+    /// Of the last turn. A sub-agent has that of the turn it works for.
+    heard: Arc<Mutex<Heard>>,
+    /// For a sub-agent, the claims of the call that started it, which all
+    /// its calls lie inside of (W3).
+    within: Option<Claims>,
 }
 
 impl Drop for AgentLoop {
@@ -358,6 +440,9 @@ impl AgentLoop {
             files: Mutex::default(),
             tool_list: Value::from(tools).to_string(),
             tool_index,
+            unanswered: Mutex::default(),
+            heard: Arc::default(),
+            within: None,
         })
     }
 
@@ -421,6 +506,10 @@ impl AgentLoop {
                 open
             }
         };
+        *lock(&self.unanswered) = None;
+        if self.within.is_none() {
+            *lock(&self.heard) = Heard::default();
+        }
         let (reason, error) = self.steps(c, inbox, open)?;
         let commit = self.config.commit.clone();
         self.append(
@@ -437,6 +526,24 @@ impl AgentLoop {
         // Every call of the turn is final, so an answer left is for none.
         inbox.take(|i| matches!(i, InboxItem::Answer(..)));
         Ok(Some(reason))
+    }
+
+    /// How the last model call of the last turn failed, if it did: it gave no
+    /// reply that could be used, whatever its status. One that you stopped
+    /// failed too, if the model had been silent for longer than it was before
+    /// anything that it said in this turn. One that the provider cut for its
+    /// length did not.
+    ///
+    /// An outage that ended a sub-agent or a question of a tool stays, whatever
+    /// came after it: the turn went on without the answer.
+    pub fn unanswered(&self) -> Option<Failure> {
+        lock(&self.heard).outage.or(*lock(&self.unanswered))
+    }
+
+    /// Whether [`Config::capped`] cut something in the last turn: a reply, or
+    /// the work of a sub-agent.
+    pub fn cut(&self) -> bool {
+        lock(&self.heard).cut
     }
 
     /// Logs what you allow that is still in the inbox, outside a turn: for
@@ -477,7 +584,8 @@ impl AgentLoop {
     }
 
     fn wake(&self, c: &ConversationId, text: &str) -> Result<Event, Error> {
-        let message = self.blobs.put(text.as_bytes())?;
+        let hold = self.blobs.hold()?;
+        let message = self.blobs.put(&hold, text.as_bytes())?;
         self.append(
             c,
             None,
@@ -518,6 +626,8 @@ impl AgentLoop {
         let mut unfinished: Vec<CallId> = Vec::new();
         let mut allowed = (Allow::Ask, String::new());
         let mut files = HashSet::new();
+        // The sub-agent that ran, and the call that waited for it.
+        let mut agent: Option<(Option<CallId>, ConversationId)> = None;
         let mut next = 1;
         loop {
             let events = self.log.read(c, next, 1024)?;
@@ -535,7 +645,10 @@ impl AgentLoop {
                     Body::InputAllow(a) => allowed.0 = a.allow,
                     Body::ContextFiles(f) => {
                         files.extend(f.files.iter().map(|f| f.path.clone()));
+                        files.extend(f.patterns.iter().cloned());
                     }
+                    Body::AgentStarted(a) => agent = Some((e.call.clone(), a.conversation.clone())),
+                    Body::AgentEnded(_) => agent = None,
                     _ => {}
                 }
                 match (&e.body, &e.call) {
@@ -554,6 +667,15 @@ impl AgentLoop {
             return Ok(false);
         }
         self.state(c, ConversationState::Recovering)?;
+        // What it spent counts in the turn, as if it had ended before the
+        // crash.
+        if let Some((call, id)) = agent {
+            let ended = sub_agent::ended(&*self.log, id, EndReason::Failed)?;
+            let e = self.append(c, call, By::Kernel, Body::AgentEnded(ended))?;
+            if let Some(o) = &mut open {
+                o.observe(&e);
+            }
+        }
         for call in unfinished {
             let body = Body::CallState(CallStateChange {
                 state: CallState::Cancelled,
@@ -592,6 +714,7 @@ impl AgentLoop {
             open,
             reply: None,
             failure: None,
+            hold: None,
         };
         loop {
             // A step boundary: a stop ends the turn, and steers land (L5).
@@ -633,7 +756,9 @@ impl AgentLoop {
             let made_calls = !proposals.is_empty();
             if made_calls {
                 let actions = run.on(TurnInput::Propose(proposals))?;
-                if self.drive(&mut run, actions)? {
+                let stopped = self.drive(&mut run, actions)?;
+                run.hold = None;
+                if stopped {
                     return Ok((EndReason::StoppedByYou, None));
                 }
             }
@@ -649,13 +774,14 @@ impl AgentLoop {
     }
 
     fn steer(&self, run: &mut Run, text: &str) -> Result<Event, Error> {
-        let message = self.blobs.put(text.as_bytes())?;
+        let hold = self.blobs.hold()?;
+        let message = self.blobs.put(&hold, text.as_bytes())?;
         let body = Body::InputSteer(types::InputBody { message });
         self.log(run.c, &mut run.open, None, By::Kernel, body)
     }
 
-    /// Reads the files of the workspace that the context plugins ask for and
-    /// the log does not have, and logs them: a view is a function of the log
+    /// Reads the files that the context plugins ask for and the log does not
+    /// have, and logs them: a view is a function of the log
     /// (I2), so what the model saw of a file stays when the file changes.
     fn load_files(&self, run: &mut Run) -> Result<(), Error> {
         let mut paths: Vec<String> = Vec::new();
@@ -674,10 +800,16 @@ impl AgentLoop {
         let workspace = lock(&self.allowed)
             .get(run.c)
             .map_or_else(String::new, |(_, workspace)| workspace.clone());
-        let mut files = Vec::new();
-        for path in &paths {
+        // What they have is put once all are read.
+        let (mut files, mut texts) = (Vec::new(), Vec::new());
+        let (patterns, exact): (Vec<String>, Vec<String>) = paths
+            .iter()
+            .cloned()
+            .partition(|p| p.starts_with("~/") || p.split('/').any(|part| part == "*"));
+        for path in &exact {
             let mut file = types::ContextFile {
                 path: path.clone(),
+                real: None,
                 content: None,
                 left_out: 0,
                 error: None,
@@ -690,7 +822,7 @@ impl AgentLoop {
                     file.error = Some(format!("{path} is not UTF-8 text"));
                 }
                 Ok(Some((data, left_out))) => {
-                    file.content = Some(self.blobs.put(&data)?);
+                    texts.push((files.len(), data));
                     file.left_out = left_out;
                 }
                 Ok(None) => {}
@@ -698,7 +830,14 @@ impl AgentLoop {
             }
             files.push(file);
         }
-        let body = Body::ContextFiles(types::ContextFiles { files });
+        for pattern in &patterns {
+            self.load_matching(&workspace, pattern, &mut files, &mut texts);
+        }
+        let hold = self.blobs.hold()?;
+        for (k, text) in texts {
+            files[k].content = Some(self.blobs.put(&hold, &text)?);
+        }
+        let body = Body::ContextFiles(types::ContextFiles { files, patterns });
         self.log(run.c, &mut run.open, None, By::Kernel, body)?;
         lock(&self.files)
             .entry(run.c.clone())
@@ -707,11 +846,63 @@ impl AgentLoop {
         Ok(())
     }
 
+    /// Adds to `files` those that `pattern` matches, and what they have to
+    /// `texts`, each with its place in `files`.
+    fn load_matching(
+        &self,
+        workspace: &str,
+        pattern: &str,
+        files: &mut Vec<types::ContextFile>,
+        texts: &mut Vec<(usize, Vec<u8>)>,
+    ) {
+        let failed = |path: &str, error: String| types::ContextFile {
+            path: path.into(),
+            real: None,
+            content: None,
+            left_out: 0,
+            error: Some(error),
+        };
+        let (limit, most) = (MATCHING_FILE_BYTES, MATCHING_FILES);
+        let found = match self.gateway.matching_files(workspace, pattern, limit, most) {
+            Ok(found) => found,
+            Err(e) => {
+                files.push(failed(pattern, e.to_string()));
+                return;
+            }
+        };
+        for file in found.files {
+            let path = file.path;
+            files.push(match file.read {
+                Ok(start) if !is_text(&start.data, start.left_out > 0) => {
+                    failed(&path, format!("{path} is not UTF-8 text"))
+                }
+                Ok(start) => {
+                    texts.push((files.len(), start.data));
+                    types::ContextFile {
+                        path,
+                        real: Some(start.real),
+                        content: None,
+                        left_out: start.left_out,
+                        error: None,
+                    }
+                }
+                Err(e) => failed(&path, e.to_string()),
+            });
+        }
+        if found.more {
+            files.push(failed(
+                pattern,
+                format!("only the first {most} files that match {pattern} are read"),
+            ));
+        }
+    }
+
     /// Starts a step: assembles the context, runs the model call through
     /// the gate, and proposes the calls it parsed.
     fn start_step(&self, run: &mut Run) -> Result<StepStart, Error> {
         self.load_files(run)?;
-        let (req, http) = match self.assemble(run.c)? {
+        let max_tokens = self.config.max_tokens(&self.left(run));
+        let (req, http) = match self.assemble(run.c, max_tokens)? {
             Ok(assembled) => assembled,
             Err(error) => return Ok(StepStart::End(EndReason::Failed, Some(error))),
         };
@@ -723,35 +914,54 @@ impl AgentLoop {
                 return Ok(StepStart::End(EndReason::Failed, Some(error)));
             }
         };
-        if self.call_model(run, &req, http, host)? {
+        let stopped = self.call_model(run, &req, http, host)?;
+        // The response names the reasoning of a reply.
+        let hold = run.hold.take();
+        if stopped {
             return Ok(StepStart::End(EndReason::StoppedByYou, None));
         }
+        // With no reply, too: a provider can refuse so low a number.
+        let whole = |r: &types::ModelResponse| r.tokens.output < u64::from(max_tokens);
+        let whole = run.reply.as_ref().is_some_and(|(r, _)| whole(r));
+        let outage = lock(&self.unanswered).is_some_and(|f| kernel::outage(&f));
+        lock(&self.heard).cut |= max_tokens < self.config.model.max_tokens && !whole && !outage;
         // The model call's final state says why it did not end Done.
         let failure = run.failure.take();
         let Some((response, calls)) = run.reply.take() else {
             return match failure {
-                Some(failure) => self.retry(run, failure),
+                Some((failure, tokens)) => self.retry(run, failure, tokens),
                 None => Ok(StepStart::End(EndReason::Failed, None)),
             };
         };
         let by = self.adapter().by();
         let body = Body::ModelResponse(response);
         self.log(run.c, &mut run.open, None, by, body)?;
+        drop(hold);
         Ok(StepStart::Calls(self.propose(run, calls)?))
     }
 
     /// Asks the kernel whether the model is called again after `failure`,
-    /// and logs the wait before it starts.
-    fn retry(&self, run: &mut Run, failure: Failure) -> Result<StepStart, Error> {
+    /// and logs the wait before it starts. `tokens` is what a part of a reply
+    /// took.
+    fn retry(
+        &self,
+        run: &mut Run,
+        failure: Failure,
+        tokens: Option<Tokens>,
+    ) -> Result<StepStart, Error> {
         let (settings, tried) = (&self.config.retry, run.open.retries + 1);
         let random = RandomState::new().hash_one(tried);
-        let wait = kernel::retry(settings, &failure, tried, &self.left(run), random);
+        let mut left = self.left(run);
+        let took = tokens.as_ref().map_or(0, |t| t.input + t.output);
+        left.tokens = left.tokens.saturating_sub(took);
+        let wait = kernel::retry(settings, &failure, tried, &left, random);
         let Some(wait_ms) = wait else {
             return Ok(StepStart::End(EndReason::Failed, None));
         };
         let body = Body::ModelRetry(types::ModelRetry {
             status: failure.status,
             wait_ms,
+            tokens,
         });
         self.log(run.c, &mut run.open, None, By::Kernel, body)?;
         Ok(StepStart::Retry(Duration::from_millis(wait_ms)))
@@ -763,6 +973,7 @@ impl AgentLoop {
     fn assemble(
         &self,
         c: &ConversationId,
+        max_tokens: u32,
     ) -> Result<Result<(ModelRequest, HttpRequest), String>, Error> {
         let m = &self.config.model;
         let adapter = self.adapter();
@@ -801,7 +1012,7 @@ impl AgentLoop {
             model: m.name.clone(),
             messages,
             tools: self.tool_list.clone(),
-            max_tokens: m.max_tokens,
+            max_tokens,
             effort: m.effort.clone(),
             streaming: m.stream,
         };
@@ -828,7 +1039,7 @@ impl AgentLoop {
         let proposal = Proposal {
             call: id.clone(),
             tool: MODEL_TOOL.into(),
-            args: self.blobs.put(args.as_bytes())?,
+            args: self.put(&mut run.hold, args.as_bytes())?,
             claims: Some(claims.clone()),
         };
         run.calls.insert(
@@ -846,18 +1057,23 @@ impl AgentLoop {
 
     /// The model's calls, as proposals with the claims each tool declares.
     fn propose(&self, run: &mut Run, calls: Vec<(String, String)>) -> Result<Vec<Proposal>, Error> {
-        let mut proposals = Vec::new();
-        for (k, (tool, args)) in calls.into_iter().enumerate() {
-            let id = run.open.call_id(k + 1);
+        // The plugins first, and then the puts: a deletion waits for those.
+        let mut declared = Vec::new();
+        for (tool, args) in calls {
             let target = self
                 .tool_index
                 .get(&tool)
                 .map_or(Target::Unknown, |&i| Target::Tool(i));
             let claims = self.declare(run.c, &target, &args);
+            declared.push((tool, args, target, claims));
+        }
+        let mut proposals = Vec::new();
+        for (k, (tool, args, target, claims)) in declared.into_iter().enumerate() {
+            let id = run.open.call_id(k + 1);
             proposals.push(Proposal {
                 call: id.clone(),
                 tool: tool.clone(),
-                args: self.blobs.put(args.as_bytes())?,
+                args: self.put(&mut run.hold, args.as_bytes())?,
                 claims: claims.clone(),
             });
             let call = Call {
@@ -886,6 +1102,11 @@ impl AgentLoop {
         let mut stopped = false;
         let mut queue = VecDeque::from(actions);
         while let Some(action) = queue.pop_front() {
+            // The events that name what was put come before anything that can
+            // take its time.
+            if !matches!(action, Action::Append { .. }) {
+                run.hold = None;
+            }
             let more = match action {
                 Action::Append { call, body } => {
                     let by = match (&body, run.calls.get(&call).map(|x| &x.target)) {
@@ -938,21 +1159,28 @@ impl AgentLoop {
     /// log as it was when the call began to be decided, so none reads the
     /// vote of another (I4). The model call goes to the host you
     /// configured, so only the kernel's base decides it. A tool that is not
-    /// loaded is denied by the kernel, so you are never asked about it.
+    /// loaded is denied by the kernel, so you are never asked about it. So
+    /// is one of a sub-agent that leaves the claims of the call that started
+    /// it (W3).
     fn votes(&self, run: &mut Run, id: &CallId) -> Result<Vec<Vote>, Error> {
         let call = &run.calls[id];
-        match call.target {
+        let outside = |w: &Claims| !kernel::within(&call.claims, w);
+        let denied = match call.target {
             Target::Model(_) => return Ok(Vec::new()),
-            Target::Unknown => {
-                let vote = types::CallVote {
-                    vote: Vote::Deny,
-                    reason: Some(format!("no tool is named `{}`", call.tool)),
-                };
-                let body = Body::CallVote(vote);
-                self.log(run.c, &mut run.open, Some(id.clone()), By::Kernel, body)?;
-                return Ok(vec![Vote::Deny]);
+            Target::Unknown => Some(format!("no tool is named `{}`", call.tool)),
+            Target::Tool(_) if self.within.as_ref().is_some_and(outside) => {
+                Some("a sub-agent may do only what the call that started it may".into())
             }
-            Target::Tool(_) => {}
+            Target::Tool(_) => None,
+        };
+        if denied.is_some() {
+            let vote = types::CallVote {
+                vote: Vote::Deny,
+                reason: denied,
+            };
+            let body = Body::CallVote(vote);
+            self.log(run.c, &mut run.open, Some(id.clone()), By::Kernel, body)?;
+            return Ok(vec![Vote::Deny]);
         }
         let at = self.log.head(run.c)?;
         let mut votes = Vec::new();
@@ -1006,7 +1234,7 @@ impl AgentLoop {
                             let claims = self.declare(run.c, &call.target, &args);
                             call.claims = claims.clone().unwrap_or_else(kernel::undeclared);
                             call.args = args;
-                            let args = self.blobs.put(call.args.as_bytes())?;
+                            let args = self.put(&mut run.hold, call.args.as_bytes())?;
                             Answer::Edit { args, claims }
                         }
                     };
@@ -1043,9 +1271,11 @@ impl AgentLoop {
                     log: self.log.clone(),
                     blobs: self.blobs.clone(),
                     gateway: self.gateway.clone(),
-                    adapter: self.adapter().clone(),
-                    model: self.config.model.clone(),
-                    budget: self.config.budget,
+                    plugins: self.plugins.clone(),
+                    config: self.config.clone(),
+                    allowed: lock(&self.allowed)[run.c].clone(),
+                    nested: self.within.is_some(),
+                    heard: self.heard.clone(),
                     live: live.clone(),
                     asked: Mutex::new((run.open.clone(), None)),
                 });
@@ -1064,7 +1294,7 @@ impl AgentLoop {
                 }
                 Ok(match ran {
                     Ok(Ok(out)) => Ok(ToolOutput {
-                        output: self.blobs.put(out.content.as_bytes())?,
+                        output: self.put(&mut run.hold, out.content.as_bytes())?,
                         retention: out.retention,
                     }),
                     Ok(Err(e)) => Err(e),
@@ -1078,28 +1308,64 @@ impl AgentLoop {
                 left.model_calls = left.model_calls.saturating_add(1);
                 let key = self.config.model.key.as_ref();
                 let adapter = &self.adapter().plugin;
-                let read = |events| piece(adapter, events);
+                let waiting = Waiting::new(&self.heard);
+                let (sent, came) = (req.body.len(), Cell::new(0));
+                let read = |events| {
+                    waiting.heard();
+                    let piece = piece(adapter, events)?;
+                    came.set(came.get() + piece.text.len() + piece.reasoning.len());
+                    Ok(piece)
+                };
+                let about = |bytes: usize| u64::try_from(bytes).unwrap_or(u64::MAX).div_ceil(4);
+                // Of a reply that broke off.
+                let took = || {
+                    Some(Tokens {
+                        input: about(sent),
+                        output: about(came.get()),
+                        reasoning: 0,
+                    })
+                };
+                // Until there is a reply that can be used.
+                let mut failure = Failure {
+                    status: None,
+                    retry_after_ms: None,
+                };
+                *lock(&self.unanswered) = Some(failure);
                 let resp = match self.gateway.model(&*live, &grant, &left, req, key, &read) {
                     Ok(resp) => resp,
                     Err(e) => {
-                        if matches!(e, GatewayError::NoResponse(_)) {
-                            run.failure = Some(Failure {
-                                status: None,
-                                retry_after_ms: None,
-                            });
+                        run.failure = match e {
+                            GatewayError::NoResponse(_) => Some((failure, None)),
+                            GatewayError::BrokeOff(_) => Some((failure, took())),
+                            _ => None,
+                        };
+                        // After one that failed, it is still the provider.
+                        let failing = run.open.retries > 0;
+                        if run.inbox.stopping() && !failing && !waiting.silent() {
+                            *lock(&self.unanswered) = None;
                         }
                         return Ok(Err(e.to_string()));
                     }
                 };
+                failure.status = Some(resp.status);
+                *lock(&self.unanswered) = Some(failure);
                 if !(200..300).contains(&resp.status) {
-                    run.failure = Some(Failure {
-                        status: Some(resp.status),
-                        retry_after_ms: retry_after_ms(&resp.headers, SystemTime::now()),
-                    });
+                    failure.retry_after_ms = retry_after_ms(&resp.headers, SystemTime::now());
+                    run.failure = Some((failure, None));
                 }
                 let reply = match adapter.decode(&resp.into()) {
                     Ok(Ok(reply)) => reply,
-                    Ok(Err(e)) => return Ok(Err(e)),
+                    Ok(Err(e)) => {
+                        if e.starts_with(CUT) {
+                            *lock(&self.unanswered) = None;
+                        }
+                        if let Some(status) = broke_off(&e) {
+                            failure.status = status;
+                            *lock(&self.unanswered) = Some(failure);
+                            run.failure = Some((failure, took()));
+                        }
+                        return Ok(Err(e));
+                    }
                     Err(crash) => return Ok(Err(format!("the model adapter crashed: {crash}"))),
                 };
                 // Parse: a reply whose calls can't be read fails the call.
@@ -1117,10 +1383,13 @@ impl AgentLoop {
                     }
                 }
                 let text = text.to_string();
-                let output = self.blobs.put(text.as_bytes())?;
+                let output = self.put(&mut run.hold, text.as_bytes())?;
                 let model = &self.config.model.name;
-                let response = response(&*self.blobs, model, output.clone(), &reply)?;
+                let hold = run.hold.as_ref().expect("it was put just now");
+                let response = response(&*self.blobs, hold, model, output.clone(), &reply)?;
                 run.reply = Some((response, parsed));
+                *lock(&self.unanswered) = None;
+                waiting.heard();
                 Ok(Ok(ToolOutput {
                     output,
                     retention: Retention::Summarizable,
@@ -1128,6 +1397,15 @@ impl AgentLoop {
             }
             Target::Unknown => Ok(Err(format!("no tool is named `{}`", call.tool))),
         }
+    }
+
+    /// Puts `bytes`, and keeps `hold` from then on.
+    fn put(&self, hold: &mut Option<Hold>, bytes: &[u8]) -> Result<BlobRef, Error> {
+        let hold = match hold {
+            Some(hold) => hold,
+            none => none.insert(self.blobs.hold()?),
+        };
+        Ok(self.blobs.put(hold, bytes)?)
     }
 
     /// The model's adapter, which `new` found loaded.
@@ -1177,7 +1455,8 @@ impl AgentLoop {
     }
 }
 
-/// Answers the questions that one call of a tool asks the model.
+/// Answers the questions that one call of a tool asks the model, and runs
+/// its sub-agents.
 struct Asker {
     c: ConversationId,
     fence: Fence,
@@ -1185,12 +1464,16 @@ struct Asker {
     log: Arc<dyn LogStore + Send + Sync>,
     blobs: Arc<dyn BlobStore + Send + Sync>,
     gateway: Arc<Gateway>,
-    adapter: LoadedPlugin<ModelAdapter>,
-    model: Model,
-    budget: Budget,
+    plugins: Plugins,
+    config: Config,
+    /// What you allow in the conversation, and its workspace.
+    allowed: (Allow, String),
+    /// The conversation is a sub-agent's.
+    nested: bool,
+    heard: Arc<Mutex<Heard>>,
     live: Arc<Running>,
-    /// The turn with what the questions spent, and why one could not be
-    /// logged, which ends the turn.
+    /// The turn with what the call spent on them, and why something could
+    /// not be logged, which ends the turn.
     asked: Mutex<(Open, Option<Error>)>,
 }
 
@@ -1204,6 +1487,15 @@ impl SideModel for Asker {
                 Err(why)
             })
     }
+
+    fn run_agent(&self, g: &Grant, task: &str, tools: &[String]) -> Result<String, String> {
+        let (open, broken) = &mut *lock(&self.asked);
+        self.delegate(open, g, task, tools).unwrap_or_else(|e| {
+            let why = e.to_string();
+            *broken = Some(e);
+            Err(why)
+        })
+    }
 }
 
 impl Asker {
@@ -1216,11 +1508,13 @@ impl Asker {
         text: &str,
     ) -> Result<Result<String, String>, Error> {
         // Before it is logged, which spends a model call (L4).
-        let left = open.left(&self.budget);
+        let left = open.left(&self.config.budget);
         if left.is_spent() {
             return Ok(Err("the turn's budget is spent".into()));
         }
-        let m = &self.model;
+        let m = &self.config.model;
+        let max_tokens = self.config.max_tokens(&left);
+        let adapter = &self.plugins.models[&m.adapter];
         let messages = json!([
             {"role": "system", "content": instructions},
             {"role": "user", "content": text},
@@ -1229,26 +1523,42 @@ impl Asker {
             model: m.name.clone(),
             messages: messages.to_string(),
             tools: "[]".into(),
-            max_tokens: m.max_tokens,
+            max_tokens,
             effort: m.effort.clone(),
             streaming: m.stream,
         };
-        let http = match encode(&self.adapter, m, &req) {
+        let http = match encode(adapter, m, &req) {
             Ok(http) => http,
             Err(e) => return Ok(Err(e)),
         };
+        let hold = self.blobs.hold()?;
         let request = types::ModelRequest {
             model: m.name.clone(),
-            request: self.blobs.put(record(&req).as_bytes())?,
+            request: self.blobs.put(&hold, record(&req).as_bytes())?,
         };
         self.append(open, g, self.tool.clone(), Body::ModelRequest(request))?;
+        drop(hold);
         // Nothing of the answer is shown as it comes: it is not the agent's.
+        let waiting = Waiting::new(&self.heard);
         let read = |events| {
-            piece(&self.adapter.plugin, events).map(|p| Piece {
+            waiting.heard();
+            piece(&adapter.plugin, events).map(|p| Piece {
                 text: String::new(),
                 reasoning: String::new(),
                 keep: p.keep,
             })
+        };
+        let cut = || lock(&self.heard).cut |= max_tokens < m.max_tokens;
+        // The tool has no answer, whatever it makes of that.
+        let failed = |status| {
+            let failure = Failure {
+                status,
+                retry_after_ms: None,
+            };
+            match kernel::outage(&failure) {
+                true => lock(&self.heard).outage = Some(failure),
+                false => cut(),
+            }
         };
         let key = m.key.as_ref();
         let resp = match self
@@ -1256,17 +1566,37 @@ impl Asker {
             .side_model(&*self.live, g, &left, http, key, &read)
         {
             Ok(resp) => resp,
-            Err(e) => return Ok(Err(e.to_string())),
+            Err(e) => {
+                if self.live.live(g) || waiting.silent() {
+                    failed(None);
+                }
+                return Ok(Err(e.to_string()));
+            }
         };
-        let reply = match self.adapter.plugin.decode(&resp.into()) {
+        let status = Some(resp.status);
+        let reply = match adapter.plugin.decode(&resp.into()) {
             Ok(Ok(reply)) => reply,
-            Ok(Err(e)) => return Ok(Err(e)),
-            Err(crash) => return Ok(Err(format!("the model adapter crashed: {crash}"))),
+            Ok(Err(e)) => {
+                match e.starts_with(CUT) {
+                    true => cut(),
+                    false => failed(broke_off(&e).unwrap_or(status)),
+                }
+                return Ok(Err(e));
+            }
+            Err(crash) => {
+                failed(status);
+                return Ok(Err(format!("the model adapter crashed: {crash}")));
+            }
         };
+        waiting.heard();
+        if reply.output_tokens >= max_tokens {
+            cut();
+        }
         let content = json!({"content": reply.content, "tool_calls": []}).to_string();
-        let output = self.blobs.put(content.as_bytes())?;
-        let answer = response(&*self.blobs, &m.name, output, &reply)?;
-        self.append(open, g, self.adapter.by(), Body::ModelAnswer(answer))?;
+        let hold = self.blobs.hold()?;
+        let output = self.blobs.put(&hold, content.as_bytes())?;
+        let answer = response(&*self.blobs, &hold, &m.name, output, &reply)?;
+        self.append(open, g, adapter.by(), Body::ModelAnswer(answer))?;
         Ok(match reply.content.trim() {
             "" => Err("the model gave no text".into()),
             _ => Ok(reply.content),
@@ -1318,6 +1648,21 @@ fn encode(
     Ok(http)
 }
 
+/// How the error of an adapter's `decode` starts if the provider cut the reply.
+const CUT: &str = "the reply was cut";
+
+/// Whether `error`, of an adapter's `decode`, says that only a part of the
+/// reply came, in the words that the WIT gives, and the status it names.
+fn broke_off(error: &str) -> Option<Option<u16>> {
+    let how = error.strip_prefix("the reply broke off ")?;
+    if how.starts_with("halfway") {
+        return Some(None);
+    }
+    let status = how.strip_prefix("with status ")?;
+    let status = status.split(|c: char| !c.is_ascii_digit()).next()?;
+    status.parse().ok().map(Some)
+}
+
 /// What the adapter makes of some events of a streamed reply.
 fn piece(adapter: &ModelAdapter, events: Vec<String>) -> Result<Piece, String> {
     match adapter.piece(&events) {
@@ -1334,13 +1679,14 @@ fn piece(adapter: &ModelAdapter, events: Vec<String>) -> Result<Piece, String> {
 /// The event body of `reply`, whose text is in the blob `response`.
 fn response(
     blobs: &dyn BlobStore,
+    hold: &Hold,
     model: &str,
     response: BlobRef,
     reply: &ModelResponse,
 ) -> Result<types::ModelResponse, Error> {
     let reasoning = match reply.reasoning.as_str() {
         "" => None,
-        text => Some(blobs.put(text.as_bytes())?),
+        text => Some(blobs.put(hold, text.as_bytes())?),
     };
     Ok(types::ModelResponse {
         model: model.into(),

@@ -32,10 +32,10 @@
 //! - Every plugin it binds loads as the kind its slot needs, and a loop
 //!   can start with them.
 //!
-//! A crate's code runs when it is built. On macOS the build is held to
-//! its own directory. Elsewhere there is no sandbox yet: it runs as you,
-//! and a crate is only as safe to submit as its code is to run. So the
-//! first three are checked before anything is built.
+//! A crate's code runs when it is built. On macOS and Linux the build is
+//! held to its own directory. Elsewhere there is no sandbox yet: it runs
+//! as you, and a crate is only as safe to submit as its code is to run. So
+//! the first three are checked before anything is built.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -711,15 +711,7 @@ impl Versions {
             Ok(new) => (new.model.adapter, new.plugins),
             Err(e) => return Ok(Err(Rejected::Load(e.to_string()))),
         };
-        let rest = |commit: &Commit| -> Result<toml::Table, Error> {
-            let text = self.read(commit, "eft.toml")?;
-            let text = String::from_utf8_lossy(&text);
-            let mut all: toml::Table =
-                toml::from_str(&text).map_err(|e| Error::Manifest(e.to_string()))?;
-            all.remove("plugins");
-            Ok(all)
-        };
-        if rest(base)? != rest(tip)? {
+        if self.settings(base)? != self.settings(tip)? {
             let what = "eft.toml outside [plugins]";
             return Ok(Err(Rejected::Frozen(what.into())));
         }

@@ -10,19 +10,22 @@
 //! writes all that one call made or nothing of it. Nothing here admits a
 //! case or decides on a candidate, whatever a verifier says of itself.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gateway::Secrets;
 use host::{ArtifactDraft, FileEntry, Generator, Request, Transformer};
 use kernel::MakeLimits;
-use serde_json::json;
-use train::{Access, ArtifactError, Draft, Maker, NewFile, Registry};
-use types::{ArtifactKind, ArtifactRef, Digest, Event};
+use serde_json::{Map, Value, json};
+use train::{Access, ArtifactError, Draft, Files, Maker, NewFile, Registry};
+use types::{ArtifactKind, ArtifactRef, Commit, Digest, Event};
 use versions::Versions;
 
+use crate::contents::Contents;
+use crate::fresh::may_hold_secret;
 use crate::harness::{loader, store};
+use crate::snapshot::{self, Lost};
 use crate::trainer::Asks;
 use crate::{Error, shipped};
 
@@ -39,7 +42,7 @@ const MAKES: MakeLimits = MakeLimits {
 const FAMILY: usize = 64;
 
 /// About what one answer to `events` holds, in bytes.
-const PAGE: usize = 1 << 20;
+pub(crate) const PAGE: usize = 1 << 20;
 
 /// The transformers and generators of a recipe, with one budget of model
 /// calls for all that is asked of them.
@@ -48,11 +51,16 @@ pub struct Makers {
     transformers: Vec<Loaded>,
     generators: Vec<Loaded>,
     asks: Arc<Asks>,
+    /// The store, where the snapshots are.
+    root: PathBuf,
+    contents: Arc<Contents>,
 }
 
 struct Loaded {
     name: String,
     build: Digest,
+    /// What the recipe tells it.
+    settings: Map<String, Value>,
     plugin: Kind,
 }
 
@@ -83,18 +91,29 @@ impl Makers {
     /// `secrets`, and `[budget] model_calls` times at most. Without that key
     /// it may ask none.
     pub fn open(source: &Path, secrets: Box<dyn Secrets>) -> Result<Makers, Error> {
+        let secrets: Arc<dyn Secrets> = secrets.into();
+        let contents = Contents::open(source, secrets.clone())?;
+        let asks = Asks::open(source, Box::new(secrets))?;
+        Makers::asking(source, Arc::new(asks), Arc::new(contents))
+    }
+
+    /// The same with calls of the model that something else counts too.
+    pub(crate) fn asking(
+        source: &Path,
+        asks: Arc<Asks>,
+        contents: Arc<Contents>,
+    ) -> Result<Makers, Error> {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
         let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
         let manifest = versions.manifest(&main)?;
-        let root = store(source, manifest.store.clone())?;
+        let root = store(source, manifest.store)?;
         let (host, kept) = loader(source, &versions)?;
         let built = shipped::built();
-        let component = |name: &String| versions.plugin(&main, name, &kept, &built);
         let bad = |name: &str, e| Error::Plugin(name.into(), e);
         let load = |names: &[String], transforms: bool| {
             let load = |name: &String| {
-                let (build, bytes) = component(name)?;
+                let (build, bytes) = versions.plugin(&main, name, &kept, &built)?;
                 let plugin = match transforms {
                     true => host.transformer(&bytes).map(Kind::Transformer),
                     false => host.generator(&bytes).map(Kind::Generator),
@@ -102,6 +121,7 @@ impl Makers {
                 Ok::<_, Error>(Loaded {
                     name: name.clone(),
                     build,
+                    settings: recipe.settings.get(name).cloned().unwrap_or_default(),
                     plugin: plugin.map_err(|e| bad(name, e))?,
                 })
             };
@@ -114,17 +134,20 @@ impl Makers {
             ),
             None => (vec![], vec![]),
         };
-        let adapter = &manifest.model.adapter;
-        let adapter = host
-            .model_adapter(&component(adapter)?.1)
-            .map_err(|e| bad(adapter, e))?;
-        let calls = recipe.budget.map_or(0, |budget| budget.model_calls);
         Ok(Makers {
             registry: Arc::new(Registry::open(&root)),
             transformers,
             generators,
-            asks: Arc::new(Asks::new(secrets, manifest.model, adapter, calls)?),
+            asks,
+            root,
+            contents,
         })
+    }
+
+    /// The build of each, by its name.
+    pub(crate) fn builds(&self) -> Vec<(&str, &Digest)> {
+        let all = self.transformers.iter().chain(&self.generators);
+        all.map(|maker| (&*maker.name, &maker.build)).collect()
     }
 
     /// Where all that they make is kept.
@@ -150,6 +173,22 @@ impl Makers {
             let why = "the recipe has no transformer and no generator of that name";
             Error::Makes(name.into(), why.into())
         })?;
+        let made = self.call(access, maker, inputs, seed, MAKES.drafts);
+        made.map_err(|(_, why)| Error::Makes(name.into(), why))
+    }
+
+    /// The same of a generator alone, for a search: it says which kind of
+    /// failure it is, since the search may not learn the reason of each.
+    pub(crate) fn generate(
+        &self,
+        access: &Access,
+        name: &str,
+        inputs: &[ArtifactRef],
+        seed: u64,
+    ) -> Result<Vec<ArtifactRef>, (Unmade, String)> {
+        let maker = self.generators.iter().find(|maker| maker.name == name);
+        let none = || "the recipe names no such generator".to_string();
+        let maker = maker.ok_or_else(|| (Unmade::Refused, none()))?;
         self.call(access, maker, inputs, seed, MAKES.drafts)
     }
 
@@ -167,6 +206,17 @@ impl Makers {
         from: &[ArtifactRef],
         seed: u64,
     ) -> Result<Vec<ArtifactRef>, Error> {
+        let made = self.family(access, from, seed);
+        made.map_err(|(_, name, why)| Error::Makes(name, why))
+    }
+
+    /// The same, with which kind of failure it is and whose.
+    pub(crate) fn family(
+        &self,
+        access: &Access,
+        from: &[ArtifactRef],
+        seed: u64,
+    ) -> Result<Vec<ArtifactRef>, (Unmade, String, String)> {
         let (mut family, mut made) = (from.to_vec(), Vec::new());
         for maker in self.transformers.iter().chain(&self.generators) {
             let mut takes = family.clone();
@@ -178,7 +228,8 @@ impl Makers {
             };
             for inputs in calls {
                 let most = MAKES.drafts.min(FAMILY - made.len());
-                for new in self.call(access, maker, &inputs, seed, most)? {
+                let new = self.call(access, maker, &inputs, seed, most);
+                for new in new.map_err(|(kind, why)| (kind, maker.name.clone(), why))? {
                     if !family.contains(&new) {
                         family.push(new.clone());
                         made.push(new);
@@ -196,35 +247,73 @@ impl Makers {
         inputs: &[ArtifactRef],
         seed: u64,
         drafts: usize,
-    ) -> Result<Vec<ArtifactRef>, Error> {
-        let failed = |why: String| Error::Makes(maker.name.clone(), why);
-        let refused = |e: ArtifactError| failed(e.to_string());
+    ) -> Result<Vec<ArtifactRef>, (Unmade, String)> {
+        let failed = |why: String| (Unmade::Failed, why);
         if let Some(r) = inputs.iter().find(|r| !maker.takes().contains(&r.kind)) {
-            return Err(failed(format!("it does not take a {:?}", r.kind)));
+            let why = format!("it does not take a {:?}", r.kind);
+            return Err((Unmade::Refused, why));
         }
         if let (Kind::Transformer(_), false) = (&maker.plugin, inputs.len() == 1) {
-            return Err(failed("it takes one trajectory for each call".into()));
+            let why = "it takes one trajectory for each call";
+            return Err((Unmade::Refused, why.into()));
+        }
+        let mut config = json!({});
+        if !maker.settings.is_empty() {
+            config["settings"] = maker.settings.clone().into();
         }
         let by = Maker {
             plugin: maker.name.clone(),
             artifact: maker.build.clone(),
-            config: json!({}),
+            config,
             seed,
         };
         let making = self.registry.making(access.clone(), by, inputs);
         let call = Arc::new(Call {
-            making: making.map_err(refused)?,
+            making: making.map_err(|e| {
+                let kind = match e {
+                    ArtifactError::Unavailable => Unmade::Unavailable,
+                    ArtifactError::Refused(_) => Unmade::Refused,
+                    _ => Unmade::Failed,
+                };
+                (kind, e.to_string())
+            })?,
             asks: self.asks.clone(),
+            root: self.root.clone(),
+            contents: self.contents.clone(),
+            kept_back: Mutex::new(None),
+            registry: self.registry.clone(),
+            settings: Value::from(maker.settings.clone()).to_string(),
             left: Mutex::new(READS),
             forbidden: AtomicBool::new(false),
             asked: AtomicBool::new(false),
+            spent: AtomicBool::new(false),
+            unanswered: AtomicBool::new(false),
+            unread: AtomicBool::new(false),
         });
         let proposed = match &maker.plugin {
             Kind::Transformer(t) => t.transform(call.clone(), &inputs[0], seed),
             Kind::Generator(g) => g.generate(call.clone(), inputs, seed),
         };
-        let proposed = proposed.map_err(|e| failed(e.to_string()))?;
-        let proposed = proposed.map_err(failed)?;
+        let made_none = |why: String| {
+            let kept_back = call.kept_back.lock();
+            let kept_back = kept_back.unwrap_or_else(PoisonError::into_inner);
+            let why = match &*kept_back {
+                Some(kept_back) => format!("{why}. eft kept something back: {kept_back}"),
+                None => why,
+            };
+            let kind = if call.spent.load(Relaxed) {
+                Unmade::Spent
+            } else if call.unanswered.load(Relaxed) {
+                Unmade::Unanswered
+            } else if call.unread.load(Relaxed) {
+                Unmade::Unread
+            } else {
+                Unmade::Failed
+            };
+            (kind, why)
+        };
+        let proposed = proposed.map_err(|e| made_none(e.to_string()))?;
+        let proposed = proposed.map_err(made_none)?;
         // The plugin's instance is gone, and with it the other handle.
         let call = Arc::into_inner(call).ok_or_else(|| failed("it still runs".into()))?;
         if call.forbidden.into_inner() {
@@ -238,11 +327,29 @@ impl Makers {
         }
         let mut making = call.making;
         if call.asked.into_inner() {
-            making.maker.config = json!({ "model": self.asks.model.name });
+            making.maker.config["model"] = self.asks.model.name.clone().into();
         }
         let drafts = proposed.into_iter().map(draft).collect();
-        making.finish(drafts).map_err(refused)
+        making.finish(drafts).map_err(|e| failed(e.to_string()))
     }
+}
+
+/// Why a call made nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unmade {
+    /// An input is not there, held back or revoked.
+    Unavailable,
+    /// The inputs may be named, but are not what it takes. The plugin was not
+    /// called.
+    Refused,
+    /// No call of the model was left.
+    Spent,
+    /// The model's provider gave no reply.
+    Unanswered,
+    /// git could not read the files that a conversation started from.
+    Unread,
+    /// All else. The reason can have what the plugin read in it.
+    Failed,
 }
 
 /// The kind of a draft, and the size of its body and of each file.
@@ -270,15 +377,52 @@ fn draft(draft: ArtifactDraft) -> Draft {
 struct Call {
     making: train::Making,
     asks: Arc<Asks>,
+    registry: Arc<Registry>,
+    root: PathBuf,
+    contents: Arc<Contents>,
+    /// The first that it did not get, since it has a secret in it.
+    kept_back: Mutex<Option<String>>,
+    settings: String,
     /// The bytes that it may still read.
     left: Mutex<u64>,
     /// Whether it asked for what is not among its inputs, or was revoked.
     forbidden: AtomicBool,
     /// Whether it asked the model.
     asked: AtomicBool,
+    /// Whether it did when no call of it was left.
+    spent: AtomicBool,
+    /// Whether it did, and the provider gave no reply.
+    unanswered: AtomicBool,
+    /// Whether git could not read a snapshot that it asked for.
+    unread: AtomicBool,
 }
 
 impl Call {
+    /// What the plugin gets for files of a snapshot that are not there.
+    fn lost(&self, lost: Lost) -> String {
+        self.unread
+            .fetch_or(matches!(lost, Lost::Unread(_)), Relaxed);
+        lost.into()
+    }
+
+    /// Notes why something was kept back, for the owner. The plugin is not
+    /// told.
+    fn keeps_back(&self, why: String) {
+        let kept_back = self.kept_back.lock();
+        kept_back
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert(why);
+    }
+
+    /// `body` as the plugin gets it, and `of` is what it is of.
+    fn body(&self, body: String, of: &str) -> String {
+        let (body, had) = self.contents.body(body);
+        if let Some(what) = had {
+            self.keeps_back(format!("{of} has {what} in it"));
+        }
+        body
+    }
+
     /// What the plugin gets: nothing for what it may not read, and then
     /// nothing is made of the call either. `size` counts against what it may
     /// read.
@@ -304,18 +448,89 @@ impl Call {
     }
 }
 
-impl host::Making for Call {
+/// An artifact as a plugin sees it.
+pub(crate) fn seen(a: train::Artifact) -> host::Artifact {
+    let parents = a.manifest.parents.iter();
+    host::Artifact {
+        schema: a.manifest.schema,
+        body: a.body,
+        parents: parents.map(|p| (&p.artifact).into()).collect(),
+    }
+}
+
+/// The files as a plugin sees them, or `None` if they are not known.
+pub(crate) fn listed(root: &Path, files: Files) -> Result<Option<Vec<FileEntry>>, Lost> {
+    Ok(match files {
+        Files::Kept(files) => {
+            let entry = |f: train::SourceFile| FileEntry {
+                path: f.path,
+                size: f.data.size,
+                executable: f.executable,
+            };
+            Some(files.into_iter().map(entry).collect())
+        }
+        Files::Snapshot(commit) => {
+            let entry = |f: snapshot::Kept| FileEntry {
+                path: f.path,
+                size: f.size,
+                executable: f.executable,
+            };
+            let files = snapshot::list(root, &commit)?;
+            Some(files.into_iter().map(entry).collect())
+        }
+        Files::Unknown => None,
+    })
+}
+
+/// Bytes of a file that a workspace started from, for a plugin: nothing of
+/// one that was redacted, or whose name often holds secrets and is not
+/// allowed. The outer error is that the snapshot can't be read.
+pub(crate) fn started_from(
+    registry: &Registry,
+    commit: &Commit,
+    allowed: &[String],
+    path: &str,
+) -> Result<Result<Vec<u8>, ArtifactError>, Lost> {
+    let files = snapshot::list(registry.root(), commit)?;
+    let shown = |f: &&snapshot::Kept| f.path == path && !f.link;
+    let shown = files.iter().find(shown);
+    // As for a run: a plugin may put it in what it makes.
+    let Some(file) = shown.filter(|f| !may_hold_secret(&f.path, allowed)) else {
+        return Ok(Err(ArtifactError::Refused("it has no such file".into())));
+    };
+    let data = snapshot::read(registry.root(), &[file])?.remove(0);
+    Ok(match registry.was_redacted(&data) {
+        Ok(true) => Err(ArtifactError::Unavailable),
+        Ok(false) => Ok(data),
+        Err(e) => Err(e),
+    })
+}
+
+/// The part of a file that a plugin asked for. The whole of it is looked at
+/// first: if it has a secret in it, `kept_back` gets why, and the plugin gets
+/// what it gets for one that is not there.
+pub(crate) fn part(
+    contents: &Contents,
+    path: &str,
+    whole: Result<Vec<u8>, ArtifactError>,
+    (start, max): (u64, u32),
+    kept_back: impl FnOnce(String),
+) -> Result<Vec<u8>, ArtifactError> {
+    let whole = whole?;
+    if let Some(why) = contents.file(path, &whole) {
+        kept_back(why);
+        return Err(ArtifactError::Refused("it has no such file".into()));
+    }
+    let start = usize::try_from(start).unwrap_or(usize::MAX);
+    Ok(whole.into_iter().skip(start).take(max as usize).collect())
+}
+
+impl host::Reading for Call {
     fn get(&self, r: &ArtifactRef) -> Result<Option<host::Artifact>, String> {
         let artifact = self.answer(self.making.get(r), |a| a.body.len())?;
-        Ok(artifact.map(|a| host::Artifact {
-            schema: a.manifest.schema,
-            body: a.body,
-            parents: a
-                .manifest
-                .parents
-                .iter()
-                .map(|p| (&p.artifact).into())
-                .collect(),
+        Ok(artifact.map(|mut a| {
+            a.body = self.body(a.body, "the body of an input");
+            seen(a)
         }))
     }
 
@@ -325,23 +540,30 @@ impl host::Making for Call {
         start: u64,
         limit: u32,
     ) -> Result<Option<Vec<(Event, String)>>, String> {
-        let shown = self.making.shown(r, start, limit, PAGE);
-        self.answer(shown, |all| all.iter().map(|(_, body)| body.len()).sum())
+        let keep_back = |event: &Event, text: &str| {
+            let what = self.contents.text(text);
+            let why = |what| self.keeps_back(format!("event {} has {what} in it", event.seq));
+            what.map(why).is_some()
+        };
+        let shown = self.making.shown(r, start, limit, PAGE, &keep_back);
+        let shown = self.answer(shown, |all| all.iter().map(|(_, body)| body.len()).sum())?;
+        let look = |(event, body): (Event, String)| {
+            let body = self.body(body, &format!("event {}", event.seq));
+            (event, body)
+        };
+        Ok(shown.map(|all| all.into_iter().map(look).collect()))
     }
 
     fn files(&self, r: &ArtifactRef) -> Result<Option<Vec<FileEntry>>, String> {
-        let files = self.answer(self.making.files(r), |files| {
-            files.iter().map(|f| f.path.len()).sum()
-        })?;
-        // Those of a trajectory are in the snapshot of its conversation,
-        // which nothing reads yet. To say that there are none would be wrong.
-        let files = files.filter(|f| r.kind != ArtifactKind::Trajectory || !f.is_empty());
-        let entry = |f: train::SourceFile| FileEntry {
-            path: f.path,
-            size: f.data.size,
-            executable: f.executable,
+        let files = match self.making.files(r) {
+            Ok(files) => Ok(listed(&self.root, files).map_err(|e| self.lost(e))?),
+            Err(e) => Err(e),
         };
-        Ok(files.map(|files| files.into_iter().map(entry).collect()))
+        let size = |files: &Option<Vec<FileEntry>>| {
+            let files = files.iter().flatten();
+            files.map(|f| f.path.len()).sum()
+        };
+        Ok(self.answer(files, size)?.flatten())
     }
 
     fn read_file(
@@ -351,15 +573,37 @@ impl host::Making for Call {
         start: u64,
         max: u32,
     ) -> Result<Option<Vec<u8>>, String> {
-        let read = self.making.read_file(r, path, start, max as usize);
+        let whole = match self.making.files(r) {
+            Ok(Files::Snapshot(commit)) => {
+                let read = started_from(&self.registry, &commit, self.contents.allowed(), path);
+                read.map_err(|e| self.lost(e))?
+            }
+            Ok(_) => self.making.read_file(r, path, 0, usize::MAX),
+            Err(e) => Err(e),
+        };
+        let kept_back = |why| self.keeps_back(why);
+        let read = part(&self.contents, path, whole, (start, max), kept_back);
         self.answer(read, Vec::len)
+    }
+}
+
+impl host::Making for Call {
+    fn settings(&self) -> String {
+        self.settings.clone()
     }
 
     fn complete(&self, request: &Request) -> Result<String, String> {
         self.asked.store(true, Relaxed);
         // A plugin that went on without the model would make something else
         // than with it, and the manifest would still name the model.
-        let spent = || "the budget of model calls is spent".to_string();
-        self.asks.complete(request).ok_or_else(spent)?
+        let spent = || {
+            self.spent.store(true, Relaxed);
+            "the budget of model calls is spent".to_string()
+        };
+        let reply = self.asks.complete(request).ok_or_else(spent)?;
+        reply.map_err(|none| {
+            self.unanswered.fetch_or(none.outage, Relaxed);
+            none.why
+        })
     }
 }
