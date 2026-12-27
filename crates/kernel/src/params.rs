@@ -88,11 +88,14 @@ pub fn frozen(tier: Tier, kind: PluginKind, name: &str, lists: Lists) -> Option<
 }
 
 /// Whether a change to a plugin of `kind` needs your review: it is of the
-/// gated tier. `main` is its tier on `main`, and `now` the one that the
-/// candidate says. A candidate can't take a plugin out of the review: for
-/// one that `main` does not have as this kind, a kind that may be gated is.
+/// gated tier, or a tool, which acts on files and programs. A tool stays in
+/// the free tier, which caps what it may be given (I5). `main` is its tier
+/// on `main`, and `now` the one that the candidate says. A candidate can't
+/// take a plugin out of the review: for one that `main` does not have as
+/// this kind, a kind that may be gated is.
 pub fn reviewed(kind: PluginKind, main: Option<Tier>, now: Option<Tier>) -> bool {
-    now == Some(Tier::Gated)
+    kind == PluginKind::Tool
+        || now == Some(Tier::Gated)
         || main.map_or(tiers(kind).contains(&Tier::Gated), |t| t == Tier::Gated)
 }
 

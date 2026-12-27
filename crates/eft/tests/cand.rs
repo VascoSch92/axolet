@@ -777,18 +777,21 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     loads();
     let submits = |change: Change| {
         let (id, _) = candidate(home, change);
-        let out = eft(home, &["cand", "submit", &id]);
-        if !out.status.success() {
-            says(home, &["cand", "drop", &id]);
+        let e = fails(home, &["cand", "submit", &id]);
+        // It changes a tool, so what passes lands with your yes.
+        if e.contains("changes a tool") && e.contains("waits for your review") {
+            return e + &reviewed(home, &id, "y").0;
         }
-        text(&out.stdout) + &text(&out.stderr)
+        says(home, &["cand", "drop", &id]);
+        e
     };
+    let lands = |said: &str| assert!(said.contains("It is on main, as h/"), "{said}");
     let drops_shell: Change = &|_, manifest| manifest.replace(both, alone);
     let binds_shell: Change = &|_, manifest| manifest.replace(alone, both);
 
     // It binds a plugin that eft ships.
     let said = submits(binds_shell);
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
     // Your own crate is changed only with the file.
     let changes = |dir: &Path| {
         let lib = dir.join("plugins/mine/src/lib.rs");
@@ -806,7 +809,7 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
         fs::write(dir.join("plugins/mine/plugin.toml"), says).unwrap();
         manifest
     });
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
 
     // A bump brings the files of what eft ships, and unbinds nothing.
     let bound = fs::read_to_string(&file).unwrap();
@@ -845,11 +848,11 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     }
     let said = submits(drops_shell);
     // It lands through the gate of training: its rule asks for no gain.
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
     let told = "eft: train.toml: [params] names `policy.later`, and main has no such plugin\n";
     assert!(said.contains(told), "{said}");
     let said = submits(binds_shell);
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
 }
 
 #[test]
