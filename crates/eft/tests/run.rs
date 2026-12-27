@@ -5484,16 +5484,16 @@ fn a_conversation_that_asks_in_another_terminal_needs_you() {
 /// Waits until the crate of `fixtures/slow` is being built for the agent
 /// in `home`, and returns the file that its build script writes on and on.
 fn beats(home: &Path) -> PathBuf {
-    let kept = home.join(".eft/store/artifacts");
-    let names = |dir: PathBuf| {
-        let dir = fs::read_dir(dir).into_iter().flatten().flatten();
-        dir.map(|entry| entry.path())
-    };
+    fn below(dir: &Path) -> Option<PathBuf> {
+        let mut entries = fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+        entries.find_map(|path| match path.ends_with("out/beats") {
+            true => Some(path),
+            false => below(&path),
+        })
+    }
     let start = Instant::now();
     loop {
-        let builds = names(kept.clone()).flat_map(|b| names(b.join("target/release/build")));
-        let beats = builds.map(|b| b.join("out/beats")).find(|b| b.exists());
-        if let Some(beats) = beats {
+        if let Some(beats) = below(&home.join(".eft/store/artifacts")) {
             return beats;
         }
         assert!(start.elapsed() < Duration::from_secs(60), "never built");

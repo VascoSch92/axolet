@@ -8,7 +8,7 @@
 //! it has ended the group: until then no other group can get its number.
 //!
 //! On Linux a program that [`crate::confine`] holds can't leave the group.
-//! On macOS it can, and then it goes on, held as before.
+//! On macOS it can, and then it goes on with no bound, held as before.
 
 use std::path::Path;
 use std::process::Command;
@@ -17,6 +17,7 @@ use std::time::Duration;
 /// What a program may take.
 #[derive(Debug, Clone, Copy)]
 pub struct Bounds {
+    /// It stands still while the machine sleeps.
     pub time: Duration,
     /// How many bytes its directory may take on the disk, all together.
     pub size: u64,
