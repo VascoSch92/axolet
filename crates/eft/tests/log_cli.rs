@@ -53,9 +53,11 @@ fn build() -> (TempDir, JsonlStore, Fence) {
     let append = |call, body| store.append(&conv(), draft(call, body), fence).unwrap();
 
     store.append(&conv(), running(0), fence).unwrap();
-    let message = blobs.put(b"hello world").unwrap();
+    let message = blobs.put(&blobs.hold().unwrap(), b"hello world").unwrap();
     append(None, Body::InputUser(InputBody { message }));
-    let args = blobs.put("a".repeat(500).as_bytes()).unwrap();
+    let args = blobs
+        .put(&blobs.hold().unwrap(), "a".repeat(500).as_bytes())
+        .unwrap();
     append(
         Some("call_1"),
         Body::CallProposed(CallProposed {
@@ -63,7 +65,9 @@ fn build() -> (TempDir, JsonlStore, Fence) {
             args,
         }),
     );
-    let output = blobs.put(&[0xff, 0xfe, 0x00]).unwrap();
+    let output = blobs
+        .put(&blobs.hold().unwrap(), &[0xff, 0xfe, 0x00])
+        .unwrap();
     append(
         Some("call_1"),
         Body::CallResult(CallResult {
@@ -72,7 +76,9 @@ fn build() -> (TempDir, JsonlStore, Fence) {
             retention: Retention::Pinned,
         }),
     );
-    let response = blobs.put(b"the api key is hunter2").unwrap();
+    let response = blobs
+        .put(&blobs.hold().unwrap(), b"the api key is hunter2")
+        .unwrap();
     append(
         None,
         Body::ModelResponse(ModelResponse {
@@ -254,7 +260,7 @@ fn show_inline_blobs_trusts_redacted_events_over_the_blob_store() {
     // A crash between the `redacted` line and the blob's deletion leaves the bytes.
     let (dir, store, fence) = build();
     let blobs = LocalBlobStore::new(dir.path());
-    let message = blobs.put(b"still on disk").unwrap();
+    let message = blobs.put(&blobs.hold().unwrap(), b"still on disk").unwrap();
     store
         .append(
             &conv(),

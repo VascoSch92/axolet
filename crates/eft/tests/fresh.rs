@@ -2097,9 +2097,8 @@ impl World {
     /// environment that were made from it, each with that text too.
     fn made_from(&self, c: &str, text: &str) -> [ArtifactRef; 2] {
         let (id, log) = (ConversationId(c.into()), JsonlStore::new(&self.store));
-        let message = LocalBlobStore::new(&self.store)
-            .put(text.as_bytes())
-            .unwrap();
+        let blobs = LocalBlobStore::new(&self.store);
+        let message = blobs.put(&blobs.hold().unwrap(), text.as_bytes()).unwrap();
         let fence = log.acquire(&id).unwrap();
         for body in [
             Body::ConversationStarted(ConversationStarted {

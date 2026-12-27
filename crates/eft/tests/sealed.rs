@@ -210,7 +210,7 @@ impl World {
             JsonlStore::new(&self.store),
         );
         let blobs = LocalBlobStore::new(&self.store);
-        let blob = |text: &str| blobs.put(text.as_bytes()).unwrap();
+        let blob = |text: &str| blobs.put(&blobs.hold().unwrap(), text.as_bytes()).unwrap();
         let started = ConversationStarted {
             workspace: "/w".into(),
             snapshot: (text == "snapshot").then(|| Snapshot {

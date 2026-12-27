@@ -830,13 +830,15 @@ impl Runs {
             workspace: workspace.dir().into(),
             snapshot: None,
         }))?;
+        let hold = shared.blobs.hold()?;
         append(Body::RunStarted(RunStarted {
             task: task.digest.clone(),
             environment: environment.digest.clone(),
-            plan: shared.blobs.put(&plan.json())?,
+            plan: shared.blobs.put(&hold, &plan.json())?,
             commit: shared.config.commit.clone(),
             allow: self.recipe.allow,
         }))?;
+        drop(hold);
 
         let time = Duration::from_secs(plan.limits.seconds.get().into());
         let gateway = Gateway::new(

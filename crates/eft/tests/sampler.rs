@@ -195,9 +195,8 @@ impl World {
     /// The same, in which you said `text`.
     fn said(&mut self, c: &str, window: Window, commit: Option<Commit>, text: &str) -> ArtifactRef {
         let (id, log) = (ConversationId(c.into()), JsonlStore::new(&self.store));
-        let message = LocalBlobStore::new(&self.store)
-            .put(text.as_bytes())
-            .unwrap();
+        let blobs = LocalBlobStore::new(&self.store);
+        let message = blobs.put(&blobs.hold().unwrap(), text.as_bytes()).unwrap();
         let started = ConversationStarted {
             workspace: format!("/w/{text}"),
             snapshot: commit.is_some().then(|| Snapshot {
