@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "gate.run.started",
+  "description": "One run of a comparison begins, in the gate's record. case counts through all conversations of the window, repeat is which time it is, and run is the id of its log in runs/logs. Without a gate.run for it, eft was stopped meanwhile.",
+  "$ref": "envelope.json",
+  "required": ["kind", "cand", "body"],
+  "properties": {
+    "kind": { "const": "gate.run.started" },
+    "body": {
+      "type": "object",
+      "required": ["case", "repeat", "side", "run"],
+      "properties": {
+        "case": { "type": "integer", "minimum": 0 },
+        "repeat": { "type": "integer", "minimum": 0 },
+        "side": { "enum": ["main", "candidate"] },
+        "run": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

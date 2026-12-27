@@ -348,7 +348,9 @@ impl World {
         });
         let mut notes = self.notes.lock().unwrap();
         notes.clear();
-        let trained = harness::train(&source, Box::new(Own), false, &mut |note| notes.push(note));
+        let mut tell = |note| notes.push(note);
+        let gate = Arc::new(|words| panic!("{words}"));
+        let trained = harness::train(&source, Box::new(Own), false, &mut tell, gate);
         drop(std::net::TcpStream::connect(("127.0.0.1", port)));
         (trained, model.join().unwrap())
     }
@@ -727,7 +729,14 @@ fn a_search_that_writes_a_tool_is_told_that_it_passed_and_you_are_asked() {
 fn the_calls_of_the_model_stop_at_the_budget() {
     let w = World::with(&format!("{RECIPE}{}", TRAINS.replace("60", "3")));
     // One that can't be reached is not a search that found nothing.
-    let e = harness::train(&w.source(), Box::new(Own), true, &mut |_| {}).unwrap_err();
+    let e = harness::train(
+        &w.source(),
+        Box::new(Own),
+        true,
+        &mut |_| {},
+        Arc::new(|_| {}),
+    )
+    .unwrap_err();
     assert!(matches!(e, Error::Unanswered(_)), "{e}");
     let (trained, asked) = w.train(|_, _| json!({"do": "attempts"}));
     let trained = trained.unwrap();
@@ -757,7 +766,13 @@ fn the_calls_of_the_model_stop_at_the_budget() {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn nothing_is_trained_where_a_build_has_no_sandbox() {
     let tmp = tempfile::tempdir().unwrap();
-    let trained = harness::train(tmp.path(), Box::new(Own), false, &mut |_| {});
+    let trained = harness::train(
+        tmp.path(),
+        Box::new(Own),
+        false,
+        &mut |_| {},
+        Arc::new(|_| {}),
+    );
     assert!(matches!(trained, Err(Error::Unconfined)));
 }
 

@@ -1,16 +1,20 @@
 //! `eft cand`, `eft rollback` and `eft bump`: the changes that wait for the
 //! gate, the version of the agent that runs, and what a new eft ships.
 
-use std::io::{IsTerminal, Write, stdin, stdout};
+use std::io::{IsTerminal, Write, stderr, stdin, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use event_log::Integrity;
+use gateway::Secrets;
+use harness::{Error, FileSecrets};
 use types::{CandId, CandState};
 use versions::{Ledger, Versions};
 
 use crate::exit_codes;
+use crate::text::clean;
 
 #[derive(Args)]
 #[command(after_help = concat!(
@@ -123,6 +127,25 @@ fn open() -> Result<(PathBuf, Versions), String> {
     Ok((source, versions))
 }
 
+/// Shows how the gate's fresh runs go, on a terminal alone. The words have some
+/// of what is held back, and what the agent runs has no terminal unless it makes
+/// one.
+pub(crate) fn of_gate(words: String) {
+    if stderr().is_terminal() {
+        eprintln!("{}", clean(&words));
+    }
+}
+
+/// Why it failed, without what is held back unless a terminal shows it.
+pub(crate) fn why(e: Error) -> String {
+    match e {
+        Error::Gate(_) if !stderr().is_terminal() => "the gate failed. The reason can name a \
+             conversation that is held back, so it is shown on a terminal only"
+            .into(),
+        e => e.to_string(),
+    }
+}
+
 pub(crate) fn done(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -171,7 +194,13 @@ fn cand(command: Cand) -> Result<(), String> {
             for name in harness::unmatched_params(&source).unwrap_or_default() {
                 eprintln!("eft: train.toml: [params] names `{name}`, and main has no such plugin");
             }
-            let tag = harness::submit(&source, &CandId(id.clone())).map_err(|e| e.to_string())?;
+            let secrets = || {
+                let path = harness::default_secrets();
+                let path = path.ok_or_else(|| Error::Secrets("HOME is not set".into()))?;
+                Ok(Arc::new(FileSecrets::open(&path)?) as Arc<dyn Secrets>)
+            };
+            let tag = harness::submit(&source, &CandId(id.clone()), &secrets, &mut of_gate);
+            let tag = tag.map_err(why)?;
             landed(&versions, &ledger, &id, &tag)?;
         }
         Cand::Review { id } => {

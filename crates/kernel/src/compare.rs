@@ -8,7 +8,7 @@
 
 use std::num::NonZeroU32;
 
-use types::RunEnd;
+use types::{Missing, Paired, RunEnd, Side};
 
 use crate::{Failure, Measured, Rule, broken};
 
@@ -16,43 +16,13 @@ use crate::{Failure, Measured, Rule, broken};
 /// nothing by then, so another try is no second chance.
 const SETUPS: u32 = 3;
 
-/// The two versions that are compared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Main,
-    Candidate,
-}
-
-/// One run of a comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Paired {
-    /// Its case, counted through all families.
-    pub case: usize,
-    pub repeat: u32,
-    pub side: Side,
-}
-
 /// What a run showed of its version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub passed: bool,
-    /// In and out.
-    pub tokens: u64,
-}
-
-/// Why a run showed nothing of its version. It is no failed task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Missing {
-    /// It did not run yet.
-    NotRun,
-    /// Its workspace could not be set up. The agent did nothing.
-    Setup,
-    /// The model's provider gave no reply that could be used.
-    Outage,
-    /// What checks the task gave no answer.
-    Ungraded,
-    /// The tokens of the decision were spent.
-    Tokens,
+    /// In and out. `None` if the model answered and its server did not say how
+    /// many that took.
+    pub tokens: Option<u64>,
 }
 
 /// Whether a model call that gave no reply failed for the provider's sake: so
@@ -68,7 +38,7 @@ pub fn shown(
     end: RunEnd,
     outage: bool,
     passed: Option<bool>,
-    tokens: u64,
+    tokens: Option<u64>,
 ) -> Result<Shown, Missing> {
     match end {
         RunEnd::SetupFailed => Err(Missing::Setup),
@@ -81,14 +51,6 @@ pub fn shown(
             None => Err(Missing::Ungraded),
         },
     }
-}
-
-/// What one decision may spend.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunLimits {
-    pub runs: u64,
-    /// In and out, of both versions.
-    pub tokens: u64,
 }
 
 /// The cases of one family.
@@ -104,12 +66,10 @@ pub struct FamilyCases {
 /// Why a comparison does not begin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unfit {
-    /// It has no case, and would show nothing.
+    /// It has no case to run: it would show nothing, also with a replay.
     NoCase,
     /// A replay was not measured as often as each case is run.
     Replayed,
-    /// It takes more runs than one decision may.
-    TooMany { runs: u64, max: u64 },
 }
 
 /// The runs of one decision. It says which is next, and takes what that one
@@ -136,39 +96,35 @@ pub enum Compared {
         /// The families that the candidate fixed, by their places.
         fixed: Vec<usize>,
         broken: Vec<usize>,
-        /// The tokens of `main` and of the candidate.
+        /// The tokens of `main` and of the candidate. It is 0 if those of one
+        /// run are not known.
         tokens: [u64; 2],
     },
     Incomplete(Missing),
 }
 
 impl Comparison {
-    /// Of `families`, each case `repeats` times with each version. The runs
-    /// are counted here, before the first.
+    /// Of `families`, each case `repeats` times with each version. All runs
+    /// together may take `max_tokens`, in and out.
     pub fn new(
         families: Vec<FamilyCases>,
         repeats: NonZeroU32,
-        limits: RunLimits,
+        max_tokens: u64,
     ) -> Result<Comparison, Unfit> {
         let repeats = repeats.get();
         let mut replays = families.iter().map(|f| f.replayed.len());
         if !replays.all(|n| n == 0 || n == repeats as usize) {
             return Err(Unfit::Replayed);
         }
-        if families.iter().all(|f| *f == FamilyCases::default()) {
-            return Err(Unfit::NoCase);
-        }
         let cases: usize = families.iter().map(|f| f.fresh).sum();
-        let runs = (cases as u64).saturating_mul(2 * u64::from(repeats));
-        if runs > limits.runs {
-            let max = limits.runs;
-            return Err(Unfit::TooMany { runs, max });
+        if cases == 0 {
+            return Err(Unfit::NoCase);
         }
         Ok(Comparison {
             families,
             cases,
             repeats,
-            max_tokens: limits.tokens,
+            max_tokens,
             shown: Vec::new(),
             setups: 0,
             ended: None,
@@ -201,7 +157,7 @@ impl Comparison {
 
     /// The tokens of all runs so far.
     fn tokens(&self) -> u64 {
-        let tokens = self.shown.iter().map(|shown| shown.tokens);
+        let tokens = self.shown.iter().filter_map(|shown| shown.tokens);
         tokens.fold(0, u64::saturating_add)
     }
 
@@ -230,7 +186,7 @@ impl Comparison {
         if self.shown.len() < self.cases * self.repeats as usize * 2 {
             return Compared::Incomplete(match self.tokens() >= self.max_tokens {
                 true => Missing::Tokens,
-                false => Missing::NotRun,
+                false => Missing::Stopped,
             });
         }
         let of = |case: usize, repeat: usize| {
@@ -242,15 +198,16 @@ impl Comparison {
             }
         };
         let (mut fixes, mut breaks) = (Vec::new(), Vec::new());
-        let (mut tokens, mut from) = ([0u64; 2], 0);
+        let (mut tokens, mut from) = ([Some(0u64); 2], 0);
         for (family, FamilyCases { fresh, replayed }) in self.families.iter().enumerate() {
             let mut cases = Vec::new();
             for case in from..from + fresh {
                 let mut measured = Vec::new();
                 for repeat in 0..self.repeats as usize {
                     let [before, after] = of(case, repeat);
-                    tokens[0] = tokens[0].saturating_add(before.tokens);
-                    tokens[1] = tokens[1].saturating_add(after.tokens);
+                    for (sum, run) in tokens.iter_mut().zip([before, after]) {
+                        *sum = sum.zip(run.tokens).map(|(a, b)| a.saturating_add(b));
+                    }
                     measured.push(Measured {
                         before: before.passed,
                         after: after.passed,
@@ -272,7 +229,7 @@ impl Comparison {
         Compared::Complete {
             fixed: fixes,
             broken: breaks,
-            tokens,
+            tokens: tokens.map(Option::unwrap_or_default),
         }
     }
 }
@@ -301,9 +258,11 @@ pub fn family_fixed(cases: &[Vec<Measured>]) -> bool {
 pub struct CostCap(pub u32);
 
 impl CostCap {
+    /// Never if one of the two has no tokens: then the model's server did not
+    /// say what each run took, or the model answered in none.
     pub fn holds(self, [main, candidate]: [u64; 2]) -> bool {
         let most = u128::from(main) * (100 + u128::from(self.0));
-        u128::from(candidate) * 100 <= most
+        candidate > 0 && u128::from(candidate) * 100 <= most
     }
 }
 

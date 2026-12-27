@@ -2,13 +2,14 @@
 //! `train.toml` names.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::Args;
 use harness::{Error, FileSecrets, Trained};
 use types::CandState;
 use versions::{Rejected, Versions};
 
-use crate::cand_cli::{done, landed, listed};
+use crate::cand_cli::{done, landed, listed, of_gate, why};
 use crate::text::clean;
 
 #[derive(Args)]
@@ -31,16 +32,23 @@ fn train(args: TrainArgs) -> Result<(), String> {
     let path = harness::default_secrets().ok_or("HOME is not set")?;
     let secrets = FileSecrets::open(&path).map_err(|e| e.to_string())?;
     let mut tell = |note: String| eprintln!("{}", clean(&note));
-    let trained = harness::train(&source, Box::new(secrets), args.unconfined, &mut tell);
+    let gate = Arc::new(of_gate);
+    let trained = harness::train(&source, Box::new(secrets), args.unconfined, &mut tell, gate);
     let trained = trained.map_err(|e| match e {
         Error::Unconfined => format!("{e}; --unconfined builds it without one"),
-        e => e.to_string(),
+        e => why(e),
     });
     match trained? {
+        Trained::Waits { has, needs } if has >= needs => println!(
+            "Nothing is trained yet: the gate has the conversations it needs, and not their \
+             cases. They have to be made, or made again after a change, and one conversation at \
+             least has to give one. The next `eft train` goes on. On a terminal it says more."
+        ),
         Trained::Waits { has, needs } => println!(
             "Nothing is trained yet: the gate has {has} of the {needs} conversations it needs. \
-             A conversation counts if you were asked about a call in it, and the newest are \
-             set aside first, for the test."
+             A conversation counts if you were asked about a call in it, or with `fresh` in \
+             gate.evidence if a case was made of it. The newest are set aside first, for the \
+             test."
         ),
         Trained::NoFailure => println!(
             "There is nothing to learn: in no conversation that it may learn from does the \
@@ -71,7 +79,7 @@ fn train(args: TrainArgs) -> Result<(), String> {
                 }
             }
             if let Some(crash) = crash {
-                return Err(crash.to_string());
+                return Err(why(crash));
             }
         }
     }

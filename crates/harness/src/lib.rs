@@ -63,6 +63,8 @@
 //! [`Harness::version`] names exactly what runs; a source that is not a
 //! git repo is refused.
 
+#[cfg(unix)]
+mod compare;
 mod contents;
 mod conversation;
 #[cfg(unix)]
@@ -96,8 +98,8 @@ pub use fresh::{
 };
 pub use gateway::Pipe;
 pub use harness::{
-    ASK_MS, ConversationSpec, Harness, agent_store, answer, bump, default_source, delete, ledger,
-    review, submit, unmatched_params, windows,
+    ASK_MS, ConversationSpec, Harness, Vault, agent_store, answer, bump, default_source, delete,
+    ledger, review, submit, unmatched_params, windows,
 };
 #[cfg(unix)]
 pub use index::{Index, Sampler};
@@ -105,11 +107,11 @@ pub use kernel::{Exclusion, Grade};
 pub use makers::Makers;
 pub use mcp::mcp_tools;
 #[cfg(unix)]
-pub use sealed::{Cases, gate_cases};
+pub use sealed::{Cases, MAKING, gate_cases};
 #[cfg(unix)]
 pub use secrets::{FileSecrets, default_secrets};
 pub use skills::{Skill, skills};
-pub use trainer::{Trained, Tried, train};
+pub use trainer::{Tell, Trained, Tried, train};
 
 #[derive(Debug)]
 pub enum Error {
@@ -157,6 +159,9 @@ pub enum Error {
     GateBusy,
     /// The gate of training can't read a conversation of the store.
     GateUnread,
+    /// The gate's cases or fresh runs failed. The words can have some of what is
+    /// held back: they are for the owner alone, and not to be stored.
+    Gate(Box<Error>),
     Log(event_log::Error),
     Loop(agent_loop::Error),
     Gateway(gateway::GatewayError),
@@ -232,6 +237,7 @@ impl fmt::Display for Error {
             Error::Ledger(why) => write!(f, "the ledger: {why}"),
             Error::GateBusy => write!(f, "{}", train::Error::Busy),
             Error::GateUnread => write!(f, "{}", train::Error::Unread),
+            Error::Gate(e) => write!(f, "{e}"),
             Error::Log(e) => write!(f, "log: {e}"),
             Error::Loop(e) => write!(f, "the loop: {e}"),
             Error::Gateway(e) => write!(f, "the gateway: {e}"),
@@ -257,11 +263,23 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Plugin(_, e) => Some(e),
+            Error::Gate(e) => Some(e),
             Error::Log(e) => Some(e),
             Error::Loop(e) => Some(e),
             Error::Gateway(e) => Some(e),
             Error::Workspace(_, e) => Some(e),
             _ => None,
+        }
+    }
+}
+
+impl Error {
+    /// The same, said of what is held back. The two that never tell any of it
+    /// stay as they are.
+    pub(crate) fn of_gate(self) -> Error {
+        match self {
+            e @ (Error::GateBusy | Error::GateUnread) => e,
+            e => Error::Gate(Box::new(e)),
         }
     }
 }

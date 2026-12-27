@@ -26,8 +26,8 @@ pub use budget::{Budget, Next, Vetoes, keep_going};
 pub use call::State;
 pub use cand::{CandStep, cand_next, tells_why};
 pub use compare::{
-    Compared, Comparison, CostCap, FamilyCases, Missing, Paired, RunLimits, Shown, Side, Unfit,
-    family_broken, family_fixed, outage, shown,
+    Compared, Comparison, CostCap, FamilyCases, Shown, Unfit, family_broken, family_fixed, outage,
+    shown,
 };
 pub use decide::{admits, counts_as, decide, meet};
 pub use fresh::{
