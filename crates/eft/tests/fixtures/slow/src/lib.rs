@@ -1,1 +1,1 @@
-//! A plugin that is never built: see `build.rs`.
+//! A plugin that is not built to its end: see `build.rs`.

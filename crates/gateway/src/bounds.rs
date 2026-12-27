@@ -243,7 +243,10 @@ mod tests {
         run(sh, "the test", dir, bounds)
     }
 
-    /// Whether `script`, which goes on for ever, is stopped at once for
+    // What writes here ends by itself, if late: without the bound that is
+    // tested it does not fill your disk.
+
+    /// Whether `script`, which goes on for long, is stopped at once for
     /// `why`, and nothing of it goes on.
     fn stopped(script: &str, bounds: &Bounds, why: &str) -> String {
         let tmp = tempfile::tempdir().unwrap();
@@ -259,7 +262,7 @@ mod tests {
     }
 
     /// Starts a program that writes on and on, and does not wait for it.
-    const BEATS: &str = "while :; do echo >> beats; sleep 0.05; done & ";
+    const BEATS: &str = "(for i in $(seq 1000); do echo >> beats; sleep 0.05; done) & ";
 
     /// Nothing writes in `dir` any more.
     fn still(dir: &Path) {
@@ -276,7 +279,7 @@ mod tests {
             ..BOUNDS
         };
         let e = stopped(
-            "echo so far >&2; sleep 1000",
+            "echo so far >&2; sleep 60",
             &bounds,
             "ran longer than 1 seconds",
         );
@@ -285,14 +288,16 @@ mod tests {
 
     #[test]
     fn what_writes_too_much_is_stopped() {
-        let many = "mkdir d; i=0; while :; do i=$((i+1)); \
+        let many = "mkdir d; for i in $(seq 1000); do \
                     dd if=/dev/zero of=d/$i bs=100000 count=1 2>/dev/null; done";
         stopped(many, &BOUNDS, "wrote more than 10 MB");
         // One file does not get larger than the bound, whenever eft looks.
-        let one = "dd if=/dev/zero of=one bs=1000000 2>/dev/null; \
-                   test $(wc -c < one) -le 10485760 || echo larger >&2";
-        let e = stopped(one, &BOUNDS, "wrote more than 10 MB");
-        assert!(!e.contains("larger"), "{e}");
+        let tmp = tempfile::tempdir().unwrap();
+        let one = "dd if=/dev/zero of=one bs=1000000 count=100 2>/dev/null";
+        let e = sh(one, tmp.path(), &BOUNDS).unwrap_err();
+        assert!(e.contains("wrote more than 10 MB"), "{e}");
+        let one = tmp.path().join("one").metadata().unwrap();
+        assert_eq!(one.len(), 10 << 20);
     }
 
     #[test]
@@ -302,7 +307,7 @@ mod tests {
             ..BOUNDS
         };
         let why = "left less than 1073741824 GB free on the disk";
-        stopped("sleep 1000", &bounds, why);
+        stopped("sleep 60", &bounds, why);
     }
 
     /// The last of what it says is kept, and no more.
@@ -312,7 +317,11 @@ mod tests {
             time: Duration::from_secs(1),
             ..BOUNDS
         };
-        let e = stopped("yes >&2", &bounds, "ran longer than 1 seconds");
+        let e = stopped(
+            "yes | head -c 2000000000 >&2",
+            &bounds,
+            "ran longer than 1 seconds",
+        );
         assert!(e.len() > 900 && e.len() < 1100, "{}", e.len());
         let tmp = tempfile::tempdir().unwrap();
         let e = sh(

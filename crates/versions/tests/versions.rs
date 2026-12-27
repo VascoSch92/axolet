@@ -933,7 +933,7 @@ fn a_build_that_takes_too_much_is_stopped() {
     };
     versions.bounds.size = 200 << 20;
     let writes = "let out = std::env::var(\"OUT_DIR\").unwrap();\n    \
-                  for n in 0.. { std::fs::write(format!(\"{out}/{n}\"), [1; 1 << 20]).unwrap(); }";
+                  for n in 0..400 { std::fs::write(format!(\"{out}/{n}\"), [1; 1 << 20]).unwrap(); }";
     let e = build(&versions, writes).to_string();
     assert!(
         e.contains("the build wrote more than 200 MB and was stopped"),
@@ -941,7 +941,11 @@ fn a_build_that_takes_too_much_is_stopped() {
     );
     assert_eq!(files(&kept), []);
     versions.bounds.time = Duration::from_secs(5);
-    let e = build(&versions, "loop { std::thread::park() }").to_string();
+    let e = build(
+        &versions,
+        "std::thread::sleep(std::time::Duration::from_secs(60));",
+    )
+    .to_string();
     assert!(
         e.contains("the build ran longer than 5 seconds and was stopped"),
         "{e}"
@@ -949,7 +953,7 @@ fn a_build_that_takes_too_much_is_stopped() {
     assert_eq!(files(&kept), []);
     versions.bounds = bounds;
     let leaves = "use std::process::*;\n    let null = Stdio::null;\n    \
-                  Command::new(\"/bin/sleep\").arg(\"1000\").stdin(null()).stdout(null())\n        \
+                  Command::new(\"/bin/sleep\").arg(\"60\").stdin(null()).stdout(null())\n        \
                   .stderr(null()).spawn().unwrap();";
     let e = build(&versions, leaves);
     assert!(matches!(&e, Error::Plugin(..)), "{e}");
