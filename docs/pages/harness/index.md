@@ -10,13 +10,13 @@ and when it stops. eft splits that in two:
 
 <div class="screen"><pre><code>           plugin         plugin         plugin        plugins         plugin
         ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐
- <i class="gill">you</i> ──▶│ context  │─▶ │  model   │─▶ │   tool   │─▶ │ policies │─▶ │   tool   │
+ <i class="you">you</i> ──▶│ context  │─▶ │  model   │─▶ │   tool   │─▶ │ policies │─▶ │   tool   │
         │  built   │   │ replies  │   │ declares │   │   vote   │   │   runs   │
         └──────────┘   └──────────┘   └──────────┘   └──────────┘   └──────────┘
               ▲                                                           │
               └───────────────── again, until it answers ─────────────────┘
- <i class="skin">───────────────────────────────────────────────────────────────────────────────</i>
- <i class="skin">the core</i>   the order · the decision · the budget · the log</code></pre></div>
+ <i class="line">───────────────────────────────────────────────────────────────────────────────</i>
+ <i class="core">the core</i>   the order · the decision · the budget · the log</code></pre></div>
 
 ## Two rules
 

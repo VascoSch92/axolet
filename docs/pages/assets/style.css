@@ -1,29 +1,140 @@
-/* The two pinks are those of the axolotl in the terminal. */
+/* The colours of the TUI, crates/tui/src/draw.rs, and the two pinks of its
+   axolotl. A light page has them darker, so that they can be read. */
+:root {
+  --eft-gill: #d65480;
+  --eft-lid: #e288a4;
+  --eft-skin: #fab2c8;
+}
+
+[data-md-color-scheme="default"] {
+  --eft-you: #8f35a8;
+  --eft-answer: #1a63a8;
+  --eft-code: #0b6b78;
+  --eft-math: #3f7321;
+  --eft-ask: #8a5a00;
+  --eft-error: #b83232;
+  --eft-dim: #6a6a6a;
+  --eft-border: #d4d4d4;
+  --eft-text: #242424;
+  --eft-page: #fff;
+  --eft-box: #f6f6f6;
+}
+
+[data-md-color-scheme="slate"],
+[data-md-color-scheme="default"] .screen {
+  --eft-you: #c678dd;
+  --eft-answer: #61afef;
+  --eft-code: #56b6c2;
+  --eft-math: #98c379;
+  --eft-ask: #e5c07b;
+  --eft-error: #e87070;
+  --eft-dim: #8a8a8a;
+  --eft-border: #3e3e3e;
+  --eft-text: #dcdcdc;
+  --eft-page: #181818;
+  --eft-box: #1f1f1f;
+}
+
+[data-md-color-scheme="default"],
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: var(--eft-page);
+  --md-default-fg-color: var(--eft-text);
+  --md-default-fg-color--light: var(--eft-dim);
+  --md-default-fg-color--lightest: var(--eft-border);
+  --md-typeset-color: var(--eft-text);
+  --md-typeset-table-color: var(--eft-border);
+  --md-admonition-fg-color: var(--eft-text);
+  --md-admonition-bg-color: var(--eft-page);
+
+  --md-footer-bg-color: var(--eft-page);
+  --md-footer-bg-color--dark: var(--eft-page);
+  --md-footer-fg-color: var(--eft-text);
+  --md-footer-fg-color--light: var(--eft-dim);
+  --md-footer-fg-color--lighter: var(--eft-dim);
+
+  --md-code-bg-color: var(--eft-box);
+  --md-code-bg-color--light: var(--eft-box);
+  --md-code-bg-color--lighter: var(--eft-box);
+  --md-code-fg-color: var(--eft-text);
+  --md-code-hl-keyword-color: var(--eft-you);
+  --md-code-hl-function-color: var(--eft-answer);
+  --md-code-hl-name-color: var(--eft-text);
+  --md-code-hl-string-color: var(--eft-math);
+  --md-code-hl-number-color: var(--eft-ask);
+  --md-code-hl-constant-color: var(--eft-ask);
+  --md-code-hl-special-color: var(--eft-code);
+  --md-code-hl-variable-color: var(--eft-code);
+  --md-code-hl-operator-color: var(--eft-dim);
+  --md-code-hl-punctuation-color: var(--eft-dim);
+  --md-code-hl-comment-color: var(--eft-dim);
+  --md-code-hl-generic-color: var(--eft-dim);
+}
+
 [data-md-color-primary="custom"] {
-  --md-primary-fg-color: #fff;
-  --md-primary-bg-color: #1c1a20;
-  --md-primary-bg-color--light: #1c1a2099;
-  --md-typeset-a-color: #b83a66;
+  --md-primary-fg-color: var(--eft-page);
+  --md-primary-bg-color: var(--eft-text);
+  --md-primary-bg-color--light: var(--eft-dim);
+  --md-typeset-a-color: var(--eft-you);
 }
 
 [data-md-color-accent="custom"] {
-  --md-accent-fg-color: #d65480;
+  --md-accent-fg-color: var(--eft-gill);
   --md-accent-fg-color--transparent: #d654801a;
 }
 
-[data-md-color-scheme="slate"] {
-  --md-hue: 265;
-  --md-default-bg-color: #16141a;
-  --md-code-bg-color: #1f1c24;
-  --md-primary-fg-color: #16141a;
-  --md-primary-bg-color: #ece9f0;
-  --md-primary-bg-color--light: #ece9f099;
-  --md-typeset-a-color: #fab2c8;
+[data-md-color-scheme="slate"][data-md-color-accent="custom"] {
+  --md-accent-fg-color: var(--eft-lid);
 }
 
-[data-md-color-scheme="slate"][data-md-color-accent="custom"] {
-  --md-accent-fg-color: #e288a4;
+.md-search__button,
+.md-search__button::after {
+  color: var(--eft-dim);
+  background: var(--eft-box);
 }
+
+.md-search__button { border: 1px solid var(--eft-border); }
+
+.md-footer { border-top: 1px solid var(--eft-border); }
+
+/* A title is bold, as in the TUI. */
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  color: var(--eft-text);
+  font-weight: 700;
+}
+
+.md-typeset h1 { font-size: 1.6em; }
+.md-typeset h2 { font-size: 1.25em; }
+
+/* Code in a text has its colour, and a block of it has a border, as a box. */
+.md-typeset :not(pre, a) > code { color: var(--eft-code); }
+
+.md-typeset pre > code {
+  border: 1px solid var(--eft-border);
+  border-radius: 0.2rem;
+}
+
+/* The page you are on has the mark and the colour of what is chosen. */
+.md-tabs__item--active .md-tabs__link { color: var(--eft-you); }
+
+.md-nav--primary .md-nav__link--active { position: relative; }
+
+@media screen and (min-width: 76.25em) {
+  .md-nav--primary .md-nav__link--active:not(.md-nav__container)::before {
+    position: absolute;
+    left: -0.6rem;
+    content: "▌";
+  }
+}
+
+/* What is good to know is blue, and what asks for care is yellow. */
+.md-typeset .admonition.note { border-color: var(--eft-answer); }
+.md-typeset .admonition.warning { border-color: var(--eft-ask); }
+.md-typeset .admonition { box-shadow: none; }
+.md-typeset .admonition > .admonition-title { background-color: transparent; }
+.md-typeset .note > .admonition-title::before { background-color: var(--eft-answer); }
+.md-typeset .warning > .admonition-title::before { background-color: var(--eft-ask); }
 
 .md-header,
 .md-header--shadow {
@@ -40,14 +151,17 @@
 /* The button to copy would hide [⚙]. */
 .screen .md-code__nav { display: none; }
 .screen i { font-style: normal; }
-.screen .gill { color: #d65480; }
-.screen .lid { color: #e288a4; }
-.screen .skin { color: #fab2c8; }
+.screen .gill { color: var(--eft-gill); }
+.screen .lid { color: var(--eft-lid); }
+.screen .skin { color: var(--eft-skin); }
+.screen .you { color: var(--eft-you); }
+.screen .core { color: var(--eft-answer); }
+.screen .line { color: var(--eft-dim); }
 
 /* A light page keeps the screen dark, as a terminal. */
 [data-md-color-scheme="default"] .screen pre > code {
-  color: #ece9f0;
-  background: #16141a;
+  color: var(--eft-text);
+  background: var(--eft-page);
 }
 
 /* Only the top of its face is seen, as in the terminal: it looks over the
@@ -58,7 +172,7 @@
   width: 7rem;
   margin: 0.5rem 0 1.5rem;
   padding: 0 1rem;
-  border-bottom: 1px solid var(--md-default-fg-color--light);
+  border-bottom: 1px solid var(--eft-dim);
 }
 
 .md-header__button.md-logo {
