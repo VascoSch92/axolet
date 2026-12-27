@@ -410,6 +410,13 @@ fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
             100_000 - 16_383 - 16_383
         )
     );
+
+    // Changed on disk, even where it is cut, it is no output of the shell.
+    let changed = out.replacen('b', "x", 1);
+    std::fs::write(blobs.path(&put(&out).blob).unwrap(), changed).unwrap();
+    let messages = build(&host, n, 64_000).unwrap();
+    let text = messages[3]["content"].as_str().unwrap();
+    assert_eq!(text, "[This text is no longer in the log.]");
 }
 
 #[test]
