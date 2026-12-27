@@ -334,6 +334,17 @@ mod tests {
     }
 
     #[test]
+    fn what_fails_says_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (script, why) in [
+            ("echo no >&2; exit 1", "no"),
+            ("exit 3", "the test: exit status: 3"),
+        ] {
+            assert_eq!(sh(script, tmp.path(), &BOUNDS), Err(why.into()));
+        }
+    }
+
+    #[test]
     fn what_is_left_running_is_ended() {
         let tmp = tempfile::tempdir().unwrap();
         let start = Instant::now();
