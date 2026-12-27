@@ -149,3 +149,28 @@ and on Linux Podman too:
 ```sh
 cargo test --workspace --tests -- --ignored
 ```
+
+### The whole path
+
+One test takes a recorded conversation all the way: to tasks, a candidate that
+the gate rejects, one that lands with its tag, and a rollback. It does so with
+two generators of tasks. It runs the real binary with a home of its own, a
+scripted model and no key, and needs no Docker. It takes about three minutes:
+
+```sh
+plugins/build.sh
+cargo test -p eft --test path -- --ignored
+```
+
+What it checks you can look up in your own store, `~/.eft/store`, too.
+`eft cand gate` says what the gate decided. Which versions that was made with is
+in files of JSON:
+
+- `gate/log/` has a line `gate.query` for each decision, with the commits of the
+  candidate and of `main`, and a line `gate.opened` with the digests of the task,
+  the environment and the verifier of each case. Each `gate.run.started` names a
+  run, whose log is in `runs/logs/<run>/`.
+- `registry/blobs/sha256/ab/cd/abcd…` is the manifest of the artifact
+  `sha256:abcd…`: the plugin that made it with the hash of its build, its
+  settings, and the artifacts that it was made from, down to the conversation.
+- `git show <commit>` in `~/.eft/source` shows the version.
