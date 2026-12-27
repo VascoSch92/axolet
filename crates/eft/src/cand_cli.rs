@@ -7,14 +7,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use event_log::Integrity;
+use event_log::{GATE, Integrity, JsonlStore, LogStore};
 use gateway::Secrets;
 use harness::{Error, FileSecrets};
-use types::{CandId, CandState};
+use types::{
+    Body, CandId, CandState, ConversationId, Event, GateCases, GateQuery, GateTokens, NoCase,
+};
 use versions::{Ledger, Versions};
 
 use crate::exit_codes;
-use crate::text::clean;
+use crate::text::{clean, clean_line};
 
 #[derive(Args)]
 #[command(after_help = concat!(
@@ -29,9 +31,9 @@ use crate::text::clean;
     "again. What happens to a candidate is written to the ledger, in the store:\n",
     "`show` reads it.\n\n",
     "With a train.toml on main, a candidate must also do better on conversations\n",
-    "that are held back. If not, all it says is `rejected`. What was measured is\n",
-    "in the store, in gate/log. A candidate that is deferred waits for more\n",
-    "conversations: submit it again.\n\n",
+    "that are held back. If not, all it says is `rejected`. `gate` shows you what\n",
+    "was measured. A candidate that is deferred waits for more conversations:\n",
+    "submit it again.\n\n",
     "A candidate that changes a tool or a gated plugin lands only with your yes:\n",
     "`review` shows what it changes and asks you. With no answer in a week, it\n",
     "is rejected.\n\n",
@@ -58,6 +60,18 @@ enum Cand {
         /// The candidate's id. One that landed or was removed is still shown.
         id: String,
     },
+    /// Show what the gate measured of each candidate, on a terminal only.
+    #[command(after_help = concat!(
+        "It names conversations that are held back, so it needs a terminal. A\n",
+        "comparison with `no answer yet` runs now, or was stopped and goes on with\n",
+        "the next submit. A candidate that is deferred is not shown, since nothing\n",
+        "was measured.\n\n",
+        "For each conversation that eft tried to make cases from for fresh runs, it\n",
+        "shows how many there are and why there is no other. Why a case was not\n",
+        "admitted is not kept: it is shown on the terminal while the case is tried.\n\n",
+        exit_codes!()
+    ))]
+    Gate,
     /// Show what a candidate changes, and answer whether it lands.
     Review {
         /// The id of a candidate that is asking, as `eft cand list` shows it.
@@ -250,6 +264,25 @@ fn cand(command: Cand) -> Result<(), String> {
                 println!("{}  {state:<10}  {commit}{why}", line.at);
             }
         }
+        Cand::Gate => {
+            if !stdout().is_terminal() {
+                return Err(
+                    "this needs a terminal: it names conversations that are held back".into(),
+                );
+            }
+            let store = harness::agent_store(&source).map_err(|e| e.to_string())?;
+            let (store, gate) = (JsonlStore::gate(store), ConversationId(GATE.into()));
+            // What a line has is not said: an error can end up in a file.
+            let said = |e| match e {
+                event_log::Error::Io(e) => format!("the gate's record can't be read: {e}"),
+                _ => "the gate's record has a line that this eft can't read".into(),
+            };
+            if let Integrity::Broken(at) = store.verify(&gate).map_err(said)? {
+                let why = format!("the gate's record was changed, at its line {}", at.seq);
+                return Err(why);
+            }
+            print!("{}", decided(store.read(&gate, 1, u32::MAX).map_err(said)?));
+        }
         Cand::Drop { id } => {
             let id = CandId(id);
             versions.drop_candidate(&id, &ledger).map_err(said)?;
@@ -257,6 +290,114 @@ fn cand(command: Cand) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// What the gate's record says of each candidate, and of the cases of each
+/// conversation that was held back.
+fn decided(record: Vec<Event>) -> String {
+    let (mut decisions, mut under) = (Vec::new(), None);
+    let mut cases: Vec<GateCases> = Vec::new();
+    for event in record {
+        let at = format!(
+            "{}  {}",
+            event.ts,
+            event.cand.map(|c| c.0).unwrap_or_default()
+        );
+        match event.body {
+            Body::GateStarted(_) => under = Some(format!("{at}  no answer yet")),
+            Body::GateQuery(query) => {
+                under = None;
+                decisions.extend(measured(&at, &query));
+            }
+            // The last one of a conversation holds.
+            Body::GateCases(tried) => {
+                cases.retain(|c| c.conversation != tried.conversation);
+                cases.push(tried);
+            }
+            _ => {}
+        }
+    }
+    decisions.extend(under);
+    if decisions.is_empty() && cases.is_empty() {
+        return "The gate has measured no candidate and made no case yet.\n".into();
+    }
+    let cases = cases.iter().map(of_conversation).collect();
+    let mut out = String::new();
+    for (title, lines) in [("Decisions", decisions), ("Cases", cases)] {
+        if !lines.is_empty() {
+            let lines: Vec<_> = lines.iter().map(|line| clean_line(line)).collect();
+            let gap = if out.is_empty() { "" } else { "\n" };
+            out += &format!("{gap}{title}\n{}\n", lines.join("\n"));
+        }
+    }
+    out
+}
+
+/// The lines of one decision.
+fn measured(at: &str, query: &GateQuery) -> Vec<String> {
+    let answer = if query.accepted {
+        "accepted"
+    } else {
+        "rejected"
+    };
+    if let Some(why) = query.incomplete {
+        return vec![format!("{at}  {answer}  not compared: {}", why.words())];
+    }
+    // 0 stands for a version whose tokens are not known.
+    let count = |tokens| match tokens {
+        0 => "not counted".into(),
+        n => n.to_string(),
+    };
+    let how = match query.tokens {
+        Some(GateTokens { main, candidate }) => {
+            let (main, candidate) = (count(main), count(candidate));
+            format!("tokens: main {main}, candidate {candidate}")
+        }
+        None => "by the replay alone".into(),
+    };
+    let names = |all: &[ConversationId]| match all {
+        [] => "none".into(),
+        all => all.iter().map(|c| &*c.0).collect::<Vec<_>>().join(", "),
+    };
+    vec![
+        format!("{at}  {answer}  {how}"),
+        format!("  fixed:  {}", names(&query.fixed)),
+        format!("  broken: {}", names(&query.broken)),
+    ]
+}
+
+/// How many cases a conversation gave, and why there is no other.
+fn of_conversation(tried: &GateCases) -> String {
+    let mut said = vec![match tried.cases.len() {
+        0 => "no case".into(),
+        1 => "1 case".into(),
+        n => format!("{n} cases"),
+    }];
+    let mut not_admitted = 0;
+    for left_out in &tried.left_out {
+        let plugin = left_out.plugin.as_deref().unwrap_or("?");
+        said.push(match left_out.why {
+            NoCase::NotAdmitted => {
+                not_admitted += 1;
+                continue;
+            }
+            NoCase::Gone => "the conversation can't be read".into(),
+            NoCase::Failed => format!("plugin `{plugin}` failed"),
+            NoCase::Budget => {
+                format!("plugin `{plugin}` needs more calls of the model than [budget] has")
+            }
+            NoCase::Nothing => {
+                "nothing that was made is a task with its check and an environment".into()
+            }
+        });
+    }
+    if not_admitted > 0 {
+        said.push(format!("{not_admitted} not admitted"));
+    }
+    if !tried.not_set_up.is_empty() {
+        said.push(format!("{} could not be set up", tried.not_set_up.len()));
+    }
+    format!("{}  {}", tried.conversation.0, said.join(", "))
 }
 
 /// Says that a candidate landed, and what is left to know.
@@ -317,6 +458,131 @@ pub fn rollback(args: RollbackArgs) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+
+    /// The record with these lines: kind, candidate and body.
+    fn record(lines: &[(&str, Option<&str>, Value)]) -> Vec<Event> {
+        let event = |(i, (kind, cand, body)): (usize, &(&str, Option<&str>, Value))| {
+            let mut event = json!({
+                "v": 1, "seq": i + 1, "ts": "2026-12-20T10:12:03.000Z", "conversation": "gate",
+                "kind": kind, "by": {"kernel": true}, "body": body,
+            });
+            if let Some(cand) = cand {
+                event["cand"] = json!(cand);
+            }
+            serde_json::from_value(event).unwrap()
+        };
+        lines.iter().enumerate().map(event).collect()
+    }
+
+    fn query(more: Value) -> Value {
+        let mut query = json!({
+            "commit": "a", "main": "b", "fixed": [], "broken": [], "accepted": false,
+        });
+        let more = more.as_object().unwrap().clone();
+        query.as_object_mut().unwrap().extend(more);
+        query
+    }
+
+    #[test]
+    fn a_decision_says_what_was_measured_or_why_nothing_was() {
+        let started = || json!({"commit": "a", "main": "b", "runs": 4});
+        let said = decided(record(&[
+            ("gate.started", Some("one"), started()),
+            (
+                "gate.query",
+                Some("one"),
+                query(json!({
+                    "fixed": ["c1", "c2"], "accepted": true,
+                    "tokens": {"main": 812, "candidate": 601},
+                })),
+            ),
+            ("gate.query", Some("two"), query(json!({"broken": ["c1"]}))),
+            (
+                "gate.query",
+                Some("three"),
+                query(json!({"incomplete": "outage"})),
+            ),
+            ("gate.started", Some("four"), started()),
+        ]));
+        let at = "2026-12-20T10:12:03.000Z";
+        assert_eq!(
+            said,
+            format!(
+                "Decisions\n\
+                 {at}  one  accepted  tokens: main 812, candidate 601\n  \
+                   fixed:  c1, c2\n  broken: none\n\
+                 {at}  two  rejected  by the replay alone\n  \
+                   fixed:  none\n  broken: c1\n\
+                 {at}  three  rejected  not compared: the model's provider failed in a run\n\
+                 {at}  four  no answer yet\n"
+            )
+        );
+        // A version with a run that nobody counted has 0 on record.
+        for (main, candidate, said) in [
+            (0, 601, "tokens: main not counted, candidate 601\n"),
+            (812, 0, "tokens: main 812, candidate not counted\n"),
+        ] {
+            let tokens = json!({"tokens": {"main": main, "candidate": candidate}});
+            let shown = decided(record(&[("gate.query", Some("one"), query(tokens))]));
+            assert!(shown.contains(said), "{shown}");
+        }
+        // One that has its answer waits for none.
+        let answered = decided(record(&[
+            ("gate.started", Some("one"), started()),
+            ("gate.query", Some("one"), query(json!({}))),
+        ]));
+        assert!(!answered.contains("no answer yet"), "{answered}");
+        let none = "The gate has measured no candidate and made no case yet.\n";
+        assert_eq!(decided(vec![]), none);
+    }
+
+    #[test]
+    fn a_conversation_says_why_it_gave_no_other_case() {
+        let digests = json!({"task": "t", "environment": "e", "verifier": "v"});
+        let case = json!({"task": "t", "environment": "e", "verifier": "v", "plan": "p"});
+        let tried = |of: &str, cases: usize, left_out: Value, not_set_up: Value| {
+            let body = json!({
+                "conversation": of, "head": 3, "with": "w", "cases": vec![case.clone(); cases],
+                "left_out": left_out, "not_set_up": not_set_up,
+            });
+            ("gate.cases", None, body)
+        };
+        let no = json!([]);
+        let said = decided(record(&[
+            tried("c1", 0, json!([{"why": "gone"}]), no.clone()),
+            tried(
+                "c2",
+                0,
+                json!([{"why": "failed", "plugin": "a\u{1b}[2J\nb"}]),
+                no.clone(),
+            ),
+            tried(
+                "c3",
+                0,
+                json!([{"why": "budget", "plugin": "p"}]),
+                no.clone(),
+            ),
+            tried("c4", 0, json!([{"why": "nothing"}]), no.clone()),
+            tried(
+                "c5",
+                1,
+                json!([{"why": "not_admitted"}, {"why": "not_admitted"}]),
+                json!([digests]),
+            ),
+            // It went on, and was tried again.
+            tried("c1", 2, no.clone(), no),
+        ]));
+        assert_eq!(
+            said,
+            "Cases\n\
+             c2  no case, plugin `a\\x1b[2J\\nb` failed\n\
+             c3  no case, plugin `p` needs more calls of the model than [budget] has\n\
+             c4  no case, nothing that was made is a task with its check and an environment\n\
+             c5  1 case, 2 not admitted, 1 could not be set up\n\
+             c1  2 cases\n"
+        );
+    }
 
     #[test]
     fn the_list_says_how_often_main_moved_under_a_candidate_in_any_state() {
