@@ -364,6 +364,7 @@ impl JsonlStore {
                 Err(e) => return Err(e.into()),
             }
         }
+        stop("removed");
         drop(alone);
         stop("before the blobs are synced");
         for dir in dirs {
@@ -1617,6 +1618,13 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let store = Shared::new(dir.path());
+        store.says("a", &["Continue.", "only in a"]);
+        // Nobody puts them again before the last one is removed.
+        let removes = Child::stopped(test, dir.path(), "removed");
+        assert!(!store.is_there("Continue.") && !store.is_there("only in a"));
+        assert_eq!(store.free(), (false, false));
+        removes.dies();
+
         store.says("a", &["Continue.", "only in a"]);
         let cut = Child::stopped(test, dir.path(), "before the blobs are synced");
         assert!(!store.is_there("Continue.") && !store.is_there("only in a"));

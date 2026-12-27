@@ -87,18 +87,25 @@ pub trait BlobStore {
 pub struct Hold(File);
 
 impl Hold {
-    fn open(root: &Path) -> Result<File> {
-        fs::create_dir_all(root)?;
+    fn new(root: &Path, lock: fn(&File) -> io::Result<()>) -> Result<Hold> {
+        let path = root.join("blobs.lock");
         let mut open = OpenOptions::new();
         let open = open.read(true).write(true).create(true).truncate(false);
-        Ok(open.open(root.join("blobs.lock"))?)
+        let held = || {
+            fs::create_dir_all(root)?;
+            let file = open.open(&path)?;
+            lock(&file)?;
+            Ok(Hold(file))
+        };
+        // Without it no conversation goes on, so say what file it is.
+        held().map_err(|e: io::Error| {
+            io::Error::new(e.kind(), format!("{}: {e}", path.display())).into()
+        })
     }
 
     /// Waits until nobody holds the blobs at `root`, and keeps all others out.
     pub(crate) fn alone(root: &Path) -> Result<Hold> {
-        let file = Hold::open(root)?;
-        file.lock()?;
-        Ok(Hold(file))
+        Hold::new(root, File::lock)
     }
 }
 
@@ -190,9 +197,7 @@ impl LocalBlobStore {
 
 impl BlobStore for LocalBlobStore {
     fn hold(&self) -> Result<Hold> {
-        let file = Hold::open(&self.root)?;
-        file.lock_shared()?;
-        Ok(Hold(file))
+        Hold::new(&self.root, File::lock_shared)
     }
 
     fn put(&self, _hold: &Hold, bytes: &[u8]) -> Result<BlobRef> {
@@ -356,6 +361,21 @@ fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::JsonlStore;
+
+    #[test]
+    fn an_error_of_the_lock_says_which_file_it_is() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("blobs.lock");
+        fs::create_dir(&path).unwrap();
+        let holds = [
+            LocalBlobStore::new(dir.path()).hold(),
+            Hold::alone(dir.path()),
+        ];
+        for hold in holds {
+            let error = hold.err().unwrap().to_string();
+            assert!(error.contains(path.to_str().unwrap()), "{error}");
+        }
+    }
 
     #[test]
     fn changed_bytes_are_not_given_out_and_a_put_brings_back_what_was_stored() {
