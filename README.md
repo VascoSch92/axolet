@@ -1,4 +1,13 @@
-# <img src="docs/pages/assets/logo-side.svg" alt="The eft axolotl" width="19" align="absmiddle"> eft
+<h1 align="center"><img src="docs/pages/assets/logo-side.svg" alt="eft" width="183"></h1>
+
+<p align="center">
+  <a href="#build">Build</a> ·
+  <a href="#the-screen">The screen</a> ·
+  <a href="#skills">Skills</a> ·
+  <a href="#sub-agents">Sub-agents</a> ·
+  <a href="https://github.com/VascoSch92/eft/issues">Issues</a> ·
+  <a href="LICENSE">License</a>
+</p>
 
 eft — a personal, self-improving, plugin-based agent harness.
 
