@@ -18,7 +18,7 @@ mod jsonl;
 mod stops;
 mod subscribe;
 
-pub use blobs::{BlobStore, Content, LocalBlobStore, redactions};
+pub use blobs::{BlobStore, Content, Hold, LocalBlobStore, redactions};
 pub use jsonl::{Break, Integrity, JsonlStore, Problem, default_store};
 pub use subscribe::{Log, Subscription, SubscriptionItem};
 

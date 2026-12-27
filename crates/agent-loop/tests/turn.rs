@@ -21,7 +21,7 @@ use agent_loop::{
     AgentLoop, Config, Error, Inbox, InboxItem, LoadedPlugin, Model, Plugins, UserAnswer,
 };
 use event_log::{
-    BlobStore, Content, EventDraft, Fence, Integrity, JsonlStore, LocalBlobStore, LogStore,
+    BlobStore, Content, EventDraft, Fence, Hold, Integrity, JsonlStore, LocalBlobStore, LogStore,
 };
 use gateway::{Gateway, Secret, SecretHeader, Secrets, Tap, UnconfinedBackend};
 use host::{Host, Limits};
@@ -31,6 +31,10 @@ use types::{
     BlobRef, Body, By, CallId, CallState, Commit, ConversationId, ConversationStarted,
     ConversationState, Decision, Digest, EndReason, Event, Seq, Timestamp, Vote,
 };
+
+mod held;
+
+use held::Held;
 
 fn wasm(name: &str) -> Vec<u8> {
     let dir = concat!(
@@ -228,11 +232,15 @@ struct Refusing {
 }
 
 impl BlobStore for Refusing {
-    fn put(&self, bytes: &[u8]) -> event_log::Result<BlobRef> {
+    fn hold(&self) -> event_log::Result<Hold> {
+        self.inner.hold()
+    }
+
+    fn put(&self, hold: &Hold, bytes: &[u8]) -> event_log::Result<BlobRef> {
         if self.refused.is_some_and(|r| r.as_bytes() == bytes) {
             return Err(event_log::Error::Io(std::io::Error::other("refused")));
         }
-        self.inner.put(bytes)
+        self.inner.put(hold, bytes)
     }
 
     fn get(&self, blob: &Digest) -> event_log::Result<Content> {
@@ -334,7 +342,13 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
         inner: blobs.clone(),
         refused: s.refused_blob,
     });
-    let agent = AgentLoop::new(plugins, store.clone(), refusing, gateway, config)?;
+    let agent = AgentLoop::new(
+        plugins,
+        Arc::new(Held::new(store.clone())),
+        refusing,
+        gateway,
+        config,
+    )?;
     Ok((agent, store, blobs))
 }
 
