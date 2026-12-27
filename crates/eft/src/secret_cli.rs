@@ -9,16 +9,13 @@ use std::sync::OnceLock;
 use clap::{Args, Subcommand};
 use harness::FileSecrets;
 
-use crate::exit_codes;
-
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
     "  eft secret set openai\n",
     "  eft secret set openai < key.txt\n",
     "  eft secret list\n",
-    "  eft secret rm openai\n\n",
-    exit_codes!()
+    "  eft secret rm openai",
 ))]
 pub struct SecretArgs {
     #[command(subcommand)]

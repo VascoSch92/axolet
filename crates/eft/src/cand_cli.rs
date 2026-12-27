@@ -15,7 +15,6 @@ use types::{
 };
 use versions::{Ledger, Versions};
 
-use crate::exit_codes;
 use crate::text::{clean, clean_line};
 
 #[derive(Args)]
@@ -36,8 +35,7 @@ use crate::text::{clean, clean_line};
     "submit it again.\n\n",
     "A candidate that changes a tool or a gated plugin lands only with your yes:\n",
     "`review` shows what it changes and asks you. With no answer in a week, it\n",
-    "is rejected.\n\n",
-    exit_codes!()
+    "is rejected.",
 ))]
 pub struct CandArgs {
     #[command(subcommand)]
@@ -68,8 +66,7 @@ enum Cand {
         "was measured.\n\n",
         "For each conversation that eft tried to make cases from for fresh runs, it\n",
         "shows how many there are and why there is no other. Why a case was not\n",
-        "admitted is not kept: it is shown on the terminal while the case is tried.\n\n",
-        exit_codes!()
+        "admitted is not kept: it is shown on the terminal while the case is tried.",
     ))]
     Gate,
     /// Show what a candidate changes, and answer whether it lands.
@@ -91,8 +88,7 @@ enum Cand {
     "  eft rollback main\n\n",
     "main keeps every commit, so nothing is lost: `eft rollback main` runs the\n",
     "latest again. What lands while the agent is rolled back lands on main and\n",
-    "does not run before that.\n\n",
-    exit_codes!()
+    "does not run before that.",
 ))]
 pub struct RollbackArgs {
     /// A tag such as h/2026-12-21.1, any commit that main has, or `main`.
@@ -107,8 +103,7 @@ pub struct RollbackArgs {
     "one shipped. This takes the new compiler pin, wit/ and default plugins\n",
     "into it, as one commit on main. A plugin of yours that no longer builds\n",
     "or loads with them is bound no more, and eft says which: `eft rollback`\n",
-    "runs the version before.\n\n",
-    exit_codes!()
+    "runs the version before.",
 ))]
 pub struct BumpArgs {}
 

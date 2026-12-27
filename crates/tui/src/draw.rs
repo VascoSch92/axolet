@@ -39,7 +39,8 @@ pub enum Style {
 }
 
 impl Style {
-    pub(crate) fn rgb(self) -> Option<(u8, u8, u8)> {
+    /// Its red, green and blue, if it is a colour.
+    pub fn rgb(self) -> Option<(u8, u8, u8)> {
         match self {
             Style::Plain | Style::Bold | Style::Italic | Style::Strike | Style::Link => None,
             Style::Code => Some((86, 182, 194)),

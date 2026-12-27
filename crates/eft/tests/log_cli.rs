@@ -513,10 +513,10 @@ fn help_and_version() {
         String::from_utf8(out.stdout).unwrap().trim(),
         format!("eft {}", env!("CARGO_PKG_VERSION"))
     );
-    let out = run(dir.path(), &["log", "--help"]);
+    let out = run(dir.path(), &["--help"]);
     let help = String::from_utf8(out.stdout).unwrap();
     assert!(
-        help.contains("4  eft log verify found the log broken"),
+        help.contains("4  `eft log verify` found the log broken"),
         "{help}"
     );
     assert_eq!(run(dir.path(), &["log", "show"]).status.code(), Some(2));
