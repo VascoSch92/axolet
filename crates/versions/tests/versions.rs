@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use event_log::{JsonlStore, LocalBlobStore, Log, line_digest};
 use host::{Host, Limits};
 #[cfg(unix)]
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use types::Commit;
 use versions::{Error, Files, Setting, Shipped, Versions};
 
@@ -911,6 +911,63 @@ fn a_build_copies_a_file_of_its_crate() {
     assert!(matches!(&e, Error::Plugin(..)), "{e}");
 }
 
+/// What a build may take is said by eft. Nothing of a build that was
+/// stopped is kept, and what one leaves running does not go on.
+#[cfg(unix)]
+#[test]
+fn a_build_that_takes_too_much_is_stopped() {
+    let (tmp, source) = source();
+    let mut versions = Versions::open(&source).unwrap();
+    let bounds = versions.bounds;
+    assert_eq!(bounds.time.as_secs(), 600);
+    assert_eq!((bounds.size, bounds.free), (4 << 30, 1 << 30));
+    let host = host(&tmp.path().join("store"));
+    interfaces(&source);
+    bare(&source, "");
+    let kept = tmp.path().join("kept");
+    let build = |versions: &Versions, main: &str| {
+        let script = format!("fn main() {{ {main} }}\n");
+        fs::write(source.join("plugins/bare/build.rs"), script).unwrap();
+        let e = versions.plugins(&commit(&source, BARE), &host, &kept, &[]);
+        e.err().unwrap()
+    };
+    versions.bounds.size = 200 << 20;
+    let writes = "let out = std::env::var(\"OUT_DIR\").unwrap();\n    \
+                  for n in 0..400 { std::fs::write(format!(\"{out}/{n}\"), [1; 1 << 20]).unwrap(); }";
+    let e = build(&versions, writes).to_string();
+    assert!(
+        e.contains("the build wrote more than 200 MB and was stopped"),
+        "{e}"
+    );
+    assert_eq!(files(&kept), []);
+    // What eft can't add up, it can still remove.
+    let hides = "use std::os::unix::fs::PermissionsExt;\n    \
+                 let dir = std::env::var(\"OUT_DIR\").unwrap() + \"/d\";\n    \
+                 std::fs::create_dir(&dir).unwrap();\n    \
+                 std::fs::write(dir.clone() + \"/f\", \"f\").unwrap();\n    \
+                 std::fs::set_permissions(dir, PermissionsExt::from_mode(0o300)).unwrap();";
+    let e = build(&versions, hides).to_string();
+    assert!(e.contains("can't be added up"), "{e}");
+    assert_eq!(files(&kept), []);
+    versions.bounds.time = Duration::from_secs(5);
+    let e = build(
+        &versions,
+        "std::thread::sleep(std::time::Duration::from_secs(60));",
+    )
+    .to_string();
+    assert!(
+        e.contains("the build ran longer than 5 seconds and was stopped"),
+        "{e}"
+    );
+    assert_eq!(files(&kept), []);
+    versions.bounds = bounds;
+    let leaves = "use std::process::*;\n    let null = Stdio::null;\n    \
+                  Command::new(\"/bin/sleep\").arg(\"60\").stdin(null()).stdout(null())\n        \
+                  .stderr(null()).spawn().unwrap();";
+    let e = build(&versions, leaves);
+    assert!(matches!(&e, Error::Plugin(..)), "{e}");
+}
+
 /// Yours is above the crate, for what eft keeps is below your home.
 #[test]
 fn a_build_does_not_read_how_your_cargo_is_set_up() {
@@ -1129,12 +1186,19 @@ fn a_crate_is_built_where_its_components_are_kept() {
     for (name, at) in [
         (".build-old", days(2)),
         (".build-new", days(0)),
+        (
+            ".build-ahead",
+            SystemTime::now() + Duration::from_secs(2 * 24 * 60 * 60),
+        ),
         ("old", days(2)),
     ] {
         let dir = kept.join(name);
         fs::create_dir_all(dir.join("target")).unwrap();
         fs::File::open(&dir).unwrap().set_modified(at).unwrap();
     }
+    // A build may leave a directory that nobody reads.
+    let hidden = fs::Permissions::from_mode(0o300);
+    fs::set_permissions(kept.join(".build-old/target"), hidden).unwrap();
 
     // The crate's build script says where it runs.
     interfaces(&source);
