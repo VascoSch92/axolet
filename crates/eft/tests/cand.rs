@@ -611,6 +611,33 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
     assert_eq!(accepted.collect::<Vec<_>>(), [(fixed, vec![])]);
     assert_eq!(recorded(&store, "gate.query"), 3);
     assert!(!all_text(&store.join("ledger")).contains("held-"));
+    // You see it on a terminal, and nothing else does.
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    assert_eq!(code, Some(0), "{shown}");
+    for said in [
+        "  accepted  by the replay alone\r\n  fixed:  held-1, held-2\r\n  broken: none\r\n",
+        &format!("  {late}  rejected  by the replay alone\r\n  fixed:  none\r\n"),
+    ] {
+        assert!(shown.contains(said), "{shown}");
+    }
+    assert!(!shown.contains("Cases"), "{shown}");
+    let e = fails(home, &["cand", "gate"]);
+    assert_eq!(
+        e,
+        "eft: this needs a terminal: it names conversations that are held back\n"
+    );
+    // A line that was changed says nothing of what was measured.
+    let log = fs::read_dir(store.join("gate/log")).unwrap();
+    let mut log = log.map(|file| file.unwrap().path());
+    let log = log.find(|file| file.extension().is_some_and(|e| e == "jsonl"));
+    let log = log.unwrap();
+    let written = fs::read_to_string(&log).unwrap();
+    fs::write(&log, written.replacen("held-1", "held-9", 1)).unwrap();
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    assert_eq!(code, Some(1), "{shown}");
+    assert!(shown.contains("the gate's record was changed"), "{shown}");
+    assert!(!shown.contains("held-"), "{shown}");
+    fs::write(&log, written).unwrap();
     // Neither the ledger nor the record of the gate is a conversation.
     assert!(!says(home, &["list"]).contains("gate"));
 }
@@ -899,6 +926,11 @@ fn a_validator_in_the_source_reads_what_a_candidate_changes() {
 /// Runs `eft cand review ID` on a terminal, types `answer` once it is
 /// asked, and returns what the terminal showed and the exit code.
 fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
+    on_a_terminal(home, &["cand", "review", id], answer)
+}
+
+/// Runs eft on a terminal, as [`reviewed`] does.
+fn on_a_terminal(home: &Path, args: &[&str], answer: &str) -> (String, Option<i32>) {
     use std::io::{Read, Write};
     use std::os::fd::FromRawFd;
     let (mut controller, mut terminal) = (0, 0);
@@ -922,7 +954,7 @@ fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
             fs::File::from_raw_fd(terminal),
         )
     };
-    let mut review = command(home, home, &["cand", "review", id]);
+    let mut review = command(home, home, args);
     review.stdin(terminal.try_clone().unwrap());
     review
         .stdout(terminal.try_clone().unwrap())
