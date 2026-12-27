@@ -1337,7 +1337,13 @@ fn eft(w: &World, args: &[&str]) -> String {
         .stdin(Stdio::null());
     let out = eft.output().unwrap();
     let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
-    for held in ["c1", "c2", "c3", "nothing to check", "s a directory"] {
+    // Whole words: the id of a candidate can have `c1` in it.
+    let mut words = said.split(|c: char| !c.is_ascii_alphanumeric());
+    assert!(
+        !words.any(|word| ["c1", "c2", "c3"].contains(&word)),
+        "{said}"
+    );
+    for held in ["nothing to check", "s a directory"] {
         assert!(!said.contains(held), "{said}");
     }
     said
