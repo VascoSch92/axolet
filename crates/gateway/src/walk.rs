@@ -505,6 +505,7 @@ fn shown(line: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustix::fs::RenameFlags;
     use std::os::unix::fs::symlink;
     use std::thread;
 
@@ -555,11 +556,14 @@ mod tests {
         fs::set_permissions(&other, fs::Permissions::from_mode(0o755)).unwrap();
         thread::scope(|s| {
             let changes = s.spawn(|| {
+                let (d, link) = (dir.join("d"), dir.join("e"));
                 for _ in 0..2_000 {
-                    let _ = fs::create_dir_all(dir.join("d/in"));
-                    let _ = fs::rename(dir.join("d"), dir.join("e"));
-                    let _ = symlink(&other, dir.join("d"));
-                    let _ = fs::remove_file(dir.join("d"));
+                    let _ = fs::create_dir_all(d.join("in"));
+                    let _ = symlink(&other, &link);
+                    for _ in 0..20 {
+                        let swap = RenameFlags::EXCHANGE;
+                        let _ = rustix::fs::renameat_with(CWD, &d, CWD, &link, swap);
+                    }
                 }
             });
             while !changes.is_finished() {
