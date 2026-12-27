@@ -20,6 +20,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::Instant;
 
 use kernel::Grant;
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
@@ -250,6 +251,49 @@ pub fn files_in(root: &Path, below: &[&str]) -> io::Result<Vec<(OsString, File)>
         }
     }
     Ok(files)
+}
+
+/// How many bytes of the disk the files below the directory at `root`
+/// take, as far as it comes until `until`. A program may be writing there:
+/// a file that is gone counts nothing, and neither does what can't be read
+/// or lies deeper than [`DEPTH_LIMIT`]. A link counts as itself.
+pub(crate) fn size(root: &Path, until: Instant) -> u64 {
+    rustix::fs::open(root, DIR, Mode::empty()).map_or(0, |dir| size_below(&dir, 0, until))
+}
+
+// The fields are of other types on macOS than on Linux.
+#[allow(clippy::unnecessary_cast)]
+fn size_below(dir: &OwnedFd, depth: usize, until: Instant) -> u64 {
+    let mut size = 0;
+    for entry in Dir::read_from(dir)
+        .into_iter()
+        .flatten()
+        .map_while(|e| e.ok())
+    {
+        let name = entry.file_name();
+        if Instant::now() >= until {
+            break;
+        }
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let Ok(about) = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            continue;
+        };
+        let takes = about.st_blocks as u64 * 512;
+        if FileType::from_raw_mode(about.st_mode) != FileType::Directory {
+            // A file with two names is met twice.
+            size += takes / (about.st_nlink as u64).max(1);
+            continue;
+        }
+        size += takes;
+        if depth < DEPTH_LIMIT
+            && let Ok(inside) = rustix::fs::openat(dir, name, DIR, Mode::empty())
+        {
+            size += size_below(&inside, depth + 1, until);
+        }
+    }
+    size
 }
 
 /// How much of a workspace is copied, in bytes and in files.

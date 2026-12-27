@@ -49,6 +49,7 @@
 #[path = "../../../plugins/policy-base/src/secret_names.rs"]
 mod secret_names;
 
+pub mod bounds;
 pub mod confine;
 #[cfg(unix)]
 mod container;

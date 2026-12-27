@@ -561,6 +561,8 @@ mod linux {
     /// - `io_uring` does what other calls do, past this filter.
     /// - Your other programs are left alone: their shared memory, their
     ///   queues, their limits, and when they run.
+    /// - A program stays in the process group that it was started in, so
+    ///   that one signal ends it and all that it started.
     /// - What tells of the machine is refused: the kernel's log and its
     ///   keyring, which may hold keys of yours, the file systems it has,
     ///   and which files are opened in a directory.
@@ -624,6 +626,8 @@ mod linux {
             libc::SYS_mq_unlink,
             libc::SYS_setpriority,
             libc::SYS_ioprio_set,
+            libc::SYS_setsid,
+            libc::SYS_setpgid,
             libc::SYS_perf_event_open,
             libc::SYS_bpf,
             libc::SYS_syslog,
@@ -1061,6 +1065,8 @@ mod tests {
             (libc::SYS_mq_unlink, EPERM),
             (libc::SYS_setpriority, EPERM),
             (libc::SYS_ioprio_set, EPERM),
+            (libc::SYS_setsid, EPERM),
+            (libc::SYS_setpgid, EPERM),
             (libc::SYS_perf_event_open, EPERM),
             (libc::SYS_bpf, EPERM),
             (libc::SYS_syslog, EPERM),
