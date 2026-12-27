@@ -1623,6 +1623,7 @@ mod tests {
         // Its log is still there: it goes only once they are gone for sure.
         assert!(store.log.exists(&ConversationId("a".into())).unwrap());
         // The others do not wait for that.
+        assert_eq!(store.free(), (true, true));
         store.says("b", &["Continue."]);
         cut.dies();
         assert!(store.is_there("Continue."));
