@@ -18,6 +18,7 @@
   --eft-text: #242424;
   --eft-page: #fff;
   --eft-box: #f6f6f6;
+  --eft-bar: #f1f1f1;
 }
 
 [data-md-color-scheme="slate"],
@@ -33,6 +34,7 @@
   --eft-text: #dcdcdc;
   --eft-page: #181818;
   --eft-box: #1f1f1f;
+  --eft-bar: #242424;
 }
 
 [data-md-color-scheme="default"],
@@ -46,8 +48,8 @@
   --md-admonition-fg-color: var(--eft-text);
   --md-admonition-bg-color: var(--eft-page);
 
-  --md-footer-bg-color: var(--eft-page);
-  --md-footer-bg-color--dark: var(--eft-page);
+  --md-footer-bg-color: var(--eft-bar);
+  --md-footer-bg-color--dark: var(--eft-bar);
   --md-footer-fg-color: var(--eft-text);
   --md-footer-fg-color--light: var(--eft-dim);
   --md-footer-fg-color--lighter: var(--eft-dim);
@@ -89,12 +91,13 @@
 .md-search__button,
 .md-search__button::after {
   color: var(--eft-dim);
-  background: var(--eft-box);
+  background: var(--eft-page);
 }
 
 .md-search__button { border: 1px solid var(--eft-border); }
 
-.md-footer { border-top: 1px solid var(--eft-border); }
+/* The bars above and below are apart from the page, each with a pink line. */
+.md-footer { border-top: 2px solid var(--eft-gill); }
 
 /* A title is bold, as in the TUI. */
 .md-typeset h1,
@@ -138,8 +141,9 @@
 
 .md-header,
 .md-header--shadow {
+  background-color: var(--eft-bar);
   box-shadow: none;
-  border-bottom: 1px solid var(--md-default-fg-color--lightest);
+  border-bottom: 2px solid var(--eft-gill);
 }
 
 /* A screen of the terminal: its boxes are drawn with characters. */
