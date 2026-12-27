@@ -4,12 +4,11 @@
 use std::num::NonZeroU32;
 
 use kernel::{
-    Compared, Comparison, CostCap, Failure, FamilyCases, Measured, Missing, Paired, Rule,
-    RunLimits, Shown, Side, Spent, Unfit, Verdict, WindowBudget, broken, family_broken,
-    family_fixed, fixed, gate, outage, shown,
+    Compared, Comparison, CostCap, Failure, FamilyCases, Measured, Rule, RunLimits, Shown, Spent,
+    Unfit, Verdict, WindowBudget, broken, family_broken, family_fixed, fixed, gate, outage, shown,
 };
 use proptest::prelude::*;
-use types::RunEnd;
+use types::{Missing, Paired, RunEnd, Side};
 
 const ANY: RunLimits = RunLimits {
     runs: u64::MAX,

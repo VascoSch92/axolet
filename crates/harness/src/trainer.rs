@@ -29,8 +29,10 @@ use types::{
 };
 use versions::{Ledger, PluginFile, Rejected, Versions};
 
+use crate::compare::reach;
 use crate::contents::Contents;
 use crate::harness::{BASE, loader, own, store, submit, windows};
+use crate::sealed::{MAKING, gate_cases};
 use crate::{Error, shipped};
 use examples::{Examples, Tasks};
 
@@ -73,6 +75,9 @@ pub struct Tried {
     pub signal: String,
 }
 
+/// What gets words for the owner, as they come.
+pub type Tell = Arc<dyn Fn(String) + Send + Sync>;
+
 /// Trains the agent at `source` once, as `train.toml` of its `main` says.
 /// The model that the plugins ask is the agent's own, with the key from
 /// `secrets`.
@@ -82,12 +87,13 @@ pub struct Tried {
 /// sandbox can't hold a build it always is.
 ///
 /// `tell` gets what the owner has to know of the step, however it ends, and
-/// no plugin does.
+/// no plugin does. It can have some of what is held back, and is not to be
+/// stored.
 pub fn train(
     source: &Path,
     secrets: Box<dyn Secrets>,
     unconfined: bool,
-    tell: &mut dyn FnMut(String),
+    tell: Tell,
 ) -> Result<Trained, Error> {
     if !unconfined && !gateway::confine::AVAILABLE {
         return Err(Error::Unconfined);
@@ -95,11 +101,13 @@ pub fn train(
     gateway::confine::check().map_err(Error::Sandbox)?;
     let versions = Versions::open(source)?;
     let main = versions.resolve("refs/heads/main")?;
-    let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
+    let file = versions.recipe_file(&main)?;
+    let recipe = (train::Recipe::parse(&file.text)?, file);
+    let secrets: Arc<dyn Secrets> = secrets.into();
     let lacks = |what: &str| Error::Recipe(format!("it lacks {what}, which training needs"));
-    let trainers = recipe.plugins.clone();
+    let trainers = recipe.0.plugins.clone();
     let trainers = trainers.ok_or_else(|| lacks("[plugins], with attributor and search"))?;
-    if recipe.budget.is_none() {
+    if recipe.0.budget.is_none() {
         return Err(lacks("[budget], with model_calls"));
     }
 
@@ -110,13 +118,24 @@ pub fn train(
     // deferred.
     let record = train::Record::open(&root);
     let held = record.hold()?;
+    // The cases, and what runs them, before the search costs anything.
+    let mut ready = true;
+    if recipe.0.gate.evidence.fresh {
+        let mut tell = |words| tell(words);
+        let cases = gate_cases(source, &recipe, &held, secrets.clone(), &mut tell, MAKING)?;
+        ready = cases.is_some();
+        if ready {
+            reach(source, secrets.clone())?;
+        }
+    }
+    let (recipe, _) = recipe;
     let placed = windows(source)?;
     let gate = |p: &&train::Placed| p.counts && p.window == kernel::Window::Gate;
     let (has, needs) = (
         placed.iter().filter(gate).count(),
         recipe.windows.gate.get() as usize,
     );
-    if has < needs {
+    if has < needs || !ready {
         return Ok(Trained::Waits { has, needs });
     }
     // The windows move as conversations come and go, and with the recipe.
@@ -130,7 +149,6 @@ pub fn train(
         train::Access::host(&held, &placed)?,
     ];
     drop(held);
-    let secrets: Arc<dyn Secrets> = secrets.into();
 
     let (host, kept) = loader(source, &versions)?;
     let built = shipped::built();
@@ -187,7 +205,9 @@ pub fn train(
             tried: Vec::new(),
             unanswered: None,
             failed: None,
+            gate: None,
         }),
+        tell: tell.clone(),
     });
     let trained = tried(&step, &trainers, &attributor, &search);
     if let Some((n, first)) = step.contents.kept_back() {
@@ -228,11 +248,18 @@ fn tried(
         }
     };
     let crash = searched.err().map(|e| crashed(&trainers.search, e));
-    let (unanswered, failed) = {
+    let (unanswered, failed, gate) = {
         let mut state = step.state();
-        (state.unanswered.take(), state.failed.take())
+        let state = &mut *state;
+        (
+            state.unanswered.take(),
+            state.failed.take(),
+            state.gate.take(),
+        )
     };
     let crash = crash.or(unanswered.map(Error::Unanswered)).or(failed);
+    // A search that ends with it says only that it did.
+    let crash = gate.or(crash);
     // What landed is told, also if the search crashed after it.
     match (step.end()?, crash) {
         (tried, Some(crash)) if tried.is_empty() => Err(crash),
@@ -263,6 +290,7 @@ struct Step {
     /// What a search may ask for besides replay.
     tasks: Tasks,
     state: Mutex<State>,
+    tell: Tell,
 }
 
 struct State {
@@ -273,6 +301,8 @@ struct State {
     /// Why something that the search asked for failed, for you: the search
     /// is told that it did, and no more.
     failed: Option<Error>,
+    /// The same of the last submit, which ends a search.
+    gate: Option<Error>,
 }
 
 /// A candidate of this step: what the search wrote.
@@ -505,9 +535,33 @@ impl Asks {
         Some(self.ask(request, u64::from(call) + 1))
     }
 
-    /// Asks the model of `main`, through the gateway. The kernel makes the
-    /// grant, for the model's host alone, as it does for the loop.
-    fn ask(&self, request: &Request, call: u64) -> Result<String, NoReply> {
+    /// Fails if the server of the model can't be reached. It gets one request,
+    /// with no key and nothing of the agent, and any answer will do.
+    pub(crate) fn reach(&self) -> Result<(), Error> {
+        let request = Request {
+            messages: "[]".into(),
+            max_tokens: 1,
+        };
+        let there = || -> Result<(), String> {
+            let mut http = self.request(&request)?;
+            let (server, _) = http.url.split_at(server(&http.url));
+            http = gateway::HttpRequest {
+                method: "GET".into(),
+                url: format!("{server}/"),
+                headers: vec![],
+                body: vec![],
+            };
+            let (turn, grant) = self.granted(&http, 1)?;
+            match self.gateway.fetch(&turn, &grant, http) {
+                Ok(_) | Err(gateway::GatewayError::BrokeOff(_)) => Ok(()),
+                Err(e) => Err(text(e)),
+            }
+        };
+        there().map_err(Error::Unanswered)
+    }
+
+    /// The request to the model that the adapter makes of `request`.
+    fn request(&self, request: &Request) -> Result<gateway::HttpRequest, String> {
         let m = &self.model;
         let request = ModelRequest {
             model: m.name.clone(),
@@ -522,6 +576,16 @@ impl Asks {
         if let Some(url) = &m.url {
             http.url.clone_from(url);
         }
+        Ok(http)
+    }
+
+    /// The kernel's grant to send `http`, for its host alone, as the loop gets
+    /// one.
+    fn granted(
+        &self,
+        http: &gateway::HttpRequest,
+        call: u64,
+    ) -> Result<(Mutex<Turn>, Grant), String> {
         let claims = Claims {
             reads: vec![gateway::host_key(&http.url).map_err(text)?],
             writes: vec![],
@@ -542,7 +606,14 @@ impl Asks {
             claims: Some(claims),
         };
         let grant = grant(&turn, proposal)?;
-        let key = m.key.as_ref().map(|k| SecretHeader {
+        Ok((turn, grant))
+    }
+
+    /// Asks the model of `main`, through the gateway.
+    fn ask(&self, request: &Request, call: u64) -> Result<String, NoReply> {
+        let http = self.request(request)?;
+        let (turn, grant) = self.granted(&http, call)?;
+        let key = self.model.key.as_ref().map(|k| SecretHeader {
             secret: k.secret.clone(),
             header: k.header.clone(),
             prefix: k.prefix.clone(),
@@ -571,6 +642,13 @@ impl Asks {
         let reply = reply.map_err(|why| NoReply { why, outage })?;
         Ok(reply.content)
     }
+}
+
+/// How much of `url` names the server: all before the path.
+fn server(url: &str) -> usize {
+    let host = url.find("://").map_or(0, |at| at + 3);
+    let path = url[host..].find(['/', '?', '#']);
+    path.map_or(url.len(), |at| host + at)
 }
 
 /// Why the model gave no reply that can be used.
@@ -853,7 +931,8 @@ impl Training for Step {
             return Ok(Err(Rejection::Mechanical(why)));
         }
         let id = CandId(cand.into());
-        let submitted = submit(&self.source, &id);
+        let secrets = || Ok(self.tasks.secrets.clone());
+        let submitted = submit(&self.source, &id, &secrets, &mut |words| (self.tell)(words));
         // What became of it is read now: the search may write in it again.
         // The branch of one that landed is gone.
         let all = self.versions.candidates(&self.ledger).map_err(text)?;
@@ -880,6 +959,11 @@ impl Training for Step {
                 why @ Rejected::Validator(..) => Err(Rejection::Validator(text(why))),
                 why => Err(Rejection::Mechanical(text(why))),
             }),
+            // It can name what is held back, or say how far the gate came.
+            Err(e) if self.recipe.gate.evidence.fresh => {
+                state.gate = Some(e);
+                Err("the gate failed: eft tells the owner why".into())
+            }
             Err(e) => Err(text(e)),
         }
     }

@@ -687,7 +687,96 @@ pub struct GateQuery {
     pub fixed: Vec<ConversationId>,
     /// The conversations that pass with `main` and fail with it.
     pub broken: Vec<ConversationId>,
+    /// What all fresh runs took, in and out, if each showed something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<GateTokens>,
+    /// Why the versions were not compared, so that it is rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<Missing>,
     pub accepted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateTokens {
+    pub main: u64,
+    pub candidate: u64,
+}
+
+/// Which of the two versions that the gate compares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Main,
+    Candidate,
+}
+
+/// Why a run of a comparison showed nothing of its version. It is no failed
+/// task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Missing {
+    /// It did not run yet.
+    NotRun,
+    /// Its workspace could not be set up. The agent did nothing.
+    Setup,
+    /// The model's provider gave no reply that could be used.
+    Outage,
+    /// What checks the task gave no answer.
+    Ungraded,
+    /// The tokens of the decision were spent.
+    Tokens,
+    /// eft was stopped during the run, or did not go on with the comparison.
+    Stopped,
+    /// Something that the gate window froze changed, or is gone.
+    Changed,
+}
+
+/// Body of `gate.started`: the gate begins to run a candidate and `main` on
+/// the cases of the window. The query is spent, whatever comes of it. The next
+/// `gate.query` ends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateStarted {
+    /// The last commit of the candidate.
+    pub commit: Commit,
+    /// The last commit of `main`.
+    pub main: Commit,
+    /// How many runs it takes, without those that can't be set up.
+    pub runs: u64,
+}
+
+/// Which run of a comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paired {
+    /// Its case, counted through all conversations of the window.
+    pub case: usize,
+    pub repeat: u32,
+    pub side: Side,
+}
+
+/// Body of `gate.run.started`: one of its runs begins.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateRunStarted {
+    #[serde(flatten)]
+    pub of: Paired,
+    /// Its log is in `runs/logs`.
+    pub run: ConversationId,
+}
+
+/// Body of `gate.run`: what one of its runs showed. It is for you.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateRun {
+    #[serde(flatten)]
+    pub of: Paired,
+    pub run: ConversationId,
+    pub end: RunEnd,
+    /// Whether the model's provider failed it.
+    pub outage: bool,
+    /// What the check of the task said, if it said something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed: Option<bool>,
+    /// In and out.
+    pub tokens: u64,
+    pub wall_ms: u64,
 }
 
 /// Why a gate window closed (T4, T5).
@@ -933,6 +1022,9 @@ kinds! {
     "candidate.state" => CandidateState(CandStateChange),
     "gate.cases" => GateCases(GateCases),
     "gate.opened" => GateOpened(GateOpened),
+    "gate.started" => GateStarted(GateStarted),
+    "gate.run.started" => GateRunStarted(GateRunStarted),
+    "gate.run" => GateRun(GateRun),
     "gate.query" => GateQuery(GateQuery),
     "gate.closed" => GateClosed(GateClosed),
     "gate.shown" => GateShown(GateShown),

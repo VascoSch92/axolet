@@ -1,16 +1,20 @@
 //! `eft cand`, `eft rollback` and `eft bump`: the changes that wait for the
 //! gate, the version of the agent that runs, and what a new eft ships.
 
-use std::io::{IsTerminal, Write, stdin, stdout};
+use std::io::{IsTerminal, Write, stderr, stdin, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{Args, Subcommand};
 use event_log::Integrity;
+use gateway::Secrets;
+use harness::{Error, FileSecrets};
 use types::{CandId, CandState};
 use versions::{Ledger, Versions};
 
 use crate::exit_codes;
+use crate::text::clean;
 
 #[derive(Args)]
 #[command(after_help = concat!(
@@ -171,7 +175,19 @@ fn cand(command: Cand) -> Result<(), String> {
             for name in harness::unmatched_params(&source).unwrap_or_default() {
                 eprintln!("eft: train.toml: [params] names `{name}`, and main has no such plugin");
             }
-            let tag = harness::submit(&source, &CandId(id.clone())).map_err(|e| e.to_string())?;
+            let secrets = || {
+                let path = harness::default_secrets();
+                let path = path.ok_or_else(|| Error::Secrets("HOME is not set".into()))?;
+                Ok(Arc::new(FileSecrets::open(&path)?) as Arc<dyn Secrets>)
+            };
+            // It says what is held back: what the agent runs has no terminal.
+            let mut tell = |words: String| {
+                if stderr().is_terminal() {
+                    eprintln!("{}", clean(&words));
+                }
+            };
+            let tag = harness::submit(&source, &CandId(id.clone()), &secrets, &mut tell);
+            let tag = tag.map_err(|e| e.to_string())?;
             landed(&versions, &ledger, &id, &tag)?;
         }
         Cand::Review { id } => {

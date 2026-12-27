@@ -738,6 +738,18 @@ impl Runs {
         task: &Input,
         environment: &Input,
     ) -> Result<Run, Error> {
+        self.run_as(&new_id(), agent, plan, task, environment)
+    }
+
+    /// The same as the run `id`, which no other is.
+    fn run_as(
+        &self,
+        id: &ConversationId,
+        agent: &Agent,
+        plan: &ExecutionPlan,
+        task: &Input,
+        environment: &Input,
+    ) -> Result<Run, Error> {
         let all = [("task", task), ("environment", environment)];
         no_secrets_in(&agent.contents, &all)?;
         let body: TaskBody = task.read("task")?;
@@ -764,12 +776,11 @@ impl Runs {
         if self.planned(environment, version, &plan.runtime)? != *plan {
             return Err(other_plan());
         }
-        let id = new_id();
         let loaded = Harness::load_in(
             &self.source,
             Some(&agent.commit),
             agent.secrets.clone(),
-            |_| self.store(&id),
+            |_| self.store(id),
         )?;
         let spec = WorkspaceSpec {
             files: &environment.files,
@@ -781,7 +792,7 @@ impl Runs {
             Ok(workspace) => workspace.into(),
             Err(why) => return Ok(not_set_up(why)),
         };
-        let run = (&id, &loaded, &workspace);
+        let run = (id, &loaded, &workspace);
         let report = self.turn(run, agent.left, plan, task, &body.prompt, environment)?;
         Ok(Run {
             report,

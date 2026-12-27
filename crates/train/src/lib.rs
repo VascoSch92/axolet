@@ -41,7 +41,7 @@ use types::{
 };
 
 pub use artifact::{Draft, MAKES, Maker, Manifest, NewFile, Parent, SourceFile, Span, show};
-pub use gate::{Asked, Gate, Held, Measure, Record, Recorded};
+pub use gate::{Asked, Fresh as FreshRuns, Gate, Held, Measure, Record, Recorded};
 pub use recipe::{
     Evidence, Fresh, GateLimits, NetGain, Objective, Params, ProviderName, Recipe, TrainBudget,
     Trainers, Validators, WindowSizes,

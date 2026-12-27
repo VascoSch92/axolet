@@ -63,6 +63,8 @@
 //! [`Harness::version`] names exactly what runs; a source that is not a
 //! git repo is refused.
 
+#[cfg(unix)]
+mod compare;
 mod contents;
 mod conversation;
 #[cfg(unix)]
@@ -96,8 +98,8 @@ pub use fresh::{
 };
 pub use gateway::Pipe;
 pub use harness::{
-    ASK_MS, ConversationSpec, Harness, agent_store, answer, bump, default_source, delete, ledger,
-    review, submit, unmatched_params, windows,
+    ASK_MS, ConversationSpec, Harness, Vault, agent_store, answer, bump, default_source, delete,
+    ledger, review, submit, unmatched_params, windows,
 };
 #[cfg(unix)]
 pub use index::{Index, Sampler};
@@ -105,11 +107,11 @@ pub use kernel::{Exclusion, Grade};
 pub use makers::Makers;
 pub use mcp::mcp_tools;
 #[cfg(unix)]
-pub use sealed::{Cases, gate_cases};
+pub use sealed::{Cases, MAKING, gate_cases};
 #[cfg(unix)]
 pub use secrets::{FileSecrets, default_secrets};
 pub use skills::{Skill, skills};
-pub use trainer::{Trained, Tried, train};
+pub use trainer::{Tell, Trained, Tried, train};
 
 #[derive(Debug)]
 pub enum Error {

@@ -68,7 +68,7 @@ struct World {
     /// last of these in the first.
     meanwhile: Arc<Mutex<Vec<Meanwhile>>>,
     /// What the owner was told in the last step.
-    notes: Mutex<Vec<String>>,
+    notes: Arc<Mutex<Vec<String>>>,
 }
 
 fn git(source: &Path, args: &[&str]) -> String {
@@ -133,7 +133,7 @@ impl World {
             tmp: tempfile::tempdir().unwrap(),
             runs: Arc::default(),
             meanwhile: Arc::default(),
-            notes: Mutex::default(),
+            notes: Arc::default(),
         };
         let out = Command::new(env!("CARGO_BIN_EXE_eft"))
             .args([
@@ -343,9 +343,10 @@ impl World {
                 stream.write_all(out.as_bytes()).unwrap();
             }
         });
-        let mut notes = self.notes.lock().unwrap();
-        notes.clear();
-        let trained = harness::train(&source, Box::new(Own), false, &mut |note| notes.push(note));
+        self.notes.lock().unwrap().clear();
+        let notes = self.notes.clone();
+        let tell = Arc::new(move |note| notes.lock().unwrap().push(note));
+        let trained = harness::train(&source, Box::new(Own), false, tell);
         drop(std::net::TcpStream::connect(("127.0.0.1", port)));
         (trained, model.join().unwrap())
     }
@@ -661,7 +662,7 @@ fn a_rejection_is_one_bit_and_a_draft_ends_with_its_step() {
 fn the_calls_of_the_model_stop_at_the_budget() {
     let w = World::with(&format!("{RECIPE}{}", TRAINS.replace("60", "3")));
     // One that can't be reached is not a search that found nothing.
-    let e = harness::train(&w.source(), Box::new(Own), true, &mut |_| {}).unwrap_err();
+    let e = harness::train(&w.source(), Box::new(Own), true, Arc::new(|_| {})).unwrap_err();
     assert!(matches!(e, Error::Unanswered(_)), "{e}");
     let (trained, asked) = w.train(|_, _| json!({"do": "attempts"}));
     let trained = trained.unwrap();
@@ -691,7 +692,7 @@ fn the_calls_of_the_model_stop_at_the_budget() {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn nothing_is_trained_where_a_build_has_no_sandbox() {
     let tmp = tempfile::tempdir().unwrap();
-    let trained = harness::train(tmp.path(), Box::new(Own), false, &mut |_| {});
+    let trained = harness::train(tmp.path(), Box::new(Own), false, Arc::new(|_| {}));
     assert!(matches!(trained, Err(Error::Unconfined)));
 }
 

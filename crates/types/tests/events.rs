@@ -317,7 +317,54 @@ fn examples() -> Vec<Event> {
                     main: Commit("5".repeat(40)),
                     fixed: vec![ConversationId("conv_01JE7Q".into())],
                     broken: vec![],
+                    tokens: Some(GateTokens {
+                        main: 40_000,
+                        candidate: 41_000,
+                    }),
+                    incomplete: None,
                     accepted: true,
+                }),
+            )
+        },
+        Event {
+            cand: Some(CandId("3f9a1c2e".into())),
+            ..event(
+                24,
+                None,
+                By::Kernel,
+                Body::GateStarted(GateStarted {
+                    commit: Commit("6".repeat(40)),
+                    main: Commit("5".repeat(40)),
+                    runs: 4,
+                }),
+            )
+        },
+        Event {
+            cand: Some(CandId("3f9a1c2e".into())),
+            ..event(
+                24,
+                None,
+                By::Kernel,
+                Body::GateRunStarted(GateRunStarted {
+                    of: paired(),
+                    run: ConversationId("conv_01JE7R".into()),
+                }),
+            )
+        },
+        Event {
+            cand: Some(CandId("3f9a1c2e".into())),
+            ..event(
+                24,
+                None,
+                By::Kernel,
+                Body::GateRun(GateRun {
+                    of: paired(),
+                    run: ConversationId("conv_01JE7R".into()),
+                    end: RunEnd::SetupFailed,
+                    outage: false,
+                    passed: Some(true),
+                    tokens: 900,
+                    wall_ms: 12_000,
                 }),
             )
         },
@@ -436,6 +483,14 @@ fn examples() -> Vec<Event> {
             }),
         ),
     ]
+}
+
+fn paired() -> Paired {
+    Paired {
+        case: 0,
+        repeat: 1,
+        side: Side::Candidate,
+    }
 }
 
 fn gate_case() -> GateCase {

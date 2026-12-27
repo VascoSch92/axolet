@@ -40,7 +40,7 @@ pub(super) struct Tasks {
     makers: Makers,
     sampler: Option<Sampler>,
     runs: Option<Arc<Runs>>,
-    secrets: Arc<dyn Secrets>,
+    pub(super) secrets: Arc<dyn Secrets>,
     left: Mutex<RunBudget>,
     generates: AtomicU32,
     /// Whether the recipe has something that uses trajectories.

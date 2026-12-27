@@ -15,10 +15,14 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use event_log::{EventDraft, Fence, GATE, JsonlStore, LogStore};
-use kernel::{Judged, Measured, Spent, Verdict, Window, broken, fixed};
+use kernel::{
+    Compared, Comparison, FamilyCases, Judged, Measured, Spent, Verdict, Window, broken, fixed,
+    shown,
+};
 use types::{
     Body, By, CandId, Commit, ConversationId, Digest, GateCase, GateCases, GateClosed, GateClosing,
-    GateHead, GateInputs, GateOpened, GateQuery, GateShown, Seq, Timestamp,
+    GateHead, GateInputs, GateOpened, GateQuery, GateRun, GateRunStarted, GateShown, GateStarted,
+    GateTokens, Missing, Paired, RunEnd, Seq, Timestamp,
 };
 
 use crate::{Conversations, Error, Placed, Recipe};
@@ -44,19 +48,51 @@ pub struct Recorded {
     /// What was tried of each conversation that was held back.
     cases: HashMap<ConversationId, GateCases>,
     /// A window that is closed, and whose line is not there yet.
-    unsaid: Option<GateClosed>,
+    unsaid: Option<(Open, GateClosing)>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Open {
     pub(crate) window: GateOpened,
     spent: Spent,
+    /// The comparison that has no answer yet.
+    under: Option<Under>,
+}
+
+/// A comparison that began: of which candidate, and its runs in order, each
+/// with what it showed if it ended.
+#[derive(Debug)]
+struct Under {
+    cand: CandId,
+    of: GateStarted,
+    runs: Vec<(ConversationId, Option<GateRun>)>,
+}
+
+impl Under {
+    /// The answer to one that does not go on.
+    fn given_up(self, why: Missing) -> (CandId, GateQuery) {
+        let query = GateQuery {
+            commit: self.of.commit,
+            main: self.of.main,
+            fixed: vec![],
+            broken: vec![],
+            tokens: None,
+            incomplete: Some(why),
+            accepted: false,
+        };
+        (self.cand, query)
+    }
 }
 
 impl Recorded {
     /// The cases that were made from this conversation when it was held back.
     pub(crate) fn cases(&self, id: &ConversationId) -> &[GateCase] {
         self.cases.get(id).map_or(&[], |tried| &tried.cases)
+    }
+
+    /// Whether the conversation was tried, however it was then.
+    pub fn was_tried(&self, id: &ConversationId) -> bool {
+        self.cases.contains_key(id)
     }
 
     /// What was tried of the conversation up to `head`, and with this. `None`
@@ -68,12 +104,17 @@ impl Recorded {
 }
 
 impl Open {
-    fn closed(self, reason: GateClosing) -> GateClosed {
-        let shown = self
-            .window
-            .conversations
-            .into_iter()
-            .map(|c| c.conversation);
+    fn new(window: GateOpened) -> Open {
+        Open {
+            window,
+            spent: Spent::default(),
+            under: None,
+        }
+    }
+
+    fn closed(&self, reason: GateClosing) -> GateClosed {
+        let all = self.window.conversations.iter();
+        let shown = all.map(|c| c.conversation.clone());
         GateClosed {
             reason,
             shown: shown.collect(),
@@ -100,14 +141,28 @@ impl Record {
                 Body::GateCases(c) => {
                     now.cases.insert(c.conversation.clone(), c);
                 }
-                Body::GateOpened(window) => {
-                    now.open = Some(Open {
-                        window,
-                        spent: Spent::default(),
-                    });
+                Body::GateOpened(window) => now.open = Some(Open::new(window)),
+                Body::GateStarted(of) => {
+                    if let (Some(open), Some(cand)) = (&mut now.open, event.cand) {
+                        let runs = Vec::new();
+                        open.under = Some(Under { cand, of, runs });
+                    }
+                }
+                Body::GateRunStarted(run) => {
+                    if let Some(under) = now.open.as_mut().and_then(|o| o.under.as_mut()) {
+                        under.runs.push((run.run, None));
+                    }
+                }
+                Body::GateRun(run) => {
+                    let under = now.open.as_mut().and_then(|o| o.under.as_mut());
+                    let last = under.and_then(|under| under.runs.last_mut());
+                    if let Some(last) = last.filter(|last| last.0 == run.run) {
+                        last.1 = Some(run);
+                    }
                 }
                 Body::GateQuery(q) => {
                     if let Some(open) = &mut now.open {
+                        open.under = None;
                         open.spent.queries += 1;
                         open.spent.accepts += u32::from(q.accepted);
                     }
@@ -132,9 +187,8 @@ impl Record {
         if let Some(reason) = reason
             && let Some(open) = now.open.take()
         {
-            let closed = open.closed(reason);
-            now.shown.extend(closed.shown.iter().cloned());
-            now.unsaid = Some(closed);
+            now.shown.extend(open.closed(reason).shown);
+            now.unsaid = Some((open, reason));
         }
         Ok(now)
     }
@@ -285,11 +339,47 @@ pub struct Gate<'a> {
 /// `None` is for one that is not scored.
 pub type Measure<'a> = &'a dyn Fn(&ConversationId, Seq) -> Result<Option<Measured>, Error>;
 
+/// What carries out the fresh runs of a comparison.
+pub trait Fresh {
+    type Error: From<Error>;
+
+    /// Says that it begins, or that it goes on after `done` of its `runs`.
+    fn begins(&mut self, runs: u64, done: u64);
+
+    /// The name of the next run, which no other has.
+    fn name(&mut self) -> ConversationId;
+
+    /// Carries out the run `id`, which may take `left` tokens.
+    fn run(&mut self, of: Paired, id: &ConversationId, left: u64) -> Result<GateRun, Self::Error>;
+
+    /// Whether the agent began in the run `id`, which did not end.
+    fn began(&self, id: &ConversationId) -> Result<bool, Self::Error>;
+
+    /// Says what came of it. It is on disk.
+    fn ended(&mut self, query: &GateQuery);
+}
+
 /// A candidate at the gate: its last commit, and the last of `main`.
 pub struct Asked<'a> {
     pub id: &'a CandId,
     pub commit: &'a Commit,
     pub main: &'a Commit,
+}
+
+impl Asked<'_> {
+    pub fn judged(&self, verdict: Verdict) -> Judged {
+        Judged {
+            verdict,
+            commit: self.commit.clone(),
+            main: self.main.clone(),
+        }
+    }
+
+    /// Whether the comparison is of this candidate, as it is and on this
+    /// `main`.
+    fn is(&self, under: &Under) -> bool {
+        (&under.cand, &under.of.commit, &under.of.main) == (self.id, self.commit, self.main)
+    }
 }
 
 impl Gate<'_> {
@@ -310,28 +400,19 @@ impl Gate<'_> {
     /// The caller has checked, with the record held, that `cand` is still
     /// where it left it and that `cand.main` is still the commit of `main`.
     pub fn judge(&self, cand: Asked, measure: Measure) -> Result<Judged, Error> {
-        let judged = |verdict| Judged {
-            verdict,
-            commit: cand.commit.clone(),
-            main: cand.main.clone(),
-        };
-        let held = self.record;
-        if held.accepted(&cand)? {
-            return Ok(judged(Verdict::Accept));
+        if self.record.accepted(&cand)? {
+            return Ok(cand.judged(Verdict::Accept));
         }
         let mut now = self.now()?;
-        let mut open = match now.open.take() {
+        let open = match now.open.take() {
             Some(open) => open,
             None => {
                 let all = Conversations::read(self.log, self.ids, self.recipe);
                 let placed = all.map_err(unread)?;
                 let placed = placed.placed(self.recipe, self.closed, &now);
                 match self.open(&placed, &now, None)? {
-                    Some(window) => Open {
-                        window,
-                        spent: Spent::default(),
-                    },
-                    None => return Ok(judged(Verdict::Defer)),
+                    Some(window) => Open::new(window),
+                    None => return Ok(cand.judged(Verdict::Defer)),
                 }
             }
         };
@@ -339,10 +420,8 @@ impl Gate<'_> {
         let (mut fixes, mut breaks) = (Vec::new(), Vec::new());
         let heads = &open.window.conversations;
         for (conversation, head) in heads.iter().map(|h| (&h.conversation, &h.head)) {
-            let again = 0..self.recipe.gate.reproduce.get();
-            let measured = again.map(|_| measure(conversation, *head).map_err(unread));
             // One that is not scored is neither.
-            let Some(measured) = measured.collect::<Result<Option<Vec<_>>, _>>()? else {
+            let Some(measured) = self.replayed(conversation, *head, measure)? else {
                 continue;
             };
             if fixed(&measured) {
@@ -354,31 +433,190 @@ impl Gate<'_> {
         }
         let rule = self.recipe.gate.rule();
         let holds = rule.holds(fixes.len() as u32, breaks.len() as u32);
-        // What is frozen did not come here: the mechanical gate refused it.
-        let verdict = kernel::gate(false, open.spent, self.recipe.gate.budget(), holds);
-        let accepted = verdict == Verdict::Accept;
+        let verdict = self.verdict(&open, holds);
         let query = GateQuery {
             commit: cand.commit.clone(),
             main: cand.main.clone(),
             fixed: fixes,
             broken: breaks,
-            accepted,
+            tokens: None,
+            incomplete: None,
+            accepted: verdict == Verdict::Accept,
         };
-        // On disk before anyone gets the bit.
-        held.write(Some(cand.id), Body::GateQuery(query))?;
+        self.answer(open, cand.id, query)?;
+        Ok(cand.judged(verdict))
+    }
+
+    /// What the replay of a conversation gives each time. `None` if it is not
+    /// scored.
+    fn replayed(
+        &self,
+        c: &ConversationId,
+        head: Seq,
+        measure: Measure,
+    ) -> Result<Option<Vec<Measured>>, Error> {
+        let again = 0..self.recipe.gate.reproduce.get();
+        let measured = again.map(|_| measure(c, head).map_err(unread));
+        measured.collect()
+    }
+
+    fn verdict(&self, open: &Open, holds: bool) -> Verdict {
+        // What is frozen did not come here: the mechanical gate refused it.
+        kernel::gate(false, open.spent, self.recipe.gate.budget(), holds)
+    }
+
+    /// Writes the answer to a query of `open`, and that the window is closed if
+    /// it was the last. It is on disk before anyone gets the bit.
+    fn answer(&self, mut open: Open, cand: &CandId, query: GateQuery) -> Result<(), Error> {
         open.spent.queries += 1;
-        open.spent.accepts += u32::from(accepted);
+        open.spent.accepts += u32::from(query.accepted);
+        self.record.write(Some(cand), Body::GateQuery(query))?;
         if let Some(reason) = spent(self.recipe, open.spent) {
-            held.write(None, Body::GateClosed(open.closed(reason)))?;
+            let closed = open.closed(reason);
+            self.record.write(None, Body::GateClosed(closed))?;
         }
-        Ok(judged(verdict))
+        Ok(())
+    }
+
+    /// Before the window is looked at for `cand`: its answer, if it was
+    /// accepted already, as [`judge`](Self::judge) has it. A comparison that is
+    /// under way of another candidate, or on another `main`, does not go on.
+    pub fn asked(&self, cand: &Asked) -> Result<Option<Judged>, Error> {
+        if self.record.accepted(cand)? {
+            return Ok(Some(cand.judged(Verdict::Accept)));
+        }
+        if let Some(mut open) = self.now()?.open
+            && let Some(under) = open.under.take_if(|under| !cand.is(under))
+        {
+            let (cand, query) = under.given_up(Missing::Stopped);
+            self.answer(open, &cand, query)?;
+        }
+        Ok(None)
+    }
+
+    /// Whether `cand` lands, by fresh runs of the cases of the window, which is
+    /// open, and by the replay if the recipe has that too. The query is spent
+    /// before the first run.
+    ///
+    /// Each run is on disk before the next. So a comparison that was stopped
+    /// goes on where it was, except that a run which was under way is not done
+    /// again: with that one it is not complete, unless its agent had not begun.
+    ///
+    /// The caller has asked [`asked`](Self::asked) first, with the record held
+    /// from then on.
+    pub fn compare<F: Fresh>(
+        &self,
+        cand: Asked,
+        measure: Measure,
+        fresh: &mut F,
+    ) -> Result<Judged, F::Error> {
+        // It was open a moment ago. If not, it opens again for the next submit.
+        let Some(mut open) = self.now()?.open else {
+            return Ok(cand.judged(Verdict::Defer));
+        };
+        let gate = &self.recipe.gate;
+        let family = |head: &GateHead| {
+            let replayed = match gate.evidence.replay {
+                true => self.replayed(&head.conversation, head.head, measure)?,
+                false => None,
+            };
+            Ok(FamilyCases {
+                fresh: head.cases.len(),
+                replayed: replayed.unwrap_or_default(),
+            })
+        };
+        let families = open.window.conversations.iter().map(family);
+        let families = families.collect::<Result<Vec<_>, Error>>()?;
+        let cases = families.iter().map(|f| f.fresh).sum::<usize>();
+        let runs = cases as u64 * 2 * u64::from(gate.reproduce.get());
+        let comparison = Comparison::new(families, gate.reproduce, gate.limits());
+        // The window did not open with too many.
+        let mut comparison =
+            comparison.map_err(|e| Error::Recipe(format!("nothing can be compared: {e:?}")))?;
+
+        let under = open.under.take();
+        for (id, ran) in under.iter().flat_map(|under| &under.runs) {
+            comparison.ran(match ran {
+                Some(ran) => shown(ran.end, ran.outage, ran.passed, ran.tokens),
+                None if fresh.began(id)? => Err(Missing::Stopped),
+                None => Err(Missing::Setup),
+            });
+        }
+        let done = under.iter().flat_map(|under| &under.runs);
+        let done = done
+            .filter_map(|run| run.1.as_ref())
+            .filter(|run| run.end != RunEnd::SetupFailed);
+        let done = done.count() as u64;
+        fresh.begins(runs, done);
+        if under.is_none() {
+            let started = GateStarted {
+                commit: cand.commit.clone(),
+                main: cand.main.clone(),
+                runs,
+            };
+            self.record
+                .write(Some(cand.id), Body::GateStarted(started))?;
+        }
+        while let Some((of, left)) = comparison.next() {
+            let run = fresh.name();
+            let started = GateRunStarted {
+                of,
+                run: run.clone(),
+            };
+            self.record
+                .write(Some(cand.id), Body::GateRunStarted(started))?;
+            let ran = fresh.run(of, &run, left)?;
+            comparison.ran(shown(ran.end, ran.outage, ran.passed, ran.tokens));
+            self.record.write(Some(cand.id), Body::GateRun(ran))?;
+        }
+
+        let compared = comparison.compared();
+        let holds = compared.holds(gate.rule(), self.recipe.objective.cost_cap);
+        let verdict = self.verdict(&open, holds);
+        let named = |all: Vec<usize>| {
+            let of = |i: usize| open.window.conversations[i].conversation.clone();
+            all.into_iter().map(of).collect()
+        };
+        let (fixed, broken, tokens, incomplete) = match compared {
+            Compared::Complete {
+                fixed,
+                broken,
+                tokens: [main, candidate],
+            } => {
+                let tokens = GateTokens { main, candidate };
+                (named(fixed), named(broken), Some(tokens), None)
+            }
+            Compared::Incomplete(why) => (vec![], vec![], None, Some(why)),
+        };
+        let query = GateQuery {
+            commit: cand.commit.clone(),
+            main: cand.main.clone(),
+            fixed,
+            broken,
+            tokens,
+            incomplete,
+            accepted: verdict == Verdict::Accept,
+        };
+        self.answer(open, cand.id, query.clone())?;
+        fresh.ended(&query);
+        Ok(cand.judged(verdict))
+    }
+
+    /// Closes `open`. A comparison that was under way is not complete.
+    fn close(&self, mut open: Open, reason: GateClosing) -> Result<(), Error> {
+        if let Some(under) = open.under.take() {
+            let (cand, query) = under.given_up(Missing::Changed);
+            self.record.write(Some(&cand), Body::GateQuery(query))?;
+        }
+        self.record
+            .write(None, Body::GateClosed(open.closed(reason)))
     }
 
     /// Where the gate is now. A window that is closed has its line then.
     pub fn now(&self) -> Result<Recorded, Error> {
         let mut now = self.record.record.now(self.recipe, self.at)?;
-        if let Some(closed) = now.unsaid.take() {
-            self.record.write(None, Body::GateClosed(closed))?;
+        if let Some((open, reason)) = now.unsaid.take() {
+            self.close(open, reason)?;
         }
         Ok(now)
     }
@@ -399,14 +637,14 @@ impl Gate<'_> {
         {
             return Ok(Some(still));
         }
-        let closed = open.closed(GateClosing::Changed);
-        self.record.write(None, Body::GateClosed(closed))?;
+        self.close(open, GateClosing::Changed)?;
         Ok(None)
     }
 
     /// Opens the gate window of `placed`, if it is full: where the gate is
     /// `now`, with none open. Each conversation is read up to where it is now,
-    /// or up to where its cases were made from.
+    /// or up to where its cases were made from. It is an error if one decision
+    /// on it takes more runs than the recipe allows.
     pub fn open(
         &self,
         placed: &[Placed],
@@ -435,6 +673,8 @@ impl Gate<'_> {
             conversations: gate.into_iter().map(head).collect::<Result<_, Error>>()?,
             inputs,
         };
+        let cases = window.conversations.iter().map(|c| c.cases.len());
+        self.recipe.gate.fits(cases.sum())?;
         self.record.write(None, Body::GateOpened(window.clone()))?;
         Ok(Some(window))
     }

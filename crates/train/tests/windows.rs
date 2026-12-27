@@ -58,7 +58,6 @@ fn the_recipe_is_read_whole_or_not_at_all() {
         ("cap = 1", "cap = 1\ncpa = 1"),
         ("[gate]", "[schedule]\ntrigger = \"x\"\n\n[gate]"),
         ("dev = 40", "dev = 40\ntrain = 100"),
-        ("[objective]", "[objective]\ncost_cap = \"+10% tokens\""),
     ] {
         let e = why(old, new);
         assert!(e.contains("unknown field"), "{e}");
@@ -112,10 +111,10 @@ fn the_recipe_is_read_whole_or_not_at_all() {
         assert!(evidence.replay && !evidence.fresh);
     }
     for (evidence, says) in [
-        ("[\"fresh\"]", "can't measure `fresh` yet"),
-        ("[\"replay\", \"fresh\"]", "can't measure `fresh` yet"),
-        ("[]", "there is `[\"replay\"]`"),
-        ("[\"replay\", \"replay\"]", "there is `[\"replay\"]`"),
+        ("[\"fresh\"]", "which needs [fresh]"),
+        ("[\"replay\", \"fresh\"]", "which needs [fresh]"),
+        ("[]", "name one or both, once"),
+        ("[\"replay\", \"replay\"]", "name one or both, once"),
     ] {
         let e = why("cap = 1", &format!("cap = 1\nevidence = {evidence}"));
         assert!(e.contains(says), "{e}");

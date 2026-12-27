@@ -7,9 +7,9 @@
 //! over in silence.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
-use kernel::{Lists, Param, Rule, WindowBudget};
+use kernel::{CostCap, Lists, Param, Rule, RunLimits, WindowBudget};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use types::Allow;
@@ -45,6 +45,10 @@ pub struct Objective {
     /// The checks that count, each one of [`kernel::CHECKS`]. A
     /// conversation that has none of them counts for no window's size.
     pub outcomes: Vec<String>,
+    /// `+10% tokens`: how many more tokens a candidate may take in its fresh
+    /// runs than `main`.
+    #[serde(default, deserialize_with = "cost_cap")]
+    pub cost_cap: Option<CostCap>,
 }
 
 /// `[windows]`: how many conversations with an outcome each window holds
@@ -77,6 +81,21 @@ pub struct GateLimits {
     /// What it measures. Without the key that is the replay.
     #[serde(default)]
     pub evidence: Evidence,
+    /// How many fresh runs one decision may take, without those that could not
+    /// be set up.
+    #[serde(default = "max_runs")]
+    pub max_runs: NonZeroU64,
+    /// The tokens of those runs, in and out, of both versions.
+    #[serde(default = "max_tokens")]
+    pub max_tokens: NonZeroU64,
+}
+
+fn max_runs() -> NonZeroU64 {
+    const { NonZeroU64::new(20).unwrap() }
+}
+
+fn max_tokens() -> NonZeroU64 {
+    const { NonZeroU64::new(1_000_000).unwrap() }
 }
 
 /// `evidence = ["replay", "fresh"]`: the replay of a conversation, runs of the
@@ -101,13 +120,13 @@ impl TryFrom<Vec<String>> for Evidence {
     type Error = String;
 
     fn try_from(all: Vec<String>) -> Result<Evidence, String> {
-        match all.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-            ["replay"] => Ok(Evidence::default()),
-            _ if all.iter().any(|e| e == "fresh") => {
-                Err("the gate can't measure `fresh` yet".into())
-            }
-            _ => Err("there is `[\"replay\"]`, and no other yet".into()),
-        }
+        let (replay, fresh) = match all.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["replay"] => (true, false),
+            ["fresh"] => (false, true),
+            ["replay", "fresh"] | ["fresh", "replay"] => (true, true),
+            _ => return Err("there are `replay` and `fresh`: name one or both, once".into()),
+        };
+        Ok(Evidence { replay, fresh })
     }
 }
 
@@ -142,6 +161,30 @@ impl GateLimits {
             cap: self.cap.get(),
             queries: self.queries.get(),
         }
+    }
+
+    pub(crate) fn limits(&self) -> RunLimits {
+        RunLimits {
+            runs: self.max_runs.get(),
+            tokens: self.max_tokens.get(),
+        }
+    }
+
+    /// Fails if one decision on so many cases, or on more, takes more runs than
+    /// it may.
+    pub fn fits(&self, cases: usize) -> Result<(), Error> {
+        let (max, repeats) = (self.max_runs, self.reproduce);
+        let runs = (cases as u64).saturating_mul(2 * u64::from(repeats.get()));
+        if runs <= max.get() {
+            return Ok(());
+        }
+        Err(Error::Recipe(format!(
+            "gate.max_runs is {max}, and one decision takes {runs} fresh runs or more: {cases} \
+             cases, each {repeats} times with main and with the candidate. Nothing ran, and no \
+             query is spent. Set gate.max_runs to {runs} or more, or windows.gate or \
+             gate.reproduce lower. Any change of train.toml has the cases of a gate window made \
+             again, which can ask the model again"
+        )))
     }
 }
 
@@ -295,6 +338,16 @@ pub struct TrainBudget {
     pub fresh_tokens: u64,
 }
 
+fn cost_cap<'de, D: Deserializer<'de>>(from: D) -> Result<Option<CostCap>, D::Error> {
+    let cap = String::deserialize(from)?;
+    let percent = cap
+        .strip_prefix('+')
+        .and_then(|c| c.strip_suffix("% tokens"));
+    let percent = percent.and_then(|n| n.parse().ok());
+    let wrong = || serde::de::Error::custom(format!("`{cap}` is no cap; one is `+10% tokens`"));
+    percent.map(|n| Some(CostCap(n))).ok_or_else(wrong)
+}
+
 fn plugin<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
     named(String::deserialize(from)?)
 }
@@ -400,6 +453,25 @@ impl Recipe {
         if let Some(name) = recipe.settings.keys().find(|n| !generators.contains(n)) {
             let why = format!("[settings.{name}]: plugins.generators has no `{name}`");
             return Err(Error::Recipe(why));
+        }
+        let evidence = recipe.gate.evidence;
+        if evidence.fresh {
+            let grades = recipe
+                .plugins
+                .as_ref()
+                .and_then(|p| p.task_verifier.as_ref());
+            if recipe.fresh.is_none() || grades.is_none() {
+                let why = "gate.evidence has `fresh`, which needs [fresh] and \
+                           plugins.task_verifier, which grades a run";
+                return Err(Error::Recipe(why.into()));
+            }
+        } else if recipe.objective.cost_cap.is_some() {
+            let why = "objective.cost_cap needs `fresh` in gate.evidence: a replay takes no tokens";
+            return Err(Error::Recipe(why.into()));
+        }
+        // Each conversation counts only with a case then.
+        if evidence.fresh && !evidence.replay {
+            recipe.gate.fits(recipe.windows.gate.get() as usize)?;
         }
         Ok(recipe)
     }

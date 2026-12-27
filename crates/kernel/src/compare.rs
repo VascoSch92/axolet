@@ -8,7 +8,7 @@
 
 use std::num::NonZeroU32;
 
-use types::RunEnd;
+use types::{Missing, Paired, RunEnd, Side};
 
 use crate::{Failure, Measured, Rule, broken};
 
@@ -16,43 +16,12 @@ use crate::{Failure, Measured, Rule, broken};
 /// nothing by then, so another try is no second chance.
 const SETUPS: u32 = 3;
 
-/// The two versions that are compared.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Main,
-    Candidate,
-}
-
-/// One run of a comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Paired {
-    /// Its case, counted through all families.
-    pub case: usize,
-    pub repeat: u32,
-    pub side: Side,
-}
-
 /// What a run showed of its version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub passed: bool,
     /// In and out.
     pub tokens: u64,
-}
-
-/// Why a run showed nothing of its version. It is no failed task.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Missing {
-    /// It did not run yet.
-    NotRun,
-    /// Its workspace could not be set up. The agent did nothing.
-    Setup,
-    /// The model's provider gave no reply that could be used.
-    Outage,
-    /// What checks the task gave no answer.
-    Ungraded,
-    /// The tokens of the decision were spent.
-    Tokens,
 }
 
 /// Whether a model call that gave no reply failed for the provider's sake: so

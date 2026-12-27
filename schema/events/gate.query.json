@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "gate.query",
-  "description": "What the gate of training measured of a candidate on the gate window, and what it said, in the gate's record. fixed and broken name conversations. The search gets accepted, and nothing else (T3).",
+  "description": "What the gate of training measured of a candidate on the gate window, and what it said, in the gate's record. fixed and broken name conversations. tokens is what all fresh runs of each version took, in and out. incomplete says why the two were not compared: it is rejected then, and that says nothing of it. The search gets accepted, and nothing else (T3).",
   "$ref": "envelope.json",
   "required": ["kind", "cand", "body"],
   "properties": {
@@ -14,6 +14,17 @@
         "main": { "$ref": "envelope.json#/$defs/commit" },
         "fixed": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "broken": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "tokens": {
+          "type": "object",
+          "required": ["main", "candidate"],
+          "properties": {
+            "main": { "type": "integer", "minimum": 0 },
+            "candidate": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "incomplete": {
+          "enum": ["not_run", "setup", "outage", "ungraded", "tokens", "stopped", "changed"]
+        },
         "accepted": { "type": "boolean" }
       }
     }

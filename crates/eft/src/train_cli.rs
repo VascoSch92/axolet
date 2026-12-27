@@ -2,6 +2,7 @@
 //! `train.toml` names.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::Args;
 use harness::{Error, FileSecrets, Trained};
@@ -30,8 +31,8 @@ fn train(args: TrainArgs) -> Result<(), String> {
     let source = harness::default_source().ok_or("HOME is not set")?;
     let path = harness::default_secrets().ok_or("HOME is not set")?;
     let secrets = FileSecrets::open(&path).map_err(|e| e.to_string())?;
-    let mut tell = |note: String| eprintln!("{}", clean(&note));
-    let trained = harness::train(&source, Box::new(secrets), args.unconfined, &mut tell);
+    let tell = Arc::new(|note: String| eprintln!("{}", clean(&note)));
+    let trained = harness::train(&source, Box::new(secrets), args.unconfined, tell);
     let trained = trained.map_err(|e| match e {
         Error::Unconfined => format!("{e}; --unconfined builds it without one"),
         e => e.to_string(),
@@ -39,8 +40,9 @@ fn train(args: TrainArgs) -> Result<(), String> {
     match trained? {
         Trained::Waits { has, needs } => println!(
             "Nothing is trained yet: the gate has {has} of the {needs} conversations it needs. \
-             A conversation counts if you were asked about a call in it, and the newest are \
-             set aside first, for the test."
+             A conversation counts if you were asked about a call in it, or with `fresh` in \
+             gate.evidence if a case was made of it. The newest are set aside first, for the \
+             test."
         ),
         Trained::NoFailure => println!(
             "There is nothing to learn: in no conversation that it may learn from does the \
