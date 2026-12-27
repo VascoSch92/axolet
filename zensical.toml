@@ -10,7 +10,6 @@ nav = [
   { "About" = [
     { "What eft is" = "index.md" },
     { "Get started" = "start.md" },
-    { "Philosophy" = "philosophy.md" },
     { "Architecture" = "architecture.md" },
   ] },
   { "Harness" = [

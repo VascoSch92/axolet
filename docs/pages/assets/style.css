@@ -160,6 +160,8 @@
 .screen .skin { color: var(--eft-skin); }
 .screen .you { color: var(--eft-you); }
 .screen .core { color: var(--eft-answer); }
+.screen .math { color: var(--eft-math); }
+.screen .ask { color: var(--eft-ask); }
 .screen .line { color: var(--eft-dim); }
 
 /* A light page keeps the screen dark, as a terminal. */

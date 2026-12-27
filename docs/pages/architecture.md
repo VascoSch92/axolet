@@ -1,84 +1,131 @@
 # Architecture
 
-eft has three parts: a program, your agent, and what the two have done together.
+An agent that improves itself needs three things: something that runs it,
+something that knows which version runs, and something that proposes a better
+one. In eft these are three separate parts, on one core:
 
-<div class="screen"><pre><code>        <i class="you">you</i>
-         │
-         ▼
- ┌───────────────┐
- │ screen, chat  │   or a program of yours
- └───────┬───────┘
-         ▼
- ┌───────────────┐        ┌─ plugins, in WebAssembly ─────────────┐
- │   <i class="core">the core</i>    │ ─────▶ │  context · model · policies · tools   │
- │               │ ◀───── │                                       │
- │    decides    │        └───────────────────────────────────────┘
- │    checks     │
- │  writes down  │        ┌─ gateway ─────────────────────────────┐
- │               │ ─────▶ │  files · commands · network           │
- └───────┬───────┘        └───────────────────────────────────────┘
-         ▼
-  the log, on disk</code></pre></div>
+<div class="screen"><pre><code>         <i class="line">┌───────────────────── </i>your conversations <i class="line">──────────────────────┐</i>
+         <i class="line">│                                                               ▼</i>
+<i class="line">┌─────────────────┐             ┌─────────────────┐             ┌─────────────────┐</i>
+<i class="line">│   </i><i class="you">the harness   </i><i class="line">│             │    </i><i class="math">versions     </i><i class="line">│ </i>a change    <i class="line">│    </i><i class="core">learning     </i><i class="line">│</i>
+<i class="line">│                 │ ◀────────── │                 │ ◀────────── │                 │</i>
+<i class="line">│    </i>runs your    <i class="line">│ </i>the commit  <i class="line">│  </i>decide which   <i class="line">│ ──────────▶ │    </i>proposes     <i class="line">│</i>
+<i class="line">│  </i>conversations  <i class="line">│   </i>to run    <i class="line">│   </i>agent runs    <i class="line">│ </i>yes or no   <i class="line">│     </i>changes     <i class="line">│</i>
+<i class="line">└─────────────────┘             └─────────────────┘             └─────────────────┘</i>
+                                         <i class="line">▲</i>
+                                    your edits
+                                 and each new eft
 
-| Part | Where it is | What it is |
-|---|---|---|
-| **The program** | `eft` | the core and the screen, one binary written in Rust |
-| **Your agent** | `~/.eft/source` | a git repository with its settings and its plugins |
-| **Your history** | `~/.eft/store` | the log of each conversation, with its texts and files |
+<i class="line">┌─────────────────────────────────────────────────────────────────────────────────┐</i>
+<i class="line">│ </i><i class="ask">the core   </i>the decision on each call · the gateway · the log · the gate         <i class="line">│</i>
+<i class="line">└─────────────────────────────────────────────────────────────────────────────────┘</i></code></pre></div>
 
-They are apart on purpose. You can update the program and keep your agent, go
-back to an old agent and keep your history, or look at your history without
-running either.
+- **The harness** answers *what may run now*. It gives the model its context,
+  runs the tools and logs everything.
+- **Versions** answer *what is running, and how it got there*. Every version of
+  the agent is a git commit.
+- **Learning** answers *what should change*. It reads the logs and proposes a
+  change. It can't put it in place.
 
-Your keys are in none of them, but in a file of their own, `~/.eft/secrets.toml`.
+They are apart so that each stays simple to trust: learning never writes what
+runs, versions never judge what is better, and the harness never changes itself
+while it works.
 
-## The core
+## Who decides
 
-It is the part that no plugin can change:
+One idea is in all three parts: **the one who knows declares, the core decides,
+and the gateway enforces.**
 
-- **The loop** runs a turn step by step, and counts what it spends.
-- **The decision** on each call is made from the votes of all policies.
-- **The gateway** is the only way a plugin gets to files, commands and the
-  network. It also holds your keys: a plugin can only name one. A command that
-  you allow is not [held back](harness/permissions.md#what-is-not-protected)
-  yet.
-- **The log** is written only here, and before anything runs.
-- **The gate** decides if a change to the agent becomes its next version.
+<div class="screen"><pre><code><i class="line">┌──────────────────────┐      ┌──────────────────────┐      ┌─────────────────────┐</i>
+<i class="line">│       </i><i class="you">declares       </i><i class="line">│      │       </i><i class="ask">decides        </i><i class="line">│      │      </i><i class="core">enforces       </i><i class="line">│</i>
+<i class="line">│       a plugin       │      │       the core       │      │     the gateway     │</i>
+<i class="line">│                      │ ───▶ │                      │ ───▶ │                     │</i>
+<i class="line">│ </i>what this call would <i class="line">│      │     </i>may it run?      <i class="line">│      │ </i>does it touch only  <i class="line">│</i>
+<i class="line">│    </i>read and write    <i class="line">│      │ </i>yes, ask you, or no  <i class="line">│      │ </i>what was declared?  <i class="line">│</i>
+<i class="line">└──────────────────────┘      └──────────────────────┘      └─────────────────────┘</i></code></pre></div>
 
-[A turn, step by step](harness/turn.md)
+What a plugin declares is a claim, never a permission. If it says nothing, it
+counts as touching everything. Each policy votes, and the strictest vote wins,
+so one more policy can only make the agent stricter.
 
-## The plugins
+Every check is in the core, and the agent can't edit the core. So you have one
+place to look, and nothing goes around it. The gap today is a command that you
+allow: once it runs, it is [not held back](harness/permissions.md#what-is-not-protected)
+yet.
 
-Each is a small Rust crate, compiled to WebAssembly. That matters for two
-reasons:
+[A turn, step by step](harness/turn.md) · [The plugins](harness/plugins.md)
 
-- **It is closed in.** A plugin can't open a file or a connection by itself. It
-  has only the functions that its kind gets, and only a tool gets the gateway.
-- **It can be replaced.** The interface between the core and a plugin is
-  written down, so you can change one without touching the rest.
+## Versions
 
-A plugin remembers nothing between two calls. What it has to know about the
-conversation, it reads from the log.
+Three write to the agent: you, each new eft, and learning.
 
-[The kinds of plugins](harness/plugins.md)
+<div class="screen"><pre><code>                               <i class="line">a change, on a branch of its own</i>
+                                <i class="ask">╭────●────●─── the gate ───╮</i>
+<i class="core">main    ●───────────●───────────●──────────────────────────●───────────●────▶</i>
+    eft init    your edit   a new eft                   learned    your edit</code></pre></div>
+
+- **Each has its own files.** Learning can't touch the plugins that eft ships
+  or your settings, and a new eft doesn't touch your own plugins.
+- **`main` only grows.** No commit is ever changed, so going back is exact, and
+  each turn in the log names the commit it ran.
+- **What lands is what was tested.** If `main` moved while a change was at the
+  gate, the change is tested again.
+- **A new eft always gets in.** If one of your plugins no longer works with it,
+  that plugin is turned off, and eft tells you.
+
+[More about versions](harness/versions.md)
+
+## Learning
+
+It has the shape of training a model. What is trained is not the model, but the
+plugins around it:
+
+<div class="screen"><pre><code>   <i class="line">model(x)           loss           backward           step           validate</i>
+      <i class="line">│                │                │                │                │</i>
+<i class="line">┌────────────┐   ┌────────────┐   ┌────────────┐   ┌────────────┐   ┌────────────┐</i>
+<i class="line">│    </i><i class="ask">run     </i><i class="line">│   │   </i><i class="ask">score    </i><i class="line">│   │   </i><i class="core">blame    </i><i class="line">│   │   </i><i class="core">change   </i><i class="line">│   │ </i><i class="ask">test, keep </i><i class="line">│</i>
+<i class="line">│            │──▶│            │──▶│            │──▶│            │──▶│            │</i>
+<i class="line">│  </i>harness   <i class="line">│   │  </i>the core  <i class="line">│   │  </i>a plugin  <i class="line">│   │  </i>a plugin  <i class="line">│   │  </i>the core  <i class="line">│</i>
+<i class="line">└────────────┘   └────────────┘   └────────────┘   └────────────┘   └────────────┘</i>
+                                                         <i class="line">▲                  │</i>
+                                                         <i class="line">└─── </i>yes or no <i class="line">────┘</i></code></pre></div>
+
+The two blue steps are plugins, so you can use another way to learn. The yellow
+ones are not: the core scores, and the core has the last word.
+
+It learns from your conversations, not from a benchmark. There are few of them,
+so they are split by time, and each group has one use:
+
+<div class="screen"><pre><code><i class="line">older                                                                        newer</i>
+<i class="you">├─────────────── train ────────────────┤ </i><i class="math">├── dev ───┤ </i><i class="ask">├─── gate ───┤ </i><i class="core">├─── test ───┤</i>
+          it learns from these           it tries on    yes or no      held back</code></pre></div>
+
+From the gate, learning hears only yes or no. If it saw the scores, it would
+learn to pass the test instead of to work better for you. The number of changes
+that one gate may accept is limited too.
+
+Today it learns one thing: [to refuse what you keep denying](harness/learning.md).
+
+## What is on your machine
+
+| Where | What it is |
+|---|---|
+| `eft` | the program: the core and the screen, one binary written in Rust |
+| `~/.eft/source` | your agent: a git repository with its settings and its plugins |
+| `~/.eft/store` | your history: the log of each conversation, with its texts and files |
+| `~/.eft/secrets.toml` | your keys |
+
+You can update the program and keep your agent, or go back to an old agent and
+keep your history.
 
 ## The code
 
 The program is made of small crates, in `crates/`:
 
-| Crate | What it does |
+| Part | Crates |
 |---|---|
-| `types` | the events, and the other types that all share |
-| `kernel` | the decisions, as pure functions: no files, no network |
-| `event-log` | the log and its texts, on disk |
-| `gateway` | files, commands and the network, each checked first |
-| `host` | loads the plugins and runs them, with limits |
-| `agent-loop` | carries out what the kernel decides, step by step |
-| `versions` | the agent's repository: its versions and the gate |
-| `train` | learning: the windows, the replay and the score |
-| `harness` | all of the above as one agent, [for your own program](harness/api/index.md) |
-| `tui` | the input box and the drawing |
-| `eft` | the commands, the chat and the screen |
-
-The decisions are in a crate that can't touch anything, so they can be tested,
-and some of them proved, without a model or a disk.
+| **The core** | `kernel` decides, as pure functions · `gateway` reaches files, commands and the network · `event-log` writes the log · `types` has what all share |
+| **The harness** | `agent-loop` runs a turn · `host` runs the plugins, in WebAssembly |
+| **Versions** | `versions` has the commits and the gate |
+| **Learning** | `train` splits the conversations and scores |
+| **To use it** | `harness` is all of this as [one crate for your program](harness/api/index.md) · `tui` draws · `eft` has the commands, the chat and the screen |
