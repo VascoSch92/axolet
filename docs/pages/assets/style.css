@@ -1,28 +1,12 @@
 /* The colours of the TUI, crates/tui/src/draw.rs, and the two pinks of its
-   axolotl. A light page has them darker, so that they can be read. */
+   axolotl. The docs are always dark, as it is. */
 :root {
   --eft-gill: #d65480;
   --eft-lid: #e288a4;
   --eft-skin: #fab2c8;
 }
 
-[data-md-color-scheme="default"] {
-  --eft-you: #8f35a8;
-  --eft-answer: #1a63a8;
-  --eft-code: #0b6b78;
-  --eft-math: #3f7321;
-  --eft-ask: #8a5a00;
-  --eft-error: #b83232;
-  --eft-dim: #6a6a6a;
-  --eft-border: #d4d4d4;
-  --eft-text: #242424;
-  --eft-page: #fff;
-  --eft-box: #f6f6f6;
-  --eft-bar: #f1f1f1;
-}
-
-[data-md-color-scheme="slate"],
-[data-md-color-scheme="default"] .screen {
+[data-md-color-scheme="slate"] {
   --eft-you: #c678dd;
   --eft-answer: #61afef;
   --eft-code: #56b6c2;
@@ -35,10 +19,7 @@
   --eft-page: #181818;
   --eft-box: #1f1f1f;
   --eft-bar: #242424;
-}
 
-[data-md-color-scheme="default"],
-[data-md-color-scheme="slate"] {
   --md-default-bg-color: var(--eft-page);
   --md-default-fg-color: var(--eft-text);
   --md-default-fg-color--light: var(--eft-dim);
@@ -80,12 +61,8 @@
 }
 
 [data-md-color-accent="custom"] {
-  --md-accent-fg-color: var(--eft-gill);
-  --md-accent-fg-color--transparent: #d654801a;
-}
-
-[data-md-color-scheme="slate"][data-md-color-accent="custom"] {
   --md-accent-fg-color: var(--eft-lid);
+  --md-accent-fg-color--transparent: #d654801a;
 }
 
 .md-search__button,
@@ -163,12 +140,6 @@
 .screen .math { color: var(--eft-math); }
 .screen .ask { color: var(--eft-ask); }
 .screen .line { color: var(--eft-dim); }
-
-/* A light page keeps the screen dark, as a terminal. */
-[data-md-color-scheme="default"] .screen pre > code {
-  color: var(--eft-text);
-  background: var(--eft-page);
-}
 
 /* The logo of the README, on the first page. */
 .md-typeset .logo {
