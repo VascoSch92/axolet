@@ -1,5 +1,5 @@
 ---
-source: crates/eft/src/control_cli.rs
+source: crates/eft/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
  eft › Archive                                                                                                ┊
@@ -62,35 +62,35 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────────╯┊
 ←→ column   ↑↓ choose   enter open   esc hom┊
 
- eft › Versions                                                                                               ┊
-╭ 2 versions on main, 1 fork ───────────────────╮╭ Not committed in cand/3f9a1c2e ───────────────────────────╮┊
-│▌   ○ Not committed in cand/3f9a1c2e           ││ directory       /c/3f9a1c2e                               │┊
-│▌   │ 2 files · eft uses only what is committ… ││ changed from    cccccccc                                  │┊
-│    │                                          ││                                                           │┊
-│    ● Try another policy                       ││ Files that are not committed                              │┊
-│    │ cand/3f9a1c2e rejected · cccccccc · 202… ││ eft.toml                                                  │┊
-│    │                                          ││ new \x1b[2J.md                                            │┊
-│  ● │ Add policy-no-rm                         ││                                                           │┊
-│  │ │ main · bbbbbbbb · 2026-12-02 · ran 3 ti… ││ To make a version of them                                 │┊
-│  │ │                                          ││ cd /c/3f9a1c2e && git add -A && git commit                │┊
-│  ●─╯ eft init                                 ││                                                           │┊
-│      live · aaaaaaaa · 2026-12-01 · ran 1 ti… ││                                                           │┊
-│                                               ││                                                           │┊
-╰───────────────────────────────────────────────╯╰───────────────────────────────────────────────────────────╯┊
-                          ↑↓ choose   enter open   esc home   r read again   q leave                          ┊
+            eft › Versions                                                                                    ┊
+                                                                                                              ┊
+           ╭ 2 versions on main, 1 fork ──────────────────────────────────────────────────────────╮           ┊
+           │   ◎ Not committed in cand/3f9a1c2e                                                   ┃           ┊
+           │   │                                                                                  ┃           ┊
+           │   ● Try another policy  cand/3f9a1c2e rejected                                       ┃           ┊
+           │   │                                                                                  ┃           ┊
+           │ ● │ Add policy-no-rm  main                                                           │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+           ╭ Not committed in cand/3f9a1c2e ──────────────────────────────────────────────────────╮           ┊
+           │ on cccccccc · in /c/3f9a1c2e                                                         ┃           ┊
+           │                                                                                      ┃           ┊
+           │ eft.toml                                                                             │           ┊
+           │ new \x1b[2J.md                                                                       │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+                         ↑↓ choose   enter scroll   esc home   r read again   q leave                         ┊
 
  eft › Versions                             ┊
+                                            ┊
 ╭ 2 versions on main, 1 fork ──────────────╮┊
-│▌   ○ Not committed in cand/3f9a1c2e      ┃┊
-│▌   │ 2 files · eft uses only what is co… ┃┊
-│    │                                     ┃┊
-│    ● Try another policy                  ┃┊
-│    │ cand/3f9a1c2e rejected · cccccccc … ┃┊
-│    │                                     ┃┊
-│  ● │ Add policy-no-rm                    │┊
-│  │ │ main · bbbbbbbb · 2026-12-02 · ran… │┊
+│   ◎ Not committed in cand/3f9a1c2e       ┃┊
+│   │                                      ┃┊
+│   ● Try another policy  cand/3f9a1c2e r… │┊
 ╰──────────────────────────────────────────╯┊
-↑↓ choose   enter open   esc home   r read a┊
+╭ Not committed in cand/3f9a1c2e ──────────╮┊
+│ on cccccccc · in /c/3f9a1c2e             ┃┊
+│                                          │┊
+╰──────────────────────────────────────────╯┊
+↑↓ choose   enter scroll   esc home   r read┊
 
             eft › Plugins                                                                                     ┊
                                                                                                               ┊

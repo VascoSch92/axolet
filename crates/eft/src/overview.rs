@@ -12,7 +12,7 @@ use train::Recipe;
 use types::{
     Body, By, Commit, ConversationId, ConversationState, Event, Snapshot, Timestamp, Vote,
 };
-use versions::{Installed, Ledger, Manifest, Version, Versions};
+use versions::{Installed, Ledger, Version, Versions};
 
 /// Bytes read of one message.
 const MESSAGE_BYTES: usize = 4000;
@@ -300,13 +300,6 @@ fn talks(store: &Path, mut known: Vec<Talk>) -> Result<(Vec<Talk>, Vec<String>),
     }
     all.sort_by(|a, b| (b.last, &a.id).cmp(&(a.last, &b.id)));
     Ok((all, unread))
-}
-
-/// `eft.toml` of `version`.
-pub fn manifest(source: Option<&Path>, version: &Commit) -> Result<Manifest, String> {
-    let source = source.ok_or("HOME is not set")?;
-    let versions = Versions::open(source).map_err(|e| e.to_string())?;
-    versions.manifest(version).map_err(|e| e.to_string())
 }
 
 /// What the log of `id` says, or `None` for a log with no event.

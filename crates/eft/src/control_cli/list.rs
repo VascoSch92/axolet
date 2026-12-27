@@ -17,6 +17,7 @@ use types::{Commit, Timestamp};
 
 use super::{Control, Open, Page};
 use crate::copy;
+use crate::graph::ROWS;
 use crate::text::clean_line;
 
 /// The rows of one in the list: its name, what it says of it, and an empty
@@ -35,8 +36,8 @@ pub(super) struct List {
 pub(super) struct Item {
     pub(super) name: String,
     pub(super) about: Spans,
-    /// What is drawn before it, in each of its rows.
-    pub(super) before: [Spans; TALL],
+    /// Its place in the graph of the versions, in each row there.
+    pub(super) graph: [Spans; ROWS],
 }
 
 impl Control {
@@ -53,33 +54,13 @@ impl Control {
         buffer: &mut Buffer,
     ) -> (Rect, usize) {
         let List { title, note, items } = list;
-        let mut inner = framed(&title, lit, area, buffer);
-        if let Some((style, note)) = note {
-            let rows = wrapped(&vec![(style, note)], inner.width);
-            let [above, rest] = Layout::vertical([
-                Constraint::Length(rows.len() as u16 + 1),
-                Constraint::Min(0),
-            ])
-            .areas(inner);
-            Paragraph::new(rows).render(above, buffer);
-            inner = rest;
-        }
-        let fit = (usize::from(inner.height) + 1) / TALL;
-        let fit = fit.max(1);
-        let top = chosen.map_or(top, |c| top.min(c).max((c + 1).saturating_sub(fit)));
-        // No empty room under the last while there are more above.
-        let top = top.min(items.len().saturating_sub(fit));
+        let inner = framed(&title, lit, area, buffer);
+        let inner = noted(note, inner, buffer);
+        let (top, fit) = in_sight(chosen, top, items.len(), TALL, inner);
         let width = usize::from(inner.width).saturating_sub(3);
         for (k, item) in items.iter().enumerate().skip(top).take(fit) {
             let y = inner.y + ((k - top) * TALL) as u16;
             let on = chosen == Some(k);
-            // Room for what is drawn before it, and at least half for it.
-            let far = item.before.iter().map(|b| Line::from(line(b)).width());
-            let far = far.max().unwrap_or(0).min(width / 2);
-            for (before, y) in item.before.iter().zip(y..inner.bottom()) {
-                buffer.set_line(inner.x + 2, y, &Line::from(line(before)), far as u16);
-            }
-            let width = width - far;
             let name = one_row(&vec![(Style::Plain, item.name.clone())], width);
             let mut name = Line::from(spans(&name));
             let talk = self.seen.conversations.get(k);
@@ -97,7 +78,7 @@ impl Control {
                 if on {
                     buffer.set_string(inner.x, y, "▌", look(bar));
                 }
-                buffer.set_line(inner.x + 2 + far as u16, y, &line, width as u16);
+                buffer.set_line(inner.x + 2, y, &line, width as u16);
             }
             if on {
                 let row = Rect::new(inner.x, y, inner.width, 1).intersection(inner);
@@ -148,8 +129,37 @@ impl Control {
     }
 }
 
+/// Draws the note of a list at the top of `inner`, and returns the room under
+/// it.
+pub(super) fn noted(note: Option<(Style, String)>, inner: Rect, buffer: &mut Buffer) -> Rect {
+    let Some(note) = note else {
+        return inner;
+    };
+    let rows = wrapped(&vec![note], inner.width);
+    let above = Constraint::Length(rows.len() as u16 + 1);
+    let [above, rest] = Layout::vertical([above, Constraint::Min(0)]).areas(inner);
+    Paragraph::new(rows).render(above, buffer);
+    rest
+}
+
+/// The first of `all` to show in `inner`, each `tall` rows, so that the chosen
+/// one is in sight, and how many fit. `top` is the first that was shown.
+pub(super) fn in_sight(
+    chosen: Option<usize>,
+    top: usize,
+    all: usize,
+    tall: usize,
+    inner: Rect,
+) -> (usize, usize) {
+    // The last row of each is empty, or leads to the next.
+    let fit = ((usize::from(inner.height) + 1) / tall).max(1);
+    let top = chosen.map_or(top, |c| top.min(c).max((c + 1).saturating_sub(fit)));
+    // No empty room under the last while there are more above.
+    (top.min(all.saturating_sub(fit)), fit)
+}
+
 /// `text`, as it is, as spans.
-fn line(text: &Spans) -> Vec<Span<'static>> {
+pub(super) fn line(text: &Spans) -> Vec<Span<'static>> {
     let span = |(style, text): &(Style, String)| Span::styled(text.clone(), look(*style));
     text.iter().map(span).collect()
 }
@@ -184,7 +194,7 @@ pub(super) fn framed(title: &str, lit: bool, area: Rect, buffer: &mut Buffer) ->
 
 /// A scrollbar on the right edge of the frame in `area`, if not all of it
 /// is shown.
-fn scrollbar(area: Rect, all: usize, top: usize, shown: usize, buffer: &mut Buffer) {
+pub(super) fn scrollbar(area: Rect, all: usize, top: usize, shown: usize, buffer: &mut Buffer) {
     if all <= shown || area.height < 3 {
         return;
     }
@@ -203,12 +213,8 @@ fn scrollbar(area: Rect, all: usize, top: usize, shown: usize, buffer: &mut Buff
 
 impl Item {
     pub(super) fn new(name: String, about: Spans) -> Item {
-        let before = Default::default();
-        Item {
-            name,
-            about,
-            before,
-        }
+        let graph = Default::default();
+        Item { name, about, graph }
     }
 }
 
@@ -245,10 +251,6 @@ pub(super) fn wrapped(text: &Spans, width: u16) -> Vec<Line<'static>> {
 
 pub(super) fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
-}
-
-pub(super) fn some(text: String) -> String {
-    if text.is_empty() { "-".into() } else { text }
 }
 
 pub(super) fn short(commit: &Commit) -> String {

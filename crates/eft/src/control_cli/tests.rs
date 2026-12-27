@@ -1,10 +1,11 @@
-use ::versions::{Installed, Version};
+use ::versions::{FileChange, Installed, Version};
 use tui::buffer::snapshot;
 use tui::keys::{Key, Mouse, MouseDid};
 use types::{Commit, ConversationId, ConversationState, Snapshot, Timestamp};
 
 use super::home::GEAR;
 use super::plugins::OFF;
+use super::versions::changed;
 use super::*;
 use crate::overview::{Agent, Candidate, Changes, Did, Plugin};
 use crate::settings::tests::{settings, with_skills};
@@ -414,25 +415,31 @@ fn the_choice_stays_in_the_list_and_in_sight() {
 #[test]
 fn a_click_opens_one_and_the_wheel_moves() {
     let mut c = control();
-    // The frame, the room under the list and the keys choose nothing.
-    after(&mut c, &[Key::Char('3')], 110, 16);
-    for row in [1, 14, 15] {
-        c.key(press(3, row));
-        assert_eq!((c.chosen[2], c.inside()), (0, false), "{row}");
+    // The frames, the name and the keys choose nothing.
+    after(&mut c, &[Key::Char('3')], 110, 20);
+    let list = c.list;
+    for row in [0, 1, list.y - 1, list.bottom(), 19] {
+        c.key(press(list.x, row));
+        assert_eq!(c.chosen[2], 0, "{row}");
+        after(&mut c, &[Key::Char('3')], 110, 20);
     }
-    // The first row of the second, then its second.
-    for row in [5, 6] {
-        let shown = after(&mut c, &[press(3, row)], 110, 16);
-        assert!(shown.contains(&"c".repeat(40)), "{shown}");
-        assert!(c.inside());
-        c.key(Key::Escape);
+    // The first row of the second, then the one that leads to the third. The
+    // keys stay in the graph, also from the window.
+    for row in [2, 3] {
+        c.key(Key::Home);
+        c.key(Key::Enter);
+        let shown = after(&mut c, &[press(list.x + 3, list.y + row)], 110, 20);
+        assert!(shown.contains("◉ Try another policy"), "{shown}");
+        assert!(shown.contains("eft run --version cccccccc"), "{shown}");
+        assert!(!c.inside());
     }
-    c.key(mouse(MouseDid::WheelUp, 3, 6));
+    c.key(mouse(MouseDid::WheelUp, list.x, list.y));
     assert_eq!(c.chosen[2], 0);
-    // On the right it scrolls what is there, and chooses nothing.
-    after(&mut c, &[Key::Down], 110, 8);
-    let shown = after(&mut c, &[mouse(MouseDid::WheelDown, 60, 4)], 110, 8);
-    assert!(!shown.contains(&"c".repeat(40)), "{shown}");
+    // On the window it scrolls what is there, and chooses nothing.
+    after(&mut c, &[Key::Down], 110, 14);
+    let wheel = mouse(MouseDid::WheelDown, c.inner.x, c.inner.y);
+    let shown = after(&mut c, &[wheel], 110, 14);
+    assert!(!shown.contains("2026-12-03 10:15"), "{shown}");
     assert_eq!((c.chosen[2], c.inside()), (1, false));
 }
 
@@ -543,73 +550,95 @@ fn the_cards_open_the_pages_and_escape_goes_back() {
 }
 
 #[test]
-fn a_drag_on_the_right_copies_what_it_goes_over() {
+fn what_a_version_changed_is_by_plugin() {
+    let file = |path: &str, added, removed| FileChange {
+        path: path.into(),
+        added,
+        removed,
+    };
+    let files = [
+        file("eft.toml", 2, 1),
+        file("plugins/tool-mcp/src/lib.rs", 210, 4),
+        file("plugins/tool-mcp/new \x1b[2J.md", 7, 0),
+        file("plugins/Cargo.lock", 0, 12),
+        file("wit/world.wit", 1, 0),
+    ];
+    let rows: Vec<String> = changed(&files)
+        .iter()
+        .map(|row| row.iter().map(|(_, text)| text.as_str()).collect())
+        .collect();
+    let said = [
+        "  +2  -1  eft.toml",
+        "  +0 -12  plugins/Cargo.lock",
+        "+217  -4  plugins/tool-mcp  2 files",
+        "  +1  -0  wit",
+    ];
+    assert_eq!(rows, said);
+}
+
+#[test]
+fn a_drag_in_the_window_copies_what_it_goes_over() {
     let mut c = control();
-    let shown = after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 16);
-    let row = |text: &str| shown.lines().position(|l| l.contains(text)).unwrap() as u16;
-    // From the first cell of the date to past the end of the next row.
-    let (date, tags) = (row("2026-12-02 10:15"), row("tags"));
-    let line: Vec<char> = shown.lines().nth(date.into()).unwrap().chars().collect();
-    let cells = |from: usize| line[from..].iter().take(16).collect::<String>();
-    let col = (50..110).find(|&k| cells(k) == "2026-12-02 10:15").unwrap() as u16;
-    c.key(press(col, date));
-    c.key(mouse(MouseDid::Drag, 109, tags));
-    let marked = drawn(&mut c, &[], 110, 16);
+    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 20);
+    let Rect { x, y, .. } = c.inner;
+    // From the date to past the end of the third row.
+    let date = x + 12;
+    c.key(press(date, y));
+    c.key(mouse(MouseDid::Drag, 109, y + 2));
+    let marked = drawn(&mut c, &[], 110, 20);
     let on = |x, y| marked[(x, y)].modifier.contains(Modifier::REVERSED);
-    assert!(on(col, date) && !on(col - 1, date) && !on(109, date));
-    let copied = c.key(mouse(MouseDid::Release, 109, tags));
-    let text = "2026-12-02 10:15\ntags            h/2026-12-02.1";
+    assert!(on(date, y) && !on(date - 1, y) && !on(109, y));
+    let copied = c.key(mouse(MouseDid::Release, 109, y + 2));
+    let text = "2026-12-02 10:15 · h/2026-12-02.1 · ran 3 times\n\n\
+        the source: /no/source is not a git repo";
     assert_eq!(copied, Then::Copy(text.into()));
-    assert!(after(&mut c, &[], 110, 16).contains("Copied"));
+    assert!(after(&mut c, &[], 110, 20).contains("Copied"));
     // A key ends it, and so does a click.
-    assert!(!after(&mut c, &[Key::Up], 110, 16).contains("Copied"));
+    assert!(!after(&mut c, &[Key::Up], 110, 20).contains("Copied"));
     assert!(c.selection.is_none());
-    click(&mut c, col, date);
+    click(&mut c, date, y);
     assert!(c.selection.is_none() && !c.copied);
-    // Over nothing but the room under the text, there is nothing to copy.
+    // From outside of the window, there is nothing to copy.
     c.key(press(1, 12));
-    c.key(mouse(MouseDid::Drag, 60, 5));
-    assert_eq!(c.key(mouse(MouseDid::Release, 60, 5)), Then::Stay);
+    c.key(mouse(MouseDid::Drag, 60, y));
+    assert_eq!(c.key(mouse(MouseDid::Release, 60, y)), Then::Stay);
 }
 
 #[test]
 fn a_drag_faster_than_the_screen_selects_what_is_under_the_mouse() {
     let mut c = control();
-    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 8);
-    c.key(press(60, 2));
+    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 13);
+    let Rect { x, y, height, .. } = c.inner;
+    c.key(press(x, y));
     // Past the end many times, with nothing drawn, then back in.
     for _ in 0..50 {
-        c.key(mouse(MouseDid::Drag, 109, 7));
+        c.key(mouse(MouseDid::Drag, 109, 12));
     }
-    c.key(mouse(MouseDid::Drag, 109, 3));
+    c.key(mouse(MouseDid::Drag, 109, y + 1));
     let to = c.selection.unwrap().to.0;
     let (rows, _) = c.text();
-    // The frame is 1 row down, with room for 4.
-    assert_eq!(to, rows.len() - 4 + 1);
+    assert!(rows.len() > height.into());
+    assert_eq!(to, rows.len() - usize::from(height) + 1);
 }
 
 #[test]
 fn a_drag_past_the_edge_scrolls_and_goes_on() {
     let mut c = control();
-    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 8);
-    c.key(press(60, 2));
+    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 13);
+    c.key(press(c.inner.x, c.inner.y));
     let mut before = String::new();
     loop {
-        c.key(mouse(MouseDid::Drag, 109, 7));
-        let now = after(&mut c, &[], 110, 8);
+        c.key(mouse(MouseDid::Drag, 109, 12));
+        let now = after(&mut c, &[], 110, 13);
         if now == before {
             break;
         }
         before = now;
     }
-    let Then::Copy(text) = c.key(mouse(MouseDid::Release, 109, 7)) else {
+    let Then::Copy(text) = c.key(mouse(MouseDid::Release, 109, 12)) else {
         panic!("nothing copied");
     };
-    for part in [
-        "Add policy-no-rm",
-        "Conversations that ran",
-        "eft rollback bbbbbbbb",
-    ] {
+    for part in ["bbbbbbbb", "is not a git repo", "eft rollback bbbbbbbb"] {
         assert!(text.contains(part), "{text}");
     }
 }

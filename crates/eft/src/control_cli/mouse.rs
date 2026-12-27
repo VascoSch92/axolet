@@ -8,8 +8,9 @@ use tui::ratatui::layout::Position;
 use tui::ratatui::text::Line;
 
 use super::list::{TALL, wrapped};
-use super::{Control, Focus, Open, Then};
+use super::{Control, Focus, Open, Page, Then};
 use crate::copy;
+use crate::graph::ROWS;
 
 /// How far the wheel goes in lines, and a page.
 const WHEEL: usize = 3;
@@ -88,10 +89,16 @@ impl Control {
                 } else if self.name.contains(at) {
                     self.go_home();
                 } else if self.list.contains(at) {
-                    let k = self.top + usize::from(m.row - self.list.y) / TALL;
+                    let versions = self.page == Page::Versions;
+                    let tall = if versions { ROWS } else { TALL };
+                    let k = self.top + usize::from(m.row - self.list.y) / tall;
                     if k < self.items().items.len() {
                         self.chosen[self.page as usize] = k;
-                        self.enter();
+                        // Its changes are under the graph already.
+                        match versions {
+                            true => self.focus = Focus::Page,
+                            false => self.enter(),
+                        }
                     }
                 } else if let Some(k) = self.frames.iter().position(|c| c.contains(at)) {
                     self.go_to_column(k);

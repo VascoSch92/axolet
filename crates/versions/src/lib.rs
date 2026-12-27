@@ -213,6 +213,14 @@ pub struct RecipeFile {
 /// Where the recipe is in the source.
 const RECIPE: &str = "train.toml";
 
+/// A file that a commit changed, and by how many lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+}
+
 /// One version of the agent, as `main` has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
@@ -380,6 +388,26 @@ impl Versions {
         // may have lost a space at its start.
         let file = |line: &str| line.trim_start().split_once(' ').map(|l| l.1.trim().into());
         Ok(out.lines().filter_map(file).collect())
+    }
+
+    /// The files that `commit` changed from the first it was made from, each
+    /// with how many lines were added and removed: none for a binary file.
+    pub fn changed_by(&self, commit: &Commit) -> Result<Vec<FileChange>, Error> {
+        let mut log = git(&self.git_dir);
+        log.args(["log", "-1", "-z", "--no-show-signature", "--format="])
+            .args(["--numstat", "--no-renames", "--diff-merges=first-parent"])
+            .args(["--no-ext-diff", "--no-textconv", &commit.0, "--"]);
+        let out = gate::said(log, "log")?;
+        let file = |entry: &str| {
+            let mut parts = entry.trim_start().splitn(3, '\t');
+            let mut lines = || Some(parts.next()?.parse().unwrap_or(0));
+            Some(FileChange {
+                added: lines()?,
+                removed: lines()?,
+                path: parts.next()?.into(),
+            })
+        };
+        Ok(out.split('\0').filter_map(file).collect())
     }
 
     /// `eft.toml` at `commit`.

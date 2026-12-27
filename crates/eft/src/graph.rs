@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-/// The rows each commit has: its own, and two on the way to the next.
-pub const ROWS: usize = 3;
+/// The rows each commit has: its own, and one on the way to the next.
+pub const ROWS: usize = 2;
 
 /// A commit, or what is not committed yet, by a name of its own.
 pub struct Node<'a> {
@@ -73,7 +73,6 @@ fn row<'a>(node: &Node<'a>, lanes: &mut Vec<Lane<'a>>) -> [Vec<Piece>; ROWS] {
         begun.push(last);
     }
     let mut under = Vec::new();
-    let mut after = Vec::new();
     for (k, lane) in lanes.iter().enumerate() {
         let on = lane.is_some_and(|(_, begun)| begun);
         let line = match k {
@@ -85,12 +84,11 @@ fn row<'a>(node: &Node<'a>, lanes: &mut Vec<Lane<'a>>) -> [Vec<Piece>; ROWS] {
         };
         under.push(line);
         under.push((last, if k >= at && k < last { '─' } else { ' ' }));
-        after.extend([(k, if on { '│' } else { ' ' }), (k, ' ')]);
     }
     while lanes.len() > 1 && lanes.last() == Some(&None) {
         lanes.pop();
     }
-    [own, under, after]
+    [own, under]
 }
 
 /// The first lane from `from` on that has no line.
