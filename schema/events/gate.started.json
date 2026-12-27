@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "gate.started",
-  "description": "The gate of training begins to run a candidate and main on the cases of the gate window, in the gate's record. The query is spent from here on. runs is how many runs it takes, without those that can't be set up. The next gate.query ends it.",
+  "description": "The gate of training begins to run a candidate and main on the cases of the gate window, in the gate's record. The query is spent from here on. runs is how many runs it takes, without those that can't be set up. line is as in gate.query. The next gate.query ends it.",
   "$ref": "envelope.json",
   "required": ["kind", "cand", "body"],
   "properties": {
@@ -12,7 +12,8 @@
       "properties": {
         "commit": { "$ref": "envelope.json#/$defs/commit" },
         "main": { "$ref": "envelope.json#/$defs/commit" },
-        "runs": { "type": "integer", "minimum": 0 }
+        "runs": { "type": "integer", "minimum": 0 },
+        "line": { "type": "integer", "minimum": 1 }
       }
     }
   }

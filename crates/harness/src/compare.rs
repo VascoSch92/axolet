@@ -32,12 +32,18 @@ pub(crate) fn compare(
     secrets: Arc<dyn Secrets>,
     tell: &mut dyn FnMut(String),
 ) -> Result<Judged, Error> {
-    if let Some(judged) = gate.asked(&cand)? {
+    if let Some((judged, incomplete)) = gate.asked(&cand)? {
         if judged.verdict == kernel::Verdict::Reject {
-            tell(
-                "The gate rejected the candidate before eft was stopped. Nothing runs again."
+            tell(match incomplete {
+                Some(why) => format!(
+                    "The candidate was not compared: {}. It is rejected, which says nothing of \
+                     what it does. Nothing runs again.",
+                    missing(why)
+                ),
+                None => "The gate rejected the candidate before eft was stopped. Nothing runs \
+                         again."
                     .into(),
-            );
+            });
         }
         return Ok(judged);
     }
@@ -151,6 +157,7 @@ impl FreshRuns for Running<'_> {
             outage: ran.outage,
             passed,
             tokens: ran.tokens,
+            uncounted: ran.uncounted,
             wall_ms: ran.wall_ms,
         })
     }
@@ -180,9 +187,9 @@ impl FreshRuns for Running<'_> {
             ));
             if main == 0 || candidate == 0 {
                 (self.tell)(
-                    "The model's server does not say how many tokens a run takes. So \
-                     gate.max_tokens stops nothing, and an objective.cost_cap never holds: with \
-                     one, every candidate is rejected."
+                    "The model's server does not say how many tokens each run takes, and a \
+                     version with such a run counts as 0. So gate.max_tokens counts too few, and \
+                     an objective.cost_cap does not hold: with one, the candidate is rejected."
                         .into(),
                 );
             }
@@ -196,7 +203,7 @@ fn missing(why: Missing) -> &'static str {
         Missing::Outage => "the model's provider failed in a run",
         Missing::Ungraded => "a run got no grade",
         Missing::Tokens => "gate.max_tokens was spent",
-        Missing::Stopped => "eft was stopped in the middle of a run",
+        Missing::Stopped => "eft was stopped before it was done",
         Missing::Changed => "what the gate window froze changed",
     }
 }

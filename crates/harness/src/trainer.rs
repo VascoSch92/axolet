@@ -31,7 +31,7 @@ use versions::{Ledger, PluginFile, Rejected, Versions};
 
 use crate::compare::reach;
 use crate::contents::Contents;
-use crate::harness::{BASE, loader, own, store, submit, windows};
+use crate::harness::{BASE, gated, loader, own, store, submit, windows};
 use crate::sealed::{MAKING, gate_cases};
 use crate::{Error, shipped};
 use examples::{Examples, Tasks};
@@ -132,11 +132,7 @@ pub fn train(
     }
     let (recipe, _) = recipe;
     let placed = windows(source)?;
-    let counts = |p: &&train::Placed| p.counts && p.window == kernel::Window::Gate;
-    let (has, needs) = (
-        placed.iter().filter(counts).count(),
-        recipe.windows.gate.get() as usize,
-    );
+    let (has, needs) = gated(&placed, &recipe);
     if has < needs || !ready {
         return Ok(Trained::Waits { has, needs });
     }
@@ -956,7 +952,7 @@ impl Training for Step {
                 Rejected::Gate => Ok(false),
                 // The gate accepted it, and you did not answer yet.
                 Rejected::Review => Ok(true),
-                Rejected::Deferred => Err(Rejection::Deferred),
+                Rejected::Deferred | Rejected::Uncased => Err(Rejection::Deferred),
                 Rejected::Build(_, why) => Err(Rejection::BuildFailed(why)),
                 why @ Rejected::Validator(..) => Err(Rejection::Validator(text(why))),
                 why => Err(Rejection::Mechanical(text(why))),

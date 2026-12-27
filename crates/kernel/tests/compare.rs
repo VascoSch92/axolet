@@ -41,6 +41,7 @@ fn families(fresh: &[usize]) -> Vec<FamilyCases> {
 }
 
 fn ok(passed: bool, tokens: u64) -> Showed {
+    let tokens = Some(tokens);
     Ok(Shown { passed, tokens })
 }
 
@@ -346,7 +347,7 @@ fn the_replay_is_one_more_case_of_its_family() {
 #[test]
 fn a_run_shows_something_only_if_it_was_graded_and_the_provider_answered() {
     use RunEnd::*;
-    let showed = |end, outage, passed| shown(end, outage, passed, 7);
+    let showed = |end, outage, passed| shown(end, outage, passed, Some(7));
     for end in [Finished, Limit] {
         for passed in [true, false] {
             assert_eq!(showed(end, false, Some(passed)), ok(passed, 7));
@@ -380,7 +381,7 @@ fn an_outage_is_the_providers() {
         for side in [Side::Main, Side::Candidate] {
             let mut c = Comparison::new(families(&[1]), n(1), ANY).unwrap();
             go(&mut c, |run| match run.side == side {
-                true => shown(RunEnd::Finished, outage, Some(false), 1),
+                true => shown(RunEnd::Finished, outage, Some(false), Some(1)),
                 false => ok(true, 1),
             });
             let incomplete = c.compared() == Compared::Incomplete(Missing::Outage);
@@ -397,6 +398,29 @@ fn an_outage_is_the_providers() {
     }
     for status in [400, 404, 413, 422] {
         assert!(!is(Some(status)), "{status}");
+    }
+}
+
+/// One run that nobody counted, and the sum is no sum. Not so one that took
+/// none.
+#[test]
+fn a_version_with_a_run_that_was_not_counted_has_no_tokens() {
+    for (side, tokens) in [(Side::Main, [0, 40]), (Side::Candidate, [40, 0])] {
+        for (of_one, tokens) in [(None, tokens), (Some(0), tokens.map(|t| t.max(30)))] {
+            let mut c = Comparison::new(families(&[1, 1]), n(2), ANY).unwrap();
+            go(&mut c, |run| {
+                let one = (run.case, run.repeat, run.side) == (1, 0, side);
+                let tokens = if one { of_one } else { Some(10) };
+                shown(RunEnd::Finished, false, Some(true), tokens)
+            });
+            let compared = c.compared();
+            assert!(
+                matches!(&compared, Compared::Complete { tokens: t, .. } if *t == tokens),
+                "{compared:?}"
+            );
+            let cap = Some(CostCap(100));
+            assert_eq!(compared.holds(LAX, cap), of_one.is_some());
+        }
     }
 }
 

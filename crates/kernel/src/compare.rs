@@ -20,8 +20,9 @@ const SETUPS: u32 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub passed: bool,
-    /// In and out.
-    pub tokens: u64,
+    /// In and out. `None` if the model answered and its server did not say how
+    /// many that took.
+    pub tokens: Option<u64>,
 }
 
 /// Whether a model call that gave no reply failed for the provider's sake: so
@@ -37,7 +38,7 @@ pub fn shown(
     end: RunEnd,
     outage: bool,
     passed: Option<bool>,
-    tokens: u64,
+    tokens: Option<u64>,
 ) -> Result<Shown, Missing> {
     match end {
         RunEnd::SetupFailed => Err(Missing::Setup),
@@ -95,7 +96,8 @@ pub enum Compared {
         /// The families that the candidate fixed, by their places.
         fixed: Vec<usize>,
         broken: Vec<usize>,
-        /// The tokens of `main` and of the candidate.
+        /// The tokens of `main` and of the candidate. It is 0 if those of one
+        /// run are not known.
         tokens: [u64; 2],
     },
     Incomplete(Missing),
@@ -155,7 +157,7 @@ impl Comparison {
 
     /// The tokens of all runs so far.
     fn tokens(&self) -> u64 {
-        let tokens = self.shown.iter().map(|shown| shown.tokens);
+        let tokens = self.shown.iter().filter_map(|shown| shown.tokens);
         tokens.fold(0, u64::saturating_add)
     }
 
@@ -196,15 +198,16 @@ impl Comparison {
             }
         };
         let (mut fixes, mut breaks) = (Vec::new(), Vec::new());
-        let (mut tokens, mut from) = ([0u64; 2], 0);
+        let (mut tokens, mut from) = ([Some(0u64); 2], 0);
         for (family, FamilyCases { fresh, replayed }) in self.families.iter().enumerate() {
             let mut cases = Vec::new();
             for case in from..from + fresh {
                 let mut measured = Vec::new();
                 for repeat in 0..self.repeats as usize {
                     let [before, after] = of(case, repeat);
-                    tokens[0] = tokens[0].saturating_add(before.tokens);
-                    tokens[1] = tokens[1].saturating_add(after.tokens);
+                    for (sum, run) in tokens.iter_mut().zip([before, after]) {
+                        *sum = sum.zip(run.tokens).map(|(a, b)| a.saturating_add(b));
+                    }
                     measured.push(Measured {
                         before: before.passed,
                         after: after.passed,
@@ -226,7 +229,7 @@ impl Comparison {
         Compared::Complete {
             fixed: fixes,
             broken: breaks,
-            tokens,
+            tokens: tokens.map(Option::unwrap_or_default),
         }
     }
 }
@@ -255,11 +258,11 @@ pub fn family_fixed(cases: &[Vec<Measured>]) -> bool {
 pub struct CostCap(pub u32);
 
 impl CostCap {
-    /// Never if one of the two took no tokens: then the model's server does not
-    /// say what it took, or nothing ran.
+    /// Never if one of the two has no tokens: then the model's server did not
+    /// say what each run took, or the model answered in none.
     pub fn holds(self, [main, candidate]: [u64; 2]) -> bool {
         let most = u128::from(main) * (100 + u128::from(self.0));
-        main > 0 && candidate > 0 && u128::from(candidate) * 100 <= most
+        candidate > 0 && u128::from(candidate) * 100 <= most
     }
 }
 

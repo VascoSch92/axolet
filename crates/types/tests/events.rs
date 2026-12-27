@@ -322,6 +322,7 @@ fn examples() -> Vec<Event> {
                         candidate: 41_000,
                     }),
                     incomplete: None,
+                    line: Some(6),
                     accepted: true,
                 }),
             )
@@ -336,6 +337,7 @@ fn examples() -> Vec<Event> {
                     commit: Commit("6".repeat(40)),
                     main: Commit("5".repeat(40)),
                     runs: 4,
+                    line: Some(6),
                 }),
             )
         },
@@ -364,6 +366,7 @@ fn examples() -> Vec<Event> {
                     outage: false,
                     passed: Some(true),
                     tokens: 900,
+                    uncounted: true,
                     wall_ms: 12_000,
                 }),
             )

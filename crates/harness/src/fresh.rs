@@ -315,6 +315,9 @@ pub struct Report {
     /// In and out. Of a run that had to stop for the tokens that were left, it
     /// is all of those at least: a reply that was cut may not say what it took.
     pub tokens: u64,
+    /// The model answered, and its server did not say how many tokens that
+    /// took. A run that ended before any answer took none.
+    pub uncounted: bool,
     pub wall_ms: u64,
 }
 
@@ -765,6 +768,7 @@ impl Runs {
                 trajectory: None,
                 plan: plan.digest(),
                 tokens: 0,
+                uncounted: false,
                 wall_ms: 0,
             },
             workspace: None,
@@ -895,6 +899,7 @@ impl Runs {
 
         let events = shared.log.read(id, 1, u32::MAX)?;
         let tokens = events.iter().filter_map(|e| e.body.tokens());
+        let answered = tokens.clone().next().is_some();
         let tokens = tokens.map(|t| t.input + t.output);
         let ended = RunEnded {
             end: kernel::run_end(reason, took >= time),
@@ -914,6 +919,7 @@ impl Runs {
             } else {
                 ended.tokens
             },
+            uncounted: answered && ended.tokens == 0,
             wall_ms: ended.wall_ms,
         })
     }

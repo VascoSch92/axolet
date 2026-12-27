@@ -160,6 +160,7 @@ impl FreshRuns for Made<'_> {
             outage,
             passed,
             tokens,
+            uncounted: tokens == 0,
             wall_ms: 1,
         })
     }
@@ -199,7 +200,7 @@ fn fixes(of: Paired) -> (RunEnd, bool, Option<bool>, u64) {
 fn asks(
     root: &Path,
     recipe: &Recipe,
-    (name, tip, main, at, since): (&str, u8, u8, u8, u64),
+    (name, tip, main, at, line): (&str, u8, u8, u8, u64),
     replay: train::Measure,
     fresh: &mut Made,
 ) -> Result<Verdict, Error> {
@@ -217,10 +218,10 @@ fn asks(
         id: Box::leak(Box::new(CandId(name.into()))),
         commit: Box::leak(Box::new(commit(tip))),
         main: Box::leak(Box::new(commit(main))),
-        since: Timestamp::from_ms(since),
+        line,
     };
     let judged = match gate.asked(&cand())? {
-        Some(judged) => judged,
+        Some((judged, _)) => judged,
         None => gate.compare(cand(), replay, fresh)?,
     };
     assert_eq!((judged.commit, judged.main), (commit(tip), commit(main)));
@@ -231,9 +232,9 @@ fn no_replay(_: &ConversationId, _: Seq) -> Result<Option<Measured>, Error> {
     panic!("nothing is replayed")
 }
 
-/// The candidate, its commit, that of `main`, that of the recipe, and since when
-/// it is at the gate: later than all that is on record.
-const ONE: (&str, u8, u8, u8, u64) = ("one", 8, 100, 1, u64::MAX);
+/// The candidate, its commit, that of `main`, that of the recipe, and the line of
+/// the ledger that brought it to the gate.
+const ONE: (&str, u8, u8, u8, u64) = ("one", 8, 100, 1, 6);
 
 #[test]
 fn a_candidate_that_fixes_enough_is_accepted_and_all_of_it_is_on_record() {
@@ -322,7 +323,7 @@ fn a_comparison_that_does_not_go_on_is_a_query_without_an_answer() {
     // Another candidate, another commit of the same one, and another `main`.
     for other in [("two", 8, 100, 1), ("one", 9, 100, 1), ("one", 8, 101, 1)] {
         let (name, tip, main, at) = other;
-        let other = (name, tip, main, at, u64::MAX);
+        let other = (name, tip, main, at, 6);
         let dir = stopped(3);
         let was = record(dir.path());
         let mut fresh = made(&fixes);
@@ -345,7 +346,7 @@ fn a_comparison_that_does_not_go_on_is_a_query_without_an_answer() {
     let verdict = asks(
         dir.path(),
         &r,
-        ("one", 8, 100, 2, u64::MAX),
+        ("one", 8, 100, 2, 6),
         &no_replay,
         &mut fresh,
     );
@@ -360,7 +361,7 @@ fn a_comparison_that_does_not_go_on_is_a_query_without_an_answer() {
     let verdict = asks(
         dir.path(),
         &r,
-        ("two", 8, 100, 1, u64::MAX),
+        ("two", 8, 100, 1, 6),
         &no_replay,
         &mut fresh,
     );
@@ -381,16 +382,15 @@ fn a_rejection_that_nobody_heard_is_the_answer() {
     let verdict = asks(dir.path(), &r, ONE, &no_replay, &mut fresh);
     assert_eq!(verdict.unwrap(), Reject);
     let was = record(dir.path());
-    // It is at the gate since before that answer.
+    // The same submit goes on.
     let mut none = made(&|_| panic!("it is rejected"));
-    let unheard = ("one", 8, 100, 1, 0);
-    let verdict = asks(dir.path(), &r, unheard, &no_replay, &mut none);
+    let verdict = asks(dir.path(), &r, ONE, &no_replay, &mut none);
     assert_eq!(
         (verdict.unwrap(), record(dir.path())),
         (Reject, was.clone())
     );
     // Another commit has no answer, and neither has one submitted again.
-    for other in [("one", 9, 100, 1, 0), ONE] {
+    for other in [("one", 9, 100, 1, 6), ("one", 8, 100, 1, 9)] {
         let mut fresh = made(&fixes);
         let verdict = asks(dir.path(), &r, other, &no_replay, &mut fresh);
         assert_eq!((verdict.unwrap(), fresh.ran.len()), (Accept, 12));
@@ -460,19 +460,30 @@ fn the_tokens_of_a_decision_are_counted_over_a_stop() {
 
 #[test]
 fn a_candidate_that_costs_too_much_is_rejected() {
-    let costs = |cap, tokens| {
+    // `first` is what the first run of the candidate took.
+    let with = |cap, first, tokens| {
         let mut r = recipe();
         r.objective.cost_cap = Some(CostCap(cap));
         let of = |of: Paired| match of.side {
             Side::Main => fixes(of),
-            Side::Candidate => (RunEnd::Finished, false, Some(true), tokens),
+            Side::Candidate => {
+                let tokens = if (of.case, of.repeat) == (0, 0) {
+                    first
+                } else {
+                    tokens
+                };
+                (RunEnd::Finished, false, Some(true), tokens)
+            }
         };
         asks(opened().path(), &r, ONE, &no_replay, &mut made(&of)).unwrap()
     };
+    let costs = |cap, tokens| with(cap, tokens, tokens);
     assert_eq!(
         [costs(10, 11), costs(10, 12), costs(0, 10), costs(10, 0)],
         [Accept, Reject, Accept, Reject]
     );
+    // One run that was not counted is enough.
+    assert_eq!([with(10, 1, 11), with(10, 0, 11)], [Accept, Reject]);
 }
 
 #[test]

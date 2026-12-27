@@ -173,13 +173,28 @@ pub fn submit(
         id,
         commit: passed.commit(),
         main: passed.main(),
-        since: match ledger.history(id)?.last() {
-            Some(line) => line.at,
-            None => Timestamp::from_ms(0),
-        },
+        line: passed.line(),
     };
     let judged = judge((source, &root), &held, recipe, cand, &both, (secrets, tell))?;
-    Ok(versions.promote(passed, Some(judged), &ledger)?)
+    match versions.promote(passed, Some(judged), &ledger) {
+        Err(versions::Error::Rejected(id, versions::Rejected::Deferred))
+            if recipe.0.gate.evidence.fresh && {
+                let (has, needs) = gated(&windows(source)?, &recipe.0);
+                has >= needs
+            } =>
+        {
+            Err(versions::Error::Rejected(id, versions::Rejected::Uncased).into())
+        }
+        landed => Ok(landed?),
+    }
+}
+
+/// How many conversations count for the next gate window, and how many it
+/// needs.
+pub(crate) fn gated(placed: &[train::Placed], recipe: &train::Recipe) -> (usize, usize) {
+    let counts = |p: &&train::Placed| p.counts && p.window == kernel::Window::Gate;
+    let needs = recipe.windows.gate.get() as usize;
+    (placed.iter().filter(counts).count(), needs)
 }
 
 /// The candidate `id`, which waits for your review, with what it changes.

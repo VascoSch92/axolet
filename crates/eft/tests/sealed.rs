@@ -1123,10 +1123,19 @@ fn each_run_may_take_what_the_ones_before_it_left() {
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn without_a_count_of_the_tokens_no_cost_cap_holds() {
-    for cap in [true, false] {
-        let (port, _) = agent_model(|body| match works(body, is_candidate(body)) {
-            Reply::Message(message) => Reply::Uncounted(message),
-            other => other,
+    // Of no run, or of all but one of the candidate, which would then be cheap.
+    for (cap, all) in [(true, true), (true, false), (false, true)] {
+        let mut runs = 0;
+        let (port, _) = agent_model(move |body| {
+            let first = is_candidate(body) && {
+                let all = body["messages"].as_array().unwrap();
+                runs += u32::from(!all.iter().any(|m| m["role"] == "tool"));
+                runs == 1
+            };
+            match works(body, is_candidate(body)) {
+                Reply::Message(message) if all || first => Reply::Uncounted(message),
+                other => other,
+            }
         });
         let w = World::compares(port);
         if cap {
@@ -1151,8 +1160,7 @@ fn a_window_without_any_case_does_not_open() {
     w.conversation(5, "fails", true);
     w.conversation(6, "newest", true);
     let e = w.submit(&w.candidate()).unwrap_err();
-    // As for every window that is not there yet.
-    let deferred = matches!(&e, Error::Rejected(_, versions::Rejected::Deferred));
+    let deferred = matches!(&e, Error::Rejected(_, versions::Rejected::Uncased));
     assert!(deferred, "{e}");
     assert_eq!(w.record(), ["c5 0", "c4 0"]);
     let last = w.last();
@@ -1166,8 +1174,14 @@ fn a_window_without_any_case_does_not_open() {
     );
     let both = matches!(waits, Ok(Trained::Waits { has: 2, needs: 2 }));
     assert!(both, "{waits:?}");
-    let said = eft(&w, &["train", "--once", "--unconfined"]);
-    assert!(said.contains("and not their cases"), "{said}");
+    let id = w.candidate().0;
+    for args in [
+        &["train", "--once", "--unconfined"][..],
+        &["cand", "submit", &id],
+    ] {
+        let said = eft(&w, args);
+        assert!(said.contains("and not their cases"), "{said}");
+    }
 }
 
 /// It costs no query, and the next submit goes on.
@@ -1414,6 +1428,32 @@ fn a_rejection_that_the_ledger_lacks_is_not_paid_for_again() {
     // Now it was heard, and to submit it again is another query.
     assert!(!accepted(w.submit(&id)));
     assert_eq!(w.record().len(), 2 * was.len() - 3);
+}
+
+/// One that another candidate ended was not compared, and the owner is not told
+/// that it was worse.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_comparison_that_another_candidate_ended_is_not_called_a_rejection_of_what_it_does() {
+    let (port, _) = agent_model(|body| works(body, !is_candidate(body)));
+    let w = World::compares(port);
+    let (one, two) = (w.candidate(), w.candidate());
+    let stop = |words: &str| {
+        if words.starts_with("1 of ") {
+            std::panic::resume_unwind(Box::new("stopped"));
+        }
+    };
+    let submit = || w.submit_with(&one, Arc::new(NoKey), &stop);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(submit)).is_err());
+    assert!(!accepted(w.submit(&two)));
+    let was = w.record();
+    assert!(!accepted(w.submit(&one)));
+    assert_eq!(w.record(), was);
+    let last = w.last();
+    assert!(
+        last.contains("was not compared: eft was stopped before"),
+        "{last}"
+    );
 }
 
 /// A search learns whether its candidate landed, and not why it didn't.

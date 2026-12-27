@@ -16,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use event_log::{EventDraft, Fence, GATE, JsonlStore, LogStore};
 use kernel::{
-    Compared, Comparison, FamilyCases, Judged, Measured, Spent, Verdict, Window, broken, fixed,
-    shown,
+    Compared, Comparison, FamilyCases, Judged, Measured, Shown, Spent, Verdict, Window, broken,
+    fixed, shown,
 };
 use types::{
     Body, By, CandId, Commit, ConversationId, Digest, GateCase, GateCases, GateClosed, GateClosing,
@@ -78,6 +78,7 @@ impl Under {
             broken: vec![],
             tokens: None,
             incomplete: Some(why),
+            line: self.of.line,
             accepted: false,
         };
         (self.cand, query)
@@ -241,6 +242,12 @@ fn spent(recipe: &Recipe, spent: Spent) -> Option<GateClosing> {
     }
 }
 
+/// What a run showed of its version.
+fn showed(ran: &GateRun) -> Result<Shown, Missing> {
+    let tokens = (!ran.uncounted).then_some(ran.tokens);
+    shown(ran.end, ran.outage, ran.passed, tokens)
+}
+
 /// An error of the conversations, without the name of one.
 fn unread(e: Error) -> Error {
     match e {
@@ -263,26 +270,25 @@ impl Drop for Held<'_> {
 
 impl Held<'_> {
     /// What the gate said of this candidate already, as it is and on this
-    /// `main`: that it lands, or that it doesn't, if that came after it was
-    /// submitted and nobody heard of it.
-    fn said(&self, cand: &Asked) -> Result<Option<Judged>, Error> {
+    /// `main`: that it lands, or that it doesn't, if that was the answer to this
+    /// submit and nobody heard of it. Also why it was not compared, if so.
+    fn said(&self, cand: &Asked) -> Result<Option<(Judged, Option<Missing>)>, Error> {
         let Record { store, stream } = self.record;
         let events = store.read(stream, 1, u32::MAX)?;
         let of = |event: &types::Event| match &event.body {
             Body::GateQuery(q)
                 if event.cand.as_ref() == Some(cand.id)
-                    && (&q.commit, &q.main) == (cand.commit, cand.main) =>
+                    && (&q.commit, &q.main) == (cand.commit, cand.main)
+                    && (q.accepted || q.line == Some(cand.line)) =>
             {
-                Some((q.accepted, event.ts))
+                Some((q.accepted, q.incomplete))
             }
             _ => None,
         };
-        let mut said = events.iter().filter_map(of);
-        let heard = |(accepted, ts): &(bool, Timestamp)| !accepted && *ts < cand.since;
-        let said = said.rfind(|query| !heard(query));
-        Ok(said.map(|(accepted, _)| match accepted {
-            true => cand.judged(Verdict::Accept),
-            false => cand.judged(Verdict::Reject),
+        let said = events.iter().rev().find_map(of);
+        Ok(said.map(|(accepted, incomplete)| match accepted {
+            true => (cand.judged(Verdict::Accept), None),
+            false => (cand.judged(Verdict::Reject), incomplete),
         }))
     }
 
@@ -373,9 +379,9 @@ pub struct Asked<'a> {
     pub id: &'a CandId,
     pub commit: &'a Commit,
     pub main: &'a Commit,
-    /// When the ledger brought it to the gate. An answer that is older was
-    /// heard: the candidate was submitted again since.
-    pub since: Timestamp,
+    /// The line of the ledger that brought it to the gate. A rejection of
+    /// another one was heard: the candidate was submitted again since.
+    pub line: Seq,
 }
 
 impl Asked<'_> {
@@ -413,7 +419,7 @@ impl Gate<'_> {
     /// The caller has checked, with the record held, that `cand` is still
     /// where it left it and that `cand.main` is still the commit of `main`.
     pub fn judge(&self, cand: Asked, measure: Measure) -> Result<Judged, Error> {
-        if let Some(judged) = self.record.said(&cand)? {
+        if let Some((judged, _)) = self.record.said(&cand)? {
             return Ok(judged);
         }
         let mut now = self.now()?;
@@ -454,6 +460,7 @@ impl Gate<'_> {
             broken: breaks,
             tokens: None,
             incomplete: None,
+            line: Some(cand.line),
             accepted: verdict == Verdict::Accept,
         };
         self.answer(open, cand.id, query)?;
@@ -492,11 +499,12 @@ impl Gate<'_> {
     }
 
     /// Before the window is looked at for `cand`: its answer, if there is one
-    /// already, as [`judge`](Self::judge) has it. A comparison that is
+    /// already, as [`judge`](Self::judge) has it, and why it was not compared,
+    /// if so. A comparison that is
     /// under way of another candidate, or on another `main`, does not go on.
-    pub fn asked(&self, cand: &Asked) -> Result<Option<Judged>, Error> {
-        if let Some(judged) = self.record.said(cand)? {
-            return Ok(Some(judged));
+    pub fn asked(&self, cand: &Asked) -> Result<Option<(Judged, Option<Missing>)>, Error> {
+        if let Some(said) = self.record.said(cand)? {
+            return Ok(Some(said));
         }
         if let Some(mut open) = self.now()?.open
             && let Some(under) = open.under.take_if(|under| !cand.is(under))
@@ -550,7 +558,7 @@ impl Gate<'_> {
         let under = open.under.take();
         for (id, ran) in under.iter().flat_map(|under| &under.runs) {
             comparison.ran(match ran {
-                Some(ran) => shown(ran.end, ran.outage, ran.passed, ran.tokens),
+                Some(ran) => showed(ran),
                 None if fresh.began(id)? => Err(Missing::Stopped),
                 None => Err(Missing::Setup),
             });
@@ -566,6 +574,7 @@ impl Gate<'_> {
                 commit: cand.commit.clone(),
                 main: cand.main.clone(),
                 runs,
+                line: Some(cand.line),
             };
             self.record
                 .write(Some(cand.id), Body::GateStarted(started))?;
@@ -579,7 +588,7 @@ impl Gate<'_> {
             self.record
                 .write(Some(cand.id), Body::GateRunStarted(started))?;
             let ran = fresh.run(of, &run, left)?;
-            comparison.ran(shown(ran.end, ran.outage, ran.passed, ran.tokens));
+            comparison.ran(showed(&ran));
             self.record.write(Some(cand.id), Body::GateRun(ran))?;
         }
 
@@ -608,6 +617,7 @@ impl Gate<'_> {
             broken,
             tokens,
             incomplete,
+            line: Some(cand.line),
             accepted: verdict == Verdict::Accept,
         };
         self.answer(open, cand.id, query.clone())?;

@@ -484,7 +484,21 @@ impl Store {
         &self,
         r: &Recipe,
         at: u8,
+        cand: (&str, u8, u8),
+        measure: train::Measure,
+    ) -> Result<Verdict, Error> {
+        // Another submit than the ones before.
+        let line = self.record().len() as Seq + 1;
+        self.submits(r, at, cand, line, measure)
+    }
+
+    /// The same of the submit with this line of the ledger.
+    fn submits(
+        &self,
+        r: &Recipe,
+        at: u8,
         (id, tip, main): (&str, u8, u8),
+        line: Seq,
         measure: train::Measure,
     ) -> Result<Verdict, Error> {
         let record = Record::open(self.dir.path());
@@ -500,7 +514,7 @@ impl Store {
             id: &CandId(id.into()),
             commit: &commit(tip),
             main: &commit(main),
-            since: Timestamp::from_ms(u64::MAX),
+            line,
         };
         let judged = gate.judge(cand, measure)?;
         assert_eq!((judged.commit, judged.main), (commit(tip), commit(main)));
@@ -768,7 +782,7 @@ fn two_gates_at_once_spend_one_accept() {
             id: &CandId(id.into()),
             commit: &commit(8),
             main: &main,
-            since: Timestamp::from_ms(u64::MAX),
+            line: 6,
         };
         // Long enough for the other to come while this one measures.
         let slow = |_: &ConversationId, _| {
@@ -789,6 +803,49 @@ fn two_gates_at_once_spend_one_accept() {
     let events = gate.read(&ConversationId(GATE.into()), 1, u32::MAX);
     let query = |e: &types::Event| matches!(e.body, Body::GateQuery(_));
     assert_eq!(events.unwrap().iter().filter(|e| query(e)).count(), 1);
+}
+
+/// eft was stopped before the ledger had the rejection. With the replay alone
+/// too the same submit gets it from the record, and another one asks again.
+#[test]
+fn a_rejection_answers_the_submit_that_it_is_of_and_no_other() {
+    let r = recipe(1, 2, 1, &["denied_refused"]);
+    let s = store_of(3);
+    let submits = |line, measure| s.submits(&r, 1, ("one", 8, 100), line, measure).unwrap();
+    let unread = |_: &ConversationId, _| panic!("the window is read");
+    assert_eq!(submits(6, &|_, _| Ok(Some(SAME))), Reject);
+    let was = s.record();
+    assert_eq!((submits(6, &unread), s.record()), (Reject, was));
+    assert_eq!(submits(9, &|_, _| Ok(Some(FIX))), Accept);
+}
+
+/// The record of an eft that wrote no line of the ledger in it.
+#[test]
+fn a_rejection_without_its_line_was_heard() {
+    let r = recipe(1, 2, 1, &["denied_refused"]);
+    let s = store_of(3);
+    let submits = |measure| s.submits(&r, 1, ("one", 8, 100), 6, measure).unwrap();
+    assert_eq!(submits(&|_, _| Ok(Some(SAME))), Reject);
+    let (gate, id) = (JsonlStore::gate(s.dir.path()), ConversationId(GATE.into()));
+    let all = gate.read(&id, 1, u32::MAX).unwrap();
+    std::fs::remove_dir_all(s.dir.path().join("gate")).unwrap();
+    let gate = JsonlStore::gate(s.dir.path());
+    let fence = gate.acquire(&id).unwrap();
+    for mut e in all {
+        if let Body::GateQuery(q) = &mut e.body {
+            assert_eq!(q.line.take(), Some(6));
+        }
+        let draft = EventDraft {
+            ts: e.ts,
+            call: None,
+            cand: e.cand,
+            by: e.by,
+            body: e.body,
+        };
+        gate.append(&id, draft, fence).unwrap();
+    }
+    gate.release(&id, fence).unwrap();
+    assert_eq!(submits(&|_, _| Ok(Some(FIX))), Accept);
 }
 
 #[test]

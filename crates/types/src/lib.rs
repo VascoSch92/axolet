@@ -687,12 +687,17 @@ pub struct GateQuery {
     pub fixed: Vec<ConversationId>,
     /// The conversations that pass with `main` and fail with it.
     pub broken: Vec<ConversationId>,
-    /// What all fresh runs took, in and out, if each showed something.
+    /// What all fresh runs took, in and out, if each showed something. A
+    /// version with a run that is `uncounted` has 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<GateTokens>,
     /// Why the versions were not compared, so that it is rejected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incomplete: Option<Missing>,
+    /// Which line of the ledger brought it to the gate. A rejection answers no
+    /// submit but that one's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<Seq>,
     pub accepted: bool,
 }
 
@@ -740,6 +745,9 @@ pub struct GateStarted {
     pub main: Commit,
     /// How many runs it takes, without those that can't be set up.
     pub runs: u64,
+    /// As in [`GateQuery`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<Seq>,
 }
 
 /// Which run of a comparison.
@@ -774,6 +782,10 @@ pub struct GateRun {
     pub passed: Option<bool>,
     /// In and out.
     pub tokens: u64,
+    /// The model answered in it, and its server did not say how many tokens
+    /// that took.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncounted: bool,
     pub wall_ms: u64,
 }
 
