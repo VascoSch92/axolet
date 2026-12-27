@@ -1391,6 +1391,9 @@ fn without_a_terminal_nothing_that_is_held_back_is_named() {
     let said = eft(&w, &["cand", "submit", &id]);
     assert_eq!(w.record()[16..], ["query +c1,c2 -", "closed Cap c1,c2"]);
     assert!(!said.contains("fixed"), "{said}");
+    // And what came of it.
+    let said = eft(&w, &["cand", "gate"]);
+    assert!(said.contains("this needs a terminal"), "{said}");
     // An error in the middle of it.
     let w = World::compares(port);
     let id = w.candidate().0;

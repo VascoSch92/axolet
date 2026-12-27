@@ -734,6 +734,20 @@ pub enum Missing {
     Changed,
 }
 
+impl Missing {
+    /// Why the versions were not compared, for the owner.
+    pub fn words(self) -> &'static str {
+        match self {
+            Missing::Setup => "a workspace could not be set up",
+            Missing::Outage => "the model's provider failed in a run",
+            Missing::Ungraded => "a run got no grade",
+            Missing::Tokens => "gate.max_tokens was spent",
+            Missing::Stopped => "eft was stopped before it was done",
+            Missing::Changed => "what the gate window froze changed",
+        }
+    }
+}
+
 /// Body of `gate.started`: the gate begins to run a candidate and `main` on
 /// the cases of the window. The query is spent, whatever comes of it. The next
 /// `gate.query` ends it.

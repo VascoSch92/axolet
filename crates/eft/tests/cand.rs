@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore};
+use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore, line_digest};
 use types::{
     Body, By, CallDeclared, CallId, CallState, CallStateChange, CandId, CandStateChange, Claims,
     Commit, ConversationId, ConversationStarted, Decision, GateOpened, Risk, Timestamp,
@@ -611,6 +611,72 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
     assert_eq!(accepted.collect::<Vec<_>>(), [(fixed, vec![])]);
     assert_eq!(recorded(&store, "gate.query"), 3);
     assert!(!all_text(&store.join("ledger")).contains("held-"));
+    // You see it on a terminal, and nothing else does.
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    assert_eq!(code, Some(0), "{shown}");
+    for said in [
+        "  accepted  by the replay alone\r\n  fixed:  held-1, held-2\r\n  broken: none\r\n",
+        &format!("  {late}  rejected  by the replay alone\r\n  fixed:  none\r\n"),
+    ] {
+        assert!(shown.contains(said), "{shown}");
+    }
+    assert!(!shown.contains("Cases"), "{shown}");
+    let e = fails(home, &["cand", "gate"]);
+    assert_eq!(
+        e,
+        "eft: this needs a terminal: it names conversations that are held back\n"
+    );
+    // Nor a pipe, with a terminal for what goes wrong.
+    let piped = with_stdout(home, &["cand", "gate"], "", Some(Stdio::piped()));
+    let (shown, piped, code) = piped;
+    assert_eq!((&*piped, code), ("", Some(1)), "{shown}");
+    assert!(shown.contains("this needs a terminal"), "{shown}");
+    // It waits for nobody who is at the gate.
+    let (gate, stream) = (JsonlStore::gate(&store), ConversationId("gate".into()));
+    let fence = gate.acquire(&stream).unwrap();
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    gate.release(&stream, fence).unwrap();
+    assert_eq!(code, Some(0), "{shown}");
+    // A line that was changed says nothing of what was measured.
+    let log = fs::read_dir(store.join("gate/log")).unwrap();
+    let mut log = log.map(|file| file.unwrap().path());
+    let log = log.find(|file| file.extension().is_some_and(|e| e == "jsonl"));
+    let log = log.unwrap();
+    let written = fs::read_to_string(&log).unwrap();
+    fs::write(&log, written.replacen("held-1", "held-9", 1)).unwrap();
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    assert_eq!(code, Some(1), "{shown}");
+    assert!(shown.contains("the gate's record was changed"), "{shown}");
+    assert!(!shown.contains("held-"), "{shown}");
+    // Nor does one that is as it was written, by an eft that this one can't
+    // read. The words of what reads it have some of the line.
+    let (before, last) = written.trim_end().rsplit_once('\n').unwrap();
+    let head = store.join("gate/head");
+    let anchor = fs::read_to_string(&head).unwrap();
+    for (old, new) in [
+        ("\"fixed\":[]", "\"fixed\":\"held-1\""),
+        (
+            "\"broken\":[]",
+            "\"broken\":[],\"incomplete\":\"\\u001b[2Jheld-1\"",
+        ),
+    ] {
+        let line = last.replace(old, new);
+        assert_ne!(line, last);
+        let [was, now] = [last, &line].map(|line| line_digest(line.as_bytes()).0);
+        assert!(anchor.contains(&was), "{anchor}");
+        fs::write(&head, anchor.replace(&was, &now)).unwrap();
+        fs::write(&log, format!("{before}\n{line}\n")).unwrap();
+        let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+        assert_eq!(code, Some(1), "{shown}");
+        let said = "eft: the gate's record has a line that this eft can't read\r\n";
+        assert!(shown.ends_with(said), "{shown}");
+        assert!(
+            !shown.contains("held-") && !shown.contains("[2J"),
+            "{shown}"
+        );
+    }
+    fs::write(&head, anchor).unwrap();
+    fs::write(&log, written).unwrap();
     // Neither the ledger nor the record of the gate is a conversation.
     assert!(!says(home, &["list"]).contains("gate"));
 }
@@ -899,6 +965,23 @@ fn a_validator_in_the_source_reads_what_a_candidate_changes() {
 /// Runs `eft cand review ID` on a terminal, types `answer` once it is
 /// asked, and returns what the terminal showed and the exit code.
 fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
+    on_a_terminal(home, &["cand", "review", id], answer)
+}
+
+/// Runs eft on a terminal, as [`reviewed`] does.
+fn on_a_terminal(home: &Path, args: &[&str], answer: &str) -> (String, Option<i32>) {
+    let (shown, _, code) = with_stdout(home, args, answer, None);
+    (shown, code)
+}
+
+/// The same with its stdout at `stdout`, if that is not the terminal. Also
+/// returns what came there, if it is a pipe.
+fn with_stdout(
+    home: &Path,
+    args: &[&str],
+    answer: &str,
+    stdout: Option<Stdio>,
+) -> (String, String, Option<i32>) {
     use std::io::{Read, Write};
     use std::os::fd::FromRawFd;
     let (mut controller, mut terminal) = (0, 0);
@@ -922,10 +1005,10 @@ fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
             fs::File::from_raw_fd(terminal),
         )
     };
-    let mut review = command(home, home, &["cand", "review", id]);
+    let mut review = command(home, home, args);
     review.stdin(terminal.try_clone().unwrap());
     review
-        .stdout(terminal.try_clone().unwrap())
+        .stdout(stdout.unwrap_or_else(|| terminal.try_clone().unwrap().into()))
         .stderr(terminal);
     // A yes that is there before there is anything to answer.
     controller.write_all(b"y\n").unwrap();
@@ -943,7 +1026,11 @@ fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
                 .unwrap();
         }
     }
-    (text(&shown), child.wait().unwrap().code())
+    let mut piped = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        stdout.read_to_string(&mut piped).unwrap();
+    }
+    (text(&shown), piped, child.wait().unwrap().code())
 }
 
 #[test]
