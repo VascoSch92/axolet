@@ -572,6 +572,21 @@ fn a_search_sees_train_and_dev_and_lands_what_it_wrote_in_one_crate() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_changed_blob_is_as_a_missing_one_in_a_trace() {
+    let w = World::new();
+    let blobs = LocalBlobStore::new(w.store());
+    let path = blobs.path(&line_digest(args("dev").as_bytes())).unwrap();
+    let trace = || w.does(vec![json!({"do": "trace", "c": "dev"})]).1.remove(0);
+    let whole = trace();
+    fs::write(&path, "changed").unwrap();
+    let changed = trace();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(changed, trace());
+    assert!(whole.is_array() && changed.is_array() && changed != whole);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn what_is_held_back_looks_like_what_is_not_there() {
     let w = World::new();
     // The same words for one that is held back and for one that is not

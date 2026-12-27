@@ -116,6 +116,9 @@ pub enum Error {
     StaleFence,
     /// The bytes were redacted, so the blob store won't keep them again.
     Redacted(Digest),
+    /// The bytes of this blob are not those that were stored: its file was
+    /// changed.
+    Changed(Digest),
     /// The id can't be used as a directory name.
     InvalidConversation(String),
     /// Not a `sha256:<64 lowercase hex>` digest.
@@ -137,6 +140,7 @@ impl fmt::Display for Error {
             Error::InvalidConversation(id) => write!(f, "invalid conversation id `{id}`"),
             Error::InvalidDigest(d) => write!(f, "invalid blob digest `{d}`"),
             Error::Redacted(d) => write!(f, "blob `{}` was redacted", d.0),
+            Error::Changed(d) => write!(f, "blob `{}` does not match its digest", d.0),
             Error::Corrupt(what) => write!(f, "corrupt store: {what}"),
         }
     }
