@@ -227,7 +227,7 @@ Usage: eft log [OPTIONS] <COMMAND>
 
 Commands:
   show    Print a conversation's events, one per line: seq, time, kind, call, body
-  verify  Re-hash the chain and check the head file. Exits 4 if the log is broken
+  verify  Re-hash the chain, check the head file, and check each blob that the events refer to. Exits 4 if something was changed or is missing
   tail    Print the events, then each new one as it is appended. Ctrl-C stops it (exit status 130)
   help    Print this message or the help of the given subcommand(s)
 
@@ -268,7 +268,7 @@ Examples:
   eft log show conv_01JE7Q --json | jq .body
 
 ── eft log verify --help ──
-Re-hash the chain and check the head file. Exits 4 if the log is broken
+Re-hash the chain, check the head file, and check each blob that the events refer to. Exits 4 if something was changed or is missing
 
 Usage: eft log verify [OPTIONS] <CONVERSATION>
 
@@ -509,5 +509,5 @@ Usage: eft train [OPTIONS] --once
 
 Options:
       --once        Train one step, and end
-      --unconfined  Build what the agent wrote without a sandbox, where eft has none for a build: on every system but macOS
+      --unconfined  Build what the agent wrote without a sandbox, where eft has none for a build. It has one on macOS and Linux, and does nothing there
   -h, --help        Print help

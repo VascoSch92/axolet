@@ -1191,8 +1191,7 @@ model_calls = 3
     git(&source, &["add", "-A"]);
     git(&source, &["commit", "-q", "-m", "train"]);
 
-    // CI has no sandbox for a build.
-    let train = ["train", "--once", "--unconfined"];
+    let train = ["train", "--once"];
     let said = says(&train);
     assert!(said.contains("has 0 of the 1 conversations"), "{said}");
     let denies = || {
@@ -1543,7 +1542,7 @@ fn a_prompt_whose_turn_cannot_run_ends_with_the_error() {
     let (store, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
     let other = types::ConversationId("conv_other".into());
     let fence = store.acquire(&other).unwrap();
-    let prompt = blobs.put(b"Hello.").unwrap();
+    let prompt = blobs.put(&blobs.hold().unwrap(), b"Hello.").unwrap();
     let ts = "2026-12-03T10:15:02.123Z".parse().unwrap();
     blobs
         .redact(&store, &other, fence, ts, &prompt.blob, "a secret")
@@ -4592,7 +4591,9 @@ fn control() -> (Home, Session) {
         workspace: h.work.to_str().unwrap().into(),
         snapshot: None,
     };
-    let message = blobs.put(b"What does a.txt say?").unwrap();
+    let message = blobs
+        .put(&blobs.hold().unwrap(), b"What does a.txt say?")
+        .unwrap();
     for body in [
         Body::ConversationStarted(started),
         Body::InputUser(InputBody { message }),

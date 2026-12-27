@@ -186,7 +186,8 @@ impl World {
     fn denied(&self, id: &str, at: u64) {
         let (c, call) = (ConversationId(id.into()), CallId("1.1.1".into()));
         let store = self.tmp.path().join(".eft/store");
-        let args = LocalBlobStore::new(&store).put(args(id).as_bytes());
+        let blobs = LocalBlobStore::new(&store);
+        let args = blobs.put(&blobs.hold().unwrap(), args(id).as_bytes());
         let store = JsonlStore::new(&store);
         let fence = store.acquire(&c).unwrap();
         let state = |state, verdict, reason: Option<&str>| {
@@ -238,7 +239,9 @@ impl World {
             self.tmp.path().join(".eft/store"),
         );
         let (log, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
-        let args = blobs.put(args(id).as_bytes()).unwrap();
+        let args = blobs
+            .put(&blobs.hold().unwrap(), args(id).as_bytes())
+            .unwrap();
         let fence = log.acquire(&c).unwrap();
         let ts = Timestamp::from_ms(2_000);
         blobs
@@ -291,7 +294,10 @@ impl World {
                 stream.read_exact(&mut body).unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
                 assert_ne!(body["stream"], true);
-                let last = body["messages"][0]["content"].as_str().unwrap();
+                // The Responses API, where a run gets no whole reply.
+                let responses = body["input"].is_array();
+                let asked = &body[if responses { "input" } else { "messages" }];
+                let last = asked[0]["content"].as_str().unwrap();
                 let (message, tokens) = match serde_json::from_str(last) {
                     Ok(last) => {
                         n += 1;
@@ -305,7 +311,10 @@ impl World {
                     }
                     Err(_) => {
                         runs.lock().unwrap().push(body.to_string());
-                        let message = fixes(&body);
+                        let message = match responses {
+                            true => Value::Null,
+                            false => fixes(&body),
+                        };
                         if message["content"] == "done" {
                             let happens = meanwhile.lock().unwrap().pop();
                             happens.into_iter().for_each(|it| it());
@@ -313,10 +322,21 @@ impl World {
                         (message, 5)
                     }
                 };
-                let reply = json!({
-                    "choices": [{"message": message, "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": tokens, "completion_tokens": tokens},
-                })
+                let text = json!({"type": "output_text", "text": message["content"]});
+                let reply = match responses {
+                    true if message.is_null() => json!({
+                        "status": "incomplete",
+                        "incomplete_details": {"reason": "max_output_tokens"},
+                    }),
+                    true => json!({
+                        "status": "completed",
+                        "output": [{"type": "message", "content": [text]}],
+                    }),
+                    false => json!({
+                        "choices": [{"message": message, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": tokens, "completion_tokens": tokens},
+                    }),
+                }
                 .to_string();
                 let out = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
@@ -328,8 +348,7 @@ impl World {
         });
         let mut notes = self.notes.lock().unwrap();
         notes.clear();
-        // CI has no sandbox for a build.
-        let trained = harness::train(&source, Box::new(Own), true, &mut |note| notes.push(note));
+        let trained = harness::train(&source, Box::new(Own), false, &mut |note| notes.push(note));
         drop(std::net::TcpStream::connect(("127.0.0.1", port)));
         (trained, model.join().unwrap())
     }
@@ -556,6 +575,21 @@ fn a_search_sees_train_and_dev_and_lands_what_it_wrote_in_one_crate() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_changed_blob_is_as_a_missing_one_in_a_trace() {
+    let w = World::new();
+    let blobs = LocalBlobStore::new(w.store());
+    let path = blobs.path(&line_digest(args("dev").as_bytes())).unwrap();
+    let trace = || w.does(vec![json!({"do": "trace", "c": "dev"})]).1.remove(0);
+    let whole = trace();
+    fs::write(&path, "changed").unwrap();
+    let changed = trace();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(changed, trace());
+    assert!(whole.is_array() && changed.is_array() && changed != whole);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn what_is_held_back_looks_like_what_is_not_there() {
     let w = World::new();
     // The same words for one that is held back and for one that is not
@@ -672,7 +706,7 @@ fn the_calls_of_the_model_stop_at_the_budget() {
 
 /// What a search writes is code that nobody looked at.
 #[test]
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn nothing_is_trained_where_a_build_has_no_sandbox() {
     let tmp = tempfile::tempdir().unwrap();
     let trained = harness::train(tmp.path(), Box::new(Own), false, &mut |_| {});
@@ -1062,6 +1096,28 @@ fn a_spent_budget_starts_no_more_runs() {
     assert_eq!(all[2], never);
     assert_eq!(told[1], json!("budget-spent"));
     assert_eq!(w.asked_in_runs(), 3);
+
+    // Its last reply could be no longer than the 5 that were left.
+    let w = World::tasks(9, 15);
+    let case = w.case("old", true);
+    let (trained, told) = w.does(vec![evaluate(json!([three(&case)]))]);
+    no_crash(trained, &told);
+    let run = &told[0]["ok"][0];
+    assert_eq!((&run["end"], &run["tokens"]), (&cut, &json!(20)));
+
+    // This adapter gives no reply that was cut, and so no word of its tokens.
+    let w = World::tasks(9, 30);
+    let manifest = fs::read_to_string(w.source().join("eft.toml")).unwrap();
+    let manifest = manifest.replace("model-http", "model-responses");
+    fs::write(w.source().join("eft.toml"), manifest).unwrap();
+    let case = w.case("old", true);
+    let one = evaluate(json!([three(&case)]));
+    let (trained, told) = w.does(vec![one; 2]);
+    no_crash(trained, &told);
+    let run = &told[0]["ok"][0];
+    assert_eq!((&run["end"], &run["tokens"]), (&cut, &json!(30)));
+    assert_eq!(told[1], json!("budget-spent"));
+    assert_eq!(w.asked_in_runs(), 1);
 }
 
 /// Whether the files under `dir` may be written.

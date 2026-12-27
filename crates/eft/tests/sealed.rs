@@ -117,6 +117,7 @@ impl World {
             "resolve-first",
             "grade-tests",
             "task-original",
+            "env-snapshot",
             "fixture-case",
             "fixture-first",
         ] {
@@ -202,7 +203,7 @@ impl World {
             JsonlStore::new(&self.store),
         );
         let blobs = LocalBlobStore::new(&self.store);
-        let blob = |text: &str| blobs.put(text.as_bytes()).unwrap();
+        let blob = |text: &str| blobs.put(&blobs.hold().unwrap(), text.as_bytes()).unwrap();
         let started = ConversationStarted {
             workspace: "/w".into(),
             snapshot: (text == "snapshot").then(|| Snapshot {
@@ -629,6 +630,36 @@ fn a_case_with_a_file_that_was_redacted_is_gone_and_holds_up_nothing() {
         assert_eq!(w.window(FRESH).unwrap(), None);
         assert_eq!(w.record(), ["c1 1", "c1 0"]);
     }
+}
+
+/// A generator that reads the snapshot gets nothing while git can't. That says
+/// nothing of the conversation.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_plugin_that_can_t_read_a_snapshot_now_leaves_no_line() {
+    let w = World::new((9, 0));
+    w.change(
+        "train.toml",
+        "\"plugins/task-original\", ",
+        "\"plugins/task-original\", \"plugins/env-snapshot\", ",
+    );
+    w.change(
+        "train.toml",
+        "[settings.task-original]",
+        "[settings.env-snapshot]\nrequires = [\"scripted\"]\n\
+         limits = {seconds = 60, memory_mb = 64}\n[settings.task-original]",
+    );
+    w.conversation(1, "snapshot", false);
+    w.conversation(2, "sealed", true);
+    let (repo, away) = (w.store.join("snapshots.git"), w.store.join("away"));
+    fs::rename(&repo, &away).unwrap();
+    let e = w.window(FRESH).unwrap_err();
+    assert!(matches!(e, Error::Snapshot(_)), "{e}");
+    assert!(w.events().is_empty());
+    fs::rename(&away, &repo).unwrap();
+    assert_eq!(w.window(FRESH).unwrap(), None);
+    // One in the environment of each of the two plugins.
+    assert_eq!(w.record(), ["c1 2"]);
 }
 
 /// Other makers may make a case where the ones before made none.

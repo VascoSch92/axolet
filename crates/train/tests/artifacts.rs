@@ -83,7 +83,10 @@ impl Store {
         };
         self.append(c, ms, Body::ConversationStarted(started));
         for message in messages {
-            let message = self.blobs().put(message.as_bytes()).unwrap();
+            let message = self
+                .blobs()
+                .put(&self.blobs().hold().unwrap(), message.as_bytes())
+                .unwrap();
             self.append(c, ms + 1, Body::InputUser(InputBody { message }));
         }
     }
@@ -855,7 +858,12 @@ fn a_short_draft_does_not_make_much() {
 #[test]
 fn an_event_that_is_not_known_is_kept_as_it_is() {
     let s = Store::new();
-    let [text, other] = ["text", "other"].map(|t| s.blobs().put(t.as_bytes()).unwrap().blob);
+    let [text, other] = ["text", "other"].map(|t| {
+        s.blobs()
+            .put(&s.blobs().hold().unwrap(), t.as_bytes())
+            .unwrap()
+            .blob
+    });
     let odd = json!({"a": {"blob": text, "size": "L"}, "b": {"blob": text, "size": 4},
                      "c": {"blob": other, "size": "M"}});
     let body = Body::Unknown {
@@ -917,7 +925,8 @@ fn a_deletion_revokes_also_if_it_is_cut_short() {
     let call = call.unwrap();
     // What a call left that was stopped before its line.
     let left = LocalBlobStore::new(s.root().join("registry"));
-    left.put(b"no line names it").unwrap();
+    left.put(&left.hold().unwrap(), b"no line names it")
+        .unwrap();
 
     // eft is stopped before the conversation itself is deleted.
     s.registry().revoke(&id("a")).unwrap();
@@ -1268,7 +1277,7 @@ fn all_variants_of_a_conversation_move_together_and_are_not_held_back_again() {
     let s = Store::new();
     let deny = |c: &str, ms| {
         use types::*;
-        let args = s.blobs().put(b"{}").unwrap();
+        let args = s.blobs().put(&s.blobs().hold().unwrap(), b"{}").unwrap();
         let claims = Claims {
             reads: vec![],
             writes: vec![],
@@ -1463,12 +1472,14 @@ fn run_of(s: &Store, run: &str, case: [&ArtifactRef; 3], messages: &[&str]) {
     let began = RunStarted {
         task: case[0].digest.clone(),
         environment: case[1].digest.clone(),
-        plan: blobs.put(b"the plan is private").unwrap(),
+        plan: blobs
+            .put(&blobs.hold().unwrap(), b"the plan is private")
+            .unwrap(),
         commit: Commit("1".repeat(40)),
         allow: Allow::All,
     };
     let said = messages.iter().map(|m| {
-        let message = blobs.put(m.as_bytes()).unwrap();
+        let message = blobs.put(&blobs.hold().unwrap(), m.as_bytes()).unwrap();
         Body::InputUser(InputBody { message })
     });
     for body in [Body::RunStarted(began)].into_iter().chain(said) {

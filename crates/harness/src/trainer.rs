@@ -78,7 +78,8 @@ pub struct Tried {
 /// `secrets`.
 ///
 /// It builds what the search wrote, with nobody watching. Where eft has no
-/// sandbox for a build that is refused, unless `unconfined`.
+/// sandbox for a build that is refused, unless `unconfined`. Where the
+/// sandbox can't hold a build it always is.
 ///
 /// `tell` gets what the owner has to know of the step, however it ends, and
 /// no plugin does.
@@ -91,6 +92,7 @@ pub fn train(
     if !unconfined && !gateway::confine::AVAILABLE {
         return Err(Error::Unconfined);
     }
+    gateway::confine::check().map_err(Error::Sandbox)?;
     let versions = Versions::open(source)?;
     let main = versions.resolve("refs/heads/main")?;
     let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
@@ -650,7 +652,7 @@ impl Training for Step {
             };
             let read = |blob: &types::Digest| match self.blobs.get(blob) {
                 Ok(Content::Present(bytes)) => Ok(Some(bytes)),
-                Ok(_) => Ok(None),
+                Ok(_) | Err(event_log::Error::Changed(_)) => Ok(None),
                 Err(e) => Err(text(e)),
             };
             let keep_back = |text: &str| self.contents.text(text).is_some();

@@ -20,7 +20,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use agent_loop::{AgentLoop, Config, Inbox, InboxItem, LoadedPlugin, Model, Plugins, UserAnswer};
-use event_log::{BlobStore, Content, EventDraft, Fence, JsonlStore, LocalBlobStore, LogStore};
+use event_log::{
+    BlobStore, Content, EventDraft, Fence, Hold, JsonlStore, LocalBlobStore, LogStore,
+};
 use gateway::{Gateway, Secret, Secrets, UnconfinedBackend};
 use host::{CrashKind, Host, Limits};
 use kernel::Budget;
@@ -35,6 +37,10 @@ const LIMITS: Limits = Limits {
     time_ms: 5_000,
     memory_bytes: 64 << 20,
 };
+
+mod held;
+
+use held::Held;
 
 fn wasm(name: &str) -> Vec<u8> {
     let dir = concat!(
@@ -366,11 +372,15 @@ struct Refusing {
 }
 
 impl BlobStore for Refusing {
-    fn put(&self, bytes: &[u8]) -> event_log::Result<BlobRef> {
+    fn hold(&self) -> event_log::Result<Hold> {
+        self.inner.hold()
+    }
+
+    fn put(&self, hold: &Hold, bytes: &[u8]) -> event_log::Result<BlobRef> {
         if self.refused.as_ref().is_some_and(|r| r.as_bytes() == bytes) {
             return Err(event_log::Error::Io(std::io::Error::other("refused")));
         }
-        self.inner.put(bytes)
+        self.inner.put(hold, bytes)
     }
 
     fn get(&self, blob: &Digest) -> event_log::Result<Content> {
@@ -474,12 +484,20 @@ fn start(d: &Dirs, port: u16, s: Setup) -> (AgentLoop, Arc<JsonlStore>) {
             url: Some(format!("http://127.0.0.1:{port}/v1/chat/completions")),
         },
         commit: types::Commit("test".into()),
+        capped: false,
     };
     let refusing = Arc::new(Refusing {
         inner: blobs,
         refused: s.refused_blob,
     });
-    let agent = AgentLoop::new(plugins, store.clone(), refusing, gateway, config).unwrap();
+    let agent = AgentLoop::new(
+        plugins,
+        Arc::new(Held::new(store.clone())),
+        refusing,
+        gateway,
+        config,
+    )
+    .unwrap();
     (agent, store)
 }
 

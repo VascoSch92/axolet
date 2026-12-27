@@ -952,7 +952,7 @@ fn a_conversation_is_deleted_in_the_archive_once_you_say_yes() {
     let store = tmp.path();
     let (log, blobs) = (JsonlStore::new(store), LocalBlobStore::new(store));
     let id = ConversationId("conv_full".into());
-    let message = blobs.put(b"Now run them").unwrap();
+    let message = blobs.put(&blobs.hold().unwrap(), b"Now run them").unwrap();
     let blob = message.blob.clone();
     let fence = log.acquire(&id).unwrap();
     let draft = EventDraft {

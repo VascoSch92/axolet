@@ -89,7 +89,10 @@ impl std::error::Error for ArtifactError {}
 
 impl From<event_log::Error> for ArtifactError {
     fn from(e: event_log::Error) -> ArtifactError {
-        ArtifactError::Store(e)
+        match e {
+            event_log::Error::Changed(digest) => Changed(digest),
+            e => ArtifactError::Store(e),
+        }
     }
 }
 
@@ -347,7 +350,7 @@ impl Registry {
     /// The bytes that `blob` names.
     fn bytes(&self, blobs: &LocalBlobStore, blob: &Digest) -> Result<Vec<u8>> {
         match blobs.get(blob)? {
-            Content::Present(bytes) if line_digest(&bytes) == *blob => Ok(bytes),
+            Content::Present(bytes) => Ok(bytes),
             _ => Err(Changed(blob.clone())),
         }
     }
@@ -1089,8 +1092,10 @@ impl Registry {
                 new.push(Made { artifact, content });
             }
         }
+        // This has the registry alone, so nothing here waits for it.
+        let hold = self.blobs.hold()?;
         for bytes in writes {
-            self.blobs.put(&bytes)?;
+            self.blobs.put(&hold, &bytes)?;
         }
         if let (Some(family), false) = (family, new.is_empty()) {
             let by = maker.map_or(By::Kernel, |m| By::Plugin {

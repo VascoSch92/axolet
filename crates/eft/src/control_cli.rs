@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use tui::buffer::look;
@@ -52,6 +53,9 @@ const WIDE: u16 = 90;
 
 /// How often the lists under the box are read again.
 const FOLLOW_MS: u64 = 2_000;
+
+/// After how long a deletion says what it may wait for.
+const DELETES_MS: u64 = 3_000;
 
 /// How wide the settings are.
 const SETTINGS: u16 = 72;
@@ -136,10 +140,28 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
                     break;
                 }
                 Then::Delete(id) => {
-                    control.busy = Some("Deleting…");
-                    panel.draw(|buffer| control.draw(buffer));
+                    let began = Instant::now();
+                    let gone = thread::scope(|scope| {
+                        let deletes = scope.spawn(|| delete(&store, &id));
+                        while !deletes.is_finished() {
+                            control.busy = Some(match ms(began) {
+                                ..DELETES_MS => "Deleting…",
+                                _ => {
+                                    "Deleting… it may wait for turns that write (ctrl-c leaves eft)"
+                                }
+                            });
+                            control.pose = axolotl::pose(ms(came)).0;
+                            panel.draw(|buffer| control.draw(buffer));
+                            // What you type meanwhile is for the list as it was.
+                            panel
+                                .wait(Some(50))
+                                .map_err(|e| format!("the terminal: {e}"))?;
+                        }
+                        deletes
+                            .join()
+                            .map_err(|_| "the deletion crashed".to_string())
+                    })?;
                     control.busy = None;
-                    let gone = delete(&store, &id);
                     control.renew(read()?, now_ms());
                     control.failed = gone.err();
                     // What was typed after was for the list as it was.
