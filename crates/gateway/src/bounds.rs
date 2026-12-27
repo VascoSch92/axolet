@@ -4,7 +4,8 @@
 //! The program gets a process group of its own. A shell of eft's leads it
 //! and does nothing but wait for eft: when eft is gone, however it ended,
 //! the shell ends the group. So Ctrl-C, which no longer reaches the
-//! program itself, still ends it. eft does not wait for the shell before
+//! program itself, still ends it. Not Ctrl-Z: it stops eft and its looks,
+//! and the program goes on. eft does not wait for the shell before
 //! it has ended the group: until then no other group can get its number.
 //!
 //! On Linux a program that [`crate::confine`] holds can't leave the group.
@@ -52,18 +53,19 @@ mod unix {
     use std::io::{Error, Read, Result as Io};
     use std::os::unix::process::CommandExt;
     use std::path::Path;
-    use std::process::{Child, ChildStderr, Command, Stdio};
-    use std::thread::sleep;
+    use std::process::{Child, Command, Stdio};
+    use std::thread::{self, sleep, spawn};
     use std::time::{Duration, Instant};
 
     use super::Bounds;
 
-    /// How long it is between two looks at the disk, and how long one may
-    /// take.
+    /// How long it is between two sums of what is in the directory, and how
+    /// long one may take. One runs beside the rest, which goes on.
     const LOOK: Duration = Duration::from_secs(1);
-    const LOOKS: Duration = Duration::from_secs(10);
+    const LOOKS: Duration = Duration::from_secs(30);
 
-    /// How long it is between two looks at whether the program ended.
+    /// How long it is between two looks at all else: whether the program
+    /// ended, what it said, the time, and what is free on the disk.
     const PAUSE: Duration = Duration::from_millis(20);
 
     pub fn run(
@@ -85,28 +87,39 @@ mod unix {
 
         let mut said = Vec::new();
         let start = Instant::now();
-        let mut look = start;
+        let sum = || {
+            let dir = dir.to_owned();
+            spawn(move || crate::walk::size(&dir, Instant::now() + LOOKS))
+        };
+        let (mut adds, mut look) = (sum(), start + LOOK);
         let ended = loop {
             hear(&mut stderr, &mut said, bounds.said);
             if let Some(status) = child.try_wait().map_err(failed)? {
                 break Ok(status);
             }
             if start.elapsed() >= bounds.time {
-                break Err(format!("ran longer than {}", time(bounds.time)));
+                let most = time(bounds.time);
+                break Err(format!("{what} ran longer than {most} and was stopped"));
             }
-            if Instant::now() >= look {
-                if let Some(why) = takes_too_much(dir, bounds) {
+            if free(dir).is_some_and(|free| free < bounds.free) {
+                let least = bytes(bounds.free);
+                break Err(format!(
+                    "there is less than {least} free on the disk, so {what} was stopped"
+                ));
+            }
+            if adds.is_finished() && Instant::now() >= look {
+                if let Err(why) = small(adds.join(), what, bounds) {
                     break Err(why);
                 }
-                look = Instant::now() + LOOK;
+                (adds, look) = (sum(), Instant::now() + LOOK);
             }
             sleep(PAUSE);
         };
         drop(group);
         let _ = child.wait();
         hear(&mut stderr, &mut said, bounds.said);
-        // It may have written a lot since the last look.
-        let ended = ended.and_then(|status| takes_too_much(dir, bounds).map_or(Ok(status), Err));
+        // It may have written a lot since the last sum.
+        let ended = ended.and_then(|status| small(sum().join(), what, bounds).map(|()| status));
         let said = String::from_utf8_lossy(&said[said.len().saturating_sub(bounds.said)..]);
         match ended {
             Ok(status) if status.success() => Ok(()),
@@ -115,9 +128,7 @@ mod unix {
             Ok(_) => Err(said.trim().into()),
             // It starts as an error of cargo does: where one line is shown,
             // it is this one.
-            Err(why) => Err(format!("error: {what} {why} and was stopped\n{said}")
-                .trim()
-                .into()),
+            Err(why) => Err(format!("error: {why}\n{said}").trim().into()),
         }
     }
 
@@ -171,7 +182,7 @@ mod unix {
                 return Err(Error::last_os_error());
             }
             now.rlim_max = now.rlim_max.min(size);
-            now.rlim_cur = now.rlim_max;
+            now.rlim_cur = now.rlim_cur.min(size);
             match libc::setrlimit(libc::RLIMIT_FSIZE, &now) {
                 0 => Ok(()),
                 _ => Err(Error::last_os_error()),
@@ -182,7 +193,7 @@ mod unix {
     /// Adds to `said` what came from `from` since, and keeps the last
     /// `most` bytes at least. It does not wait for more, nor hear out one
     /// that says more all the time.
-    fn hear(from: &mut ChildStderr, said: &mut Vec<u8>, most: usize) {
+    pub fn hear(from: &mut impl Read, said: &mut Vec<u8>, most: usize) {
         let mut piece = [0; 1 << 16];
         for _ in 0..64 {
             let Ok(n @ 1..) = from.read(&mut piece) else {
@@ -195,15 +206,26 @@ mod unix {
         }
     }
 
-    /// Whether what is in `dir`, or on its disk, is more than `bounds`.
-    fn takes_too_much(dir: &Path, bounds: &Bounds) -> Option<String> {
-        let wrote = crate::walk::size(dir, Instant::now() + LOOKS);
-        if wrote >= bounds.size {
-            return Some(format!("wrote more than {}", bytes(bounds.size)));
+    /// Whether what a program wrote is less than `bounds` give it. If it
+    /// can't be added up it is taken for more: a program can see to that.
+    fn small(wrote: thread::Result<Io<u64>>, what: &str, bounds: &Bounds) -> Result<(), String> {
+        match wrote {
+            Ok(Ok(wrote)) if wrote < bounds.size => Ok(()),
+            Ok(Ok(_)) => {
+                let most = bytes(bounds.size);
+                Err(format!("{what} wrote more than {most} and was stopped"))
+            }
+            Ok(Err(e)) => Err(format!(
+                "what {what} wrote can't be added up ({e}), so it was stopped"
+            )),
+            Err(_) => Err(format!("what {what} wrote can't be added up")),
         }
+    }
+
+    /// How many bytes are free on the disk that `dir` is on.
+    fn free(dir: &Path) -> Option<u64> {
         let disk = rustix::fs::statvfs(dir).ok()?;
-        (disk.f_bavail.saturating_mul(disk.f_frsize) < bounds.free)
-            .then(|| format!("left less than {} free on the disk", bytes(bounds.free)))
+        Some(disk.f_bavail.saturating_mul(disk.f_frsize))
     }
 
     fn time(time: Duration) -> String {
@@ -223,15 +245,17 @@ mod unix {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
     use std::thread::sleep;
     use std::time::{Duration, Instant};
 
-    use super::{Bounds, run};
+    use super::{Bounds, run, unix::hear};
 
     const BOUNDS: Bounds = Bounds {
-        time: Duration::from_secs(20),
+        time: Duration::from_secs(60),
         size: 10 << 20,
         free: 0,
         said: 1000,
@@ -252,11 +276,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let start = Instant::now();
         let e = sh(&format!("{BEATS} {script}"), tmp.path(), bounds).unwrap_err();
-        assert!(start.elapsed() < Duration::from_secs(15), "{script}");
-        assert!(
-            e.starts_with(&format!("error: the test {why} and was stopped")),
-            "{e}"
-        );
+        assert!(start.elapsed() < Duration::from_secs(60), "{script}");
+        assert!(e.starts_with(&format!("error: {why} stopped")), "{e}");
         still(tmp.path());
         e
     }
@@ -275,13 +296,13 @@ mod tests {
     #[test]
     fn what_takes_too_long_is_stopped() {
         let bounds = Bounds {
-            time: Duration::from_secs(1),
+            time: Duration::from_secs(5),
             ..BOUNDS
         };
         let e = stopped(
-            "echo so far >&2; sleep 60",
+            "echo so far >&2; sleep 100",
             &bounds,
-            "ran longer than 1 seconds",
+            "the test ran longer than 5 seconds and was",
         );
         assert!(e.ends_with("\nso far"), "{e}");
     }
@@ -290,7 +311,7 @@ mod tests {
     fn what_writes_too_much_is_stopped() {
         let many = "mkdir d; for i in $(seq 1000); do \
                     dd if=/dev/zero of=d/$i bs=100000 count=1 2>/dev/null; done";
-        stopped(many, &BOUNDS, "wrote more than 10 MB");
+        stopped(many, &BOUNDS, "the test wrote more than 10 MB and was");
         // One file does not get larger than the bound, whenever eft looks.
         let tmp = tempfile::tempdir().unwrap();
         let one = "dd if=/dev/zero of=one bs=1000000 count=100 2>/dev/null";
@@ -300,27 +321,51 @@ mod tests {
         assert_eq!(one.len(), 10 << 20);
     }
 
+    /// A program can hide what it writes. That stops it too, and all of it
+    /// can be removed.
+    #[test]
+    fn what_can_not_be_added_up_is_stopped() {
+        let deep = "for i in $(seq 105); do mkdir d; cd d; done; echo x > x";
+        for (script, why) in [
+            ("mkdir d; echo x > d/x; chmod 300 d", "denied"),
+            (deep, "too deep"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("dir");
+            std::fs::create_dir(&dir).unwrap();
+            // Root reads it all the same.
+            // SAFETY: it takes nothing.
+            if why == "denied" && unsafe { libc::geteuid() } == 0 {
+                continue;
+            }
+            let e = sh(script, &dir, &BOUNDS).unwrap_err();
+            assert!(e.contains("can't be added up") && e.contains(why), "{e}");
+            crate::remove(&dir).unwrap();
+            assert!(!dir.exists());
+        }
+    }
+
     #[test]
     fn a_disk_that_gets_full_stops_it() {
         let bounds = Bounds {
             free: 1 << 60,
             ..BOUNDS
         };
-        let why = "left less than 1073741824 GB free on the disk";
-        stopped("sleep 60", &bounds, why);
+        let why = "there is less than 1073741824 GB free on the disk, so the test was";
+        stopped("sleep 100", &bounds, why);
     }
 
     /// The last of what it says is kept, and no more.
     #[test]
     fn what_talks_on_and_on_is_stopped() {
         let bounds = Bounds {
-            time: Duration::from_secs(1),
+            time: Duration::from_secs(5),
             ..BOUNDS
         };
         let e = stopped(
             "yes | head -c 2000000000 >&2",
             &bounds,
-            "ran longer than 1 seconds",
+            "the test ran longer than 5 seconds and was",
         );
         assert!(e.len() > 900 && e.len() < 1100, "{}", e.len());
         let tmp = tempfile::tempdir().unwrap();
@@ -331,6 +376,46 @@ mod tests {
         );
         let e = e.unwrap_err();
         assert!(e.ends_with("y\nend") && e.len() <= 1000, "{}", e.len());
+    }
+
+    /// It does not hold all of it until the end.
+    #[test]
+    fn no_more_than_the_last_is_held() {
+        let (mut from, mut to) = std::io::pipe().unwrap();
+        rustix::io::ioctl_fionbio(&from, true).unwrap();
+        let mut said = Vec::new();
+        for n in 0..500 {
+            to.write_all(&[n as u8; 1000]).unwrap();
+            hear(&mut from, &mut said, BOUNDS.said);
+            assert!(said.len() <= 2 * BOUNDS.said);
+        }
+        assert!(said.ends_with(&[243; 1000]));
+    }
+
+    /// A lower bound of yours stays.
+    #[test]
+    fn a_limit_of_yours_is_not_raised() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut sh = Command::new("/bin/sh");
+        sh.args(["-c", "ulimit -Sf > soft; ulimit -Hf > hard"]);
+        let yours = libc::rlimit {
+            rlim_cur: 5 << 20,
+            rlim_max: 100 << 20,
+        };
+        // SAFETY: it makes one system call, which reads `yours`.
+        unsafe {
+            sh.pre_exec(move || match libc::setrlimit(libc::RLIMIT_FSIZE, &yours) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            })
+        };
+        sh.current_dir(&tmp);
+        run(sh, "the test", tmp.path(), &BOUNDS).unwrap();
+        let of = |name: &str| -> u64 {
+            let blocks = std::fs::read_to_string(tmp.path().join(name)).unwrap();
+            blocks.trim().parse().unwrap()
+        };
+        assert_eq!(of("hard"), 2 * of("soft"));
     }
 
     #[test]
@@ -349,8 +434,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let start = Instant::now();
         // One that holds the output too does not keep eft waiting.
-        sh(&format!("{BEATS} sleep 0.2"), tmp.path(), &BOUNDS).unwrap();
-        assert!(start.elapsed() < Duration::from_secs(10));
+        let script = format!("{BEATS} until test -s beats; do sleep 0.05; done");
+        sh(&script, tmp.path(), &BOUNDS).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(40));
         assert!(tmp.path().join("beats").exists());
         still(tmp.path());
     }
@@ -395,7 +481,7 @@ mod tests {
         let mut eft = eft.stdout(std::process::Stdio::null()).spawn().unwrap();
         let start = Instant::now();
         while !tmp.path().join("beats").exists() {
-            assert!(start.elapsed() < Duration::from_secs(15));
+            assert!(start.elapsed() < Duration::from_secs(60));
             sleep(Duration::from_millis(20));
         }
         eft.kill().unwrap();
@@ -413,16 +499,16 @@ mod tests {
         std::fs::create_dir_all(dir.join("a/b")).unwrap();
         std::fs::create_dir(&other).unwrap();
         let soon = || Instant::now() + Duration::from_secs(10);
-        let empty = crate::walk::size(&dir, soon());
+        let empty = crate::walk::size(&dir, soon()).unwrap();
         std::fs::write(other.join("large"), vec![1; 5_000_000]).unwrap();
         std::os::unix::fs::symlink(&other, dir.join("a/link")).unwrap();
         std::os::unix::fs::symlink(other.join("large"), dir.join("file")).unwrap();
-        assert!(crate::walk::size(&dir, soon()) < empty + 100_000);
+        assert!(crate::walk::size(&dir, soon()).unwrap() < empty + 100_000);
         std::fs::write(dir.join("a/b/one"), vec![1; 1_000_000]).unwrap();
         std::fs::hard_link(dir.join("a/b/one"), dir.join("two")).unwrap();
-        let size = crate::walk::size(&dir, soon()) - empty;
+        let size = crate::walk::size(&dir, soon()).unwrap() - empty;
         assert!((900_000..1_200_000).contains(&size), "{size}");
-        assert_eq!(crate::walk::size(&dir.join("gone"), soon()), 0);
+        assert_eq!(crate::walk::size(&dir.join("gone"), soon()).unwrap(), 0);
         std::thread::scope(|s| {
             let changes = s.spawn(|| {
                 for _ in 0..300 {
@@ -432,7 +518,7 @@ mod tests {
                 }
             });
             while !changes.is_finished() {
-                assert!(crate::walk::size(&dir, soon()) >= 900_000);
+                assert!(crate::walk::size(&dir, soon()).unwrap() >= 900_000);
             }
         });
     }

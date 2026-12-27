@@ -197,6 +197,8 @@ mod seatbelt {
             allow(rules, "network-outbound", "literal", &[NAMES]);
             rules.extend(b"(allow network-outbound (remote tcp \"*:*\"))\n");
         }
+        // A file could be marked as one that can't be removed.
+        rules.extend(b"(deny file-write-flags file-write-acl)\n");
         OsString::from_vec(std::mem::take(rules))
     }
 
@@ -948,6 +950,25 @@ mod tests {
         held.args(["-c", "cat <&200"]).current_dir(reach.write[0]);
         let out = held.output().unwrap();
         assert!(said(&out).contains("Bad file descriptor"), "{}", said(&out));
+    }
+
+    /// A file with a flag or an access list may be one that you can't
+    /// remove.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_it_writes_can_be_removed() {
+        let (_tmp, dir) = dirs();
+        let reach = Reach {
+            read: &[],
+            write: &[&dir.join("own")],
+            network: false,
+        };
+        for set in ["chflags uchg f", "chmod +a 'everyone deny delete' f"] {
+            let out = sh(WAYS[0], &reach, &format!("echo > f; {set}"));
+            assert!(said(&out).contains("Operation not permitted"), "{set}");
+        }
+        let out = sh(WAYS[0], &reach, "cp -p f g && chmod 700 g");
+        assert!(out.status.success(), "{}", said(&out));
     }
 
     #[test]

@@ -258,9 +258,9 @@ fn compile(
     // reads the `Cargo.toml` of the directories above it, and anyone may
     // write that of `/tmp`.
     let dir = tempfile::Builder::new().prefix(BUILD).tempdir_in(kept);
-    let dir = dir.map_err(keep)?;
+    let dir = Removed(dir.map_err(keep)?.keep());
     // Cargo names files by their real path.
-    let root = fs::canonicalize(dir.path()).map_err(keep)?;
+    let root = fs::canonicalize(&dir.0).map_err(keep)?;
     write(&root.join(TOOLCHAIN), &r.toolchain.bytes)?;
     for (file, bytes) in wit {
         write(&root.join(WIT).join(file), bytes)?;
@@ -277,6 +277,16 @@ fn compile(
             .into());
     }
     component(&cargo(&root, &root.join(&r.path), bounds)?)
+}
+
+/// The directory of a build, which is removed with this: whatever rights
+/// the build left on what is in it.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = gateway::remove(&self.0);
+    }
 }
 
 /// Keeps `component` as `file` in `kept`. It is written whole or not at
@@ -303,7 +313,7 @@ fn sweep(kept: &Path) {
     };
     for dir in fs::read_dir(kept).into_iter().flatten().flatten() {
         if stopped(&dir) {
-            let _ = fs::remove_dir_all(dir.path());
+            let _ = gateway::remove(&dir.path());
         }
     }
 }

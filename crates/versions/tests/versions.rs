@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use event_log::{JsonlStore, LocalBlobStore, Log, line_digest};
 use host::{Host, Limits};
 #[cfg(unix)]
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use types::Commit;
 use versions::{Error, Files, Setting, Shipped, Versions};
 
@@ -940,6 +940,15 @@ fn a_build_that_takes_too_much_is_stopped() {
         "{e}"
     );
     assert_eq!(files(&kept), []);
+    // What eft can't add up, it can still remove.
+    let hides = "use std::os::unix::fs::PermissionsExt;\n    \
+                 let dir = std::env::var(\"OUT_DIR\").unwrap() + \"/d\";\n    \
+                 std::fs::create_dir(&dir).unwrap();\n    \
+                 std::fs::write(dir.clone() + \"/f\", \"f\").unwrap();\n    \
+                 std::fs::set_permissions(dir, PermissionsExt::from_mode(0o300)).unwrap();";
+    let e = build(&versions, hides).to_string();
+    assert!(e.contains("can't be added up"), "{e}");
+    assert_eq!(files(&kept), []);
     versions.bounds.time = Duration::from_secs(5);
     let e = build(
         &versions,
@@ -1183,6 +1192,9 @@ fn a_crate_is_built_where_its_components_are_kept() {
         fs::create_dir_all(dir.join("target")).unwrap();
         fs::File::open(&dir).unwrap().set_modified(at).unwrap();
     }
+    // A build may leave a directory that nobody reads.
+    let hidden = fs::Permissions::from_mode(0o300);
+    fs::set_permissions(kept.join(".build-old/target"), hidden).unwrap();
 
     // The crate's build script says where it runs.
     interfaces(&source);
