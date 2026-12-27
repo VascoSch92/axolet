@@ -331,6 +331,8 @@ impl JsonlStore {
     pub fn delete(&self, conversation: &ConversationId) -> Result<()> {
         let dir = self.conversation_dir(conversation)?;
         let lease = lease_there(&dir)?;
+        // No lease finishes these once the log is gone.
+        self.finish(conversation, redactions(&dir.join("log"))?)?;
         let mut only = HashSet::new();
         digests(&dir.join("log"), |digest| {
             only.insert(digest.to_owned());
@@ -376,6 +378,19 @@ impl JsonlStore {
         drop(lease);
         lock(&self.appended).remove(conversation);
         sync_dir(&self.root.join("conversations")).map_err(Error::from)
+    }
+
+    /// Finishes the redactions of `conversation` that were cut short. An event
+    /// that names no blob has nothing to finish.
+    fn finish(&self, conversation: &ConversationId, redacted: Vec<(Seq, Redacted)>) -> Result<()> {
+        let blobs = LocalBlobStore::new(&self.root);
+        for (seq, r) in redacted {
+            match blobs.gone(conversation, seq, &r.blob, &r.reason) {
+                Ok(()) | Err(Error::InvalidDigest(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// The directories of all logs that can name a blob of `conversation`, but
@@ -658,11 +673,7 @@ impl LogStore for JsonlStore {
         let (writer, redacted) = recover(lease, dir, &log_dir)?;
         // The head file is right again, and the log may be a new one.
         lock(&self.appended).remove(conversation);
-        // Of one that a crash cut short, the bytes may still be there.
-        let blobs = LocalBlobStore::new(&self.root);
-        for (seq, r) in redacted {
-            blobs.gone(conversation, seq, &r.blob, &r.reason)?;
-        }
+        self.finish(conversation, redacted)?;
         let writer = Arc::new(Mutex::new(writer));
         self.slots()
             .insert(conversation.clone(), Slot { fence, writer });
@@ -810,6 +821,23 @@ fn digests(log_dir: &Path, mut each: impl FnMut(&str)) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The redactions in a log that is deleted. Lines that can't be read are left
+/// out: also a broken log can be deleted.
+fn redactions(log_dir: &Path) -> Result<Vec<(Seq, Redacted)>> {
+    let mut found = Vec::new();
+    let mut line = Vec::new();
+    for (_, path) in segments(log_dir)? {
+        let mut reader = BufReader::new(File::open(path)?);
+        while read_line(&mut reader, &mut line)? == Line::Complete {
+            let event = serde_json::from_slice::<Event>(&line);
+            if let Ok((seq, Body::Redacted(r))) = event.map(|e| (e.seq, e.body)) {
+                found.push((seq, r));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Start a new segment for `w`, whose first line is `first`.
