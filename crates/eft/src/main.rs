@@ -4,7 +4,7 @@ use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 #[cfg(unix)]
 mod ask;
@@ -21,6 +21,7 @@ mod copy;
 mod ctrl_c;
 #[cfg(unix)]
 mod graph;
+mod help;
 mod init;
 #[cfg(unix)]
 mod latex;
@@ -61,38 +62,32 @@ mod train_cli;
 #[cfg(unix)]
 mod view;
 
-/// The exit codes, for `--help`.
-macro_rules! exit_codes {
-    () => {
-        "Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken"
-    };
-}
-pub(crate) use exit_codes;
-
 /// A plugin-based agent harness.
 #[derive(Parser)]
 #[command(
     name = "eft",
     version,
     args_conflicts_with_subcommands = true,
-    after_help = concat!(
-        "Examples:\n",
-        "  eft\n",
-        "  eft run 'Why does the build fail?'\n",
-        "  eft log show conv_01JE7Q --inline-blobs\n\n",
-        "With no command, in a terminal, eft opens its screen: a box to start a\n",
-        "conversation, and a card for each page. Archive has the conversations,\n",
-        "Data what they give to train the agent on, Versions the versions of the\n",
-        "agent, and Plugins those it runs with. The last row says what the keys\n",
-        "do. A click works too, and a drag over a conversation copies its text.\n",
-        "[⚙] above the card of Data, or s, opens the agent's settings.\n\n",
-        exit_codes!()
-    )
+    styles = help::styles(),
+    max_term_width = help::WIDTH,
+    after_help = "\
+Examples:
+  eft
+  eft run 'Why does the build fail?'
+  eft log show conv_01JE7Q --inline-blobs
+
+With no command, `eft` opens its screen: your conversations, the data they
+give, the versions of the agent and its plugins. The last row there says what
+the keys do.
+
+Exit codes:
+  0  ok
+  1  error
+  2  usage error
+  3  stopped by you: Ctrl-C left `eft run`
+  4  `eft log verify` found the log broken
+
+For help with a specific command, see: `eft help <command>`."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -131,7 +126,8 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let matches = help::colored(Cli::command()).get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     let Some(command) = cli.command else {
         return alone(cli.store);
     };

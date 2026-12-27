@@ -25,6 +25,7 @@ eft cand new               # make one, and say where it is
 eft cand submit 3f9a1c2e   # check it, and make it the agent if it passes
 eft cand list              # those there are
 eft cand show 3f9a1c2e     # what happened to it
+eft cand gate              # what the gate measured
 eft cand drop 3f9a1c2e     # remove it
 ```
 
@@ -35,7 +36,7 @@ The gate checks that the candidate:
 - takes no policy out and changes none,
 - builds, loads and can start.
 
-A candidate that changes a `gated` plugin also needs your yes: `eft cand review`
+A candidate that changes a tool or a `gated` plugin also needs your yes: `eft cand review`
 shows what it changes and asks. With no answer in a week it is rejected. If the
 agent [learns](learning.md), a candidate must also do better than the version
 it replaces.

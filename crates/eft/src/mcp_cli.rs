@@ -10,8 +10,8 @@ use clap::{Args, Subcommand};
 use harness::FileSecrets;
 use versions::{KeyEntry, McpServer, Versions, check_server};
 
+use crate::secret_cli;
 use crate::text::clean_line;
-use crate::{exit_codes, secret_cli};
 
 #[derive(Args)]
 #[command(after_help = concat!(
@@ -21,8 +21,7 @@ use crate::{exit_codes, secret_cli};
     "  eft mcp list\n",
     "  eft mcp rm github\n\n",
     "The servers are in eft.toml, and each change is a commit, so `eft rollback`\n",
-    "takes it back. The agent has the tool `mcp` while there is a server.\n\n",
-    exit_codes!()
+    "takes it back. The agent has the tool `mcp` while there is a server.",
 ))]
 pub struct McpArgs {
     #[command(subcommand)]

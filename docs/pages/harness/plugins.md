@@ -35,8 +35,9 @@ starts afresh: a plugin remembers nothing that is not in the log.
 | `gated` | a candidate, once you say yes in `eft cand review` |
 | `free` | a candidate that passes the checks |
 
-A candidate can never take a policy out. A tool is always
-`free`; what talks to the model or builds its messages is always `gated`.
+A tool is always `free`, but a candidate that changes one needs your yes too.
+What talks to the model or builds its messages is always `gated`. A candidate can
+never take a policy out.
 
 ## Write a plugin
 

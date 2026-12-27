@@ -46,10 +46,12 @@ def table(head, rows):
 def section(name, body, names):
     """One command: its help, as Markdown."""
     blocks = re.split(r"\n\n", body.strip())
-    out = [f"{'###' if name.count(' ') > 1 else '##'} `{name}`", text(blocks[0]) + "."]
+    out = [f"{'###' if name.count(' ') > 1 else '##'} `{name}`", text(" ".join(blocks[0].split("\n"))) + "."]
     arguments, notes, usage, examples = [], [], None, None
     for block in blocks[1:]:
         title, _, rest = block.partition("\n")
+        # A line that goes on with the entry above it is far to the right.
+        rest = re.sub(r"\n {7,}(?=\S)", " ", rest)
         # An entry is a name, two spaces or more, and what it is.
         entries = [re.split(r"\s{2,}", line.strip(), maxsplit=1) for line in rest.split("\n")]
         if title.startswith("Usage: "):

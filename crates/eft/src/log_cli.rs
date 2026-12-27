@@ -12,7 +12,6 @@ use event_log::{BlobStore, Break, Content, Integrity, JsonlStore, LocalBlobStore
 use serde_json::{Value, json};
 use types::{Body, ConversationId, Digest, Event, Seq};
 
-use crate::exit_codes;
 use crate::text::clean_line;
 
 /// Events read from the store at a time.
@@ -32,8 +31,7 @@ const BROKEN: u8 = 4;
     "Examples:\n",
     "  eft log show conv_01JE7Q --kind call.proposed,call.result\n",
     "  eft log verify conv_01JE7Q\n",
-    "  eft log tail conv_01JE7Q\n\n",
-    exit_codes!()
+    "  eft log tail conv_01JE7Q",
 ))]
 pub struct LogArgs {
     /// The store [default: ~/.eft/store].
@@ -69,8 +67,7 @@ enum LogCommand {
     /// Re-hash the chain, check the head file, and check each blob that the
     /// events refer to. Exits 4 if something was changed or is missing.
     #[command(after_help = concat!(
-        "Example:\n  eft log verify conv_01JE7Q --json\n\n",
-        exit_codes!()
+        "Example:\n  eft log verify conv_01JE7Q --json",
     ))]
     Verify {
         /// The conversation id, such as conv_01JE7Q.

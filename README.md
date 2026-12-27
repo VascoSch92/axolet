@@ -1,4 +1,12 @@
-# eft
+<h1 align="center"><img src="docs/pages/assets/logo-side.svg" alt="eft" width="183"></h1>
+
+<p align="center">
+  <a href="https://vascosch92.github.io/eft/">Docs</a> ·
+  <a href="https://vascosch92.github.io/eft/start/">Get started</a> ·
+  <a href="https://vascosch92.github.io/eft/contributing/">Contributing</a> ·
+  <a href="https://github.com/VascoSch92/eft/issues">Issues</a> ·
+  <a href="LICENSE">License</a>
+</p>
 
 eft — a personal, self-improving, plugin-based agent harness.
 

@@ -2,9 +2,7 @@
 title: What eft is
 ---
 
-![The eft axolotl](assets/logo.svg){ .face }
-
-# eft
+# ![eft](assets/logo-side.svg){ .logo }
 
 eft is probably not the best agent harness out there. But it is the best one
 for you.

@@ -170,17 +170,15 @@
   background: var(--eft-page);
 }
 
-/* Only the top of its face is seen, as in the terminal: it looks over the
-   line under it, here and in the header. */
-.md-typeset .face {
+/* The logo of the README, on the first page. */
+.md-typeset .logo {
   display: block;
-  box-sizing: content-box;
-  width: 7rem;
-  margin: 0.5rem 0 1.5rem;
-  padding: 0 1rem;
-  border-bottom: 1px solid var(--eft-dim);
+  width: 183px;
+  margin: 0 auto;
 }
 
+/* Only the top of its face is seen, as in the terminal: it looks over the
+   line under it. */
 .md-header__button.md-logo {
   align-self: flex-end;
   margin-bottom: 0;

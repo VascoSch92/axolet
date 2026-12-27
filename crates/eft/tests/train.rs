@@ -348,7 +348,9 @@ impl World {
         });
         let mut notes = self.notes.lock().unwrap();
         notes.clear();
-        let trained = harness::train(&source, Box::new(Own), false, &mut |note| notes.push(note));
+        let mut tell = |note| notes.push(note);
+        let gate = Arc::new(|words| panic!("{words}"));
+        let trained = harness::train(&source, Box::new(Own), false, &mut tell, gate);
         drop(std::net::TcpStream::connect(("127.0.0.1", port)));
         (trained, model.join().unwrap())
     }
@@ -676,10 +678,65 @@ fn a_rejection_is_one_bit_and_a_draft_ends_with_its_step() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_search_that_writes_a_tool_is_told_that_it_passed_and_you_are_asked() {
+    // It decides as before, which is all that this recipe asks for.
+    let w = World::with(&format!(
+        "{}{TRAINS}",
+        RECIPE.replace("net_gain >= 1", "net_gain >= 0")
+    ));
+    // The shell once more, with another name.
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/tool-shell");
+    let read = |path: &str| fs::read_to_string(from.join(path)).unwrap();
+    let lib = read("src/lib.rs").replace("name: \"shell\"", "name: \"mine\"");
+    assert_ne!(lib, read("src/lib.rs"));
+    let says = "kind = \"tool\"\ntier = \"free\"\nlearned_from = [\"dev\"]\nsignal = \"x\"\n";
+    let mut ops = vec![new()];
+    for (path, data) in [
+        ("Cargo.toml", read("Cargo.toml")),
+        ("Cargo.lock", read("Cargo.lock")),
+        ("src/lib.rs", lib),
+        ("plugin.toml", says.into()),
+    ] {
+        ops.push(json!({"do": "write", "cand": "$cand", "param": "tool.mine", "path": path, "data": data}));
+    }
+    let submitted = ops.len();
+    ops.push(json!({"do": "submit", "cand": "$cand", "param": "tool.mine"}));
+    ops.push(json!({"do": "attempts"}));
+    let (trained, told) = w.does(ops);
+    let Trained::Tried(tried, crash) = trained.unwrap() else {
+        panic!("no candidate");
+    };
+    assert!(crash.is_none(), "{crash:?} after {}", told.len());
+    // The bit is the gate's, and there is no reason.
+    assert_eq!(told[submitted], json!({"ok": true}));
+    let attempt = told[submitted + 1][0].as_array().unwrap();
+    let asking = [
+        json!("tool.mine"),
+        json!("asking"),
+        json!(null),
+        json!(true),
+    ];
+    assert_eq!(attempt[1..], asking);
+    // It did not land, and is there still for you to answer.
+    assert_eq!((tried[0].state, &tried[0].tag), (CandState::Asking, &None));
+    assert_eq!(w.candidates(), [CandState::Asking]);
+    let bound = fs::read_to_string(w.source().join("eft.toml")).unwrap();
+    assert!(!bound.contains("\"mine\""), "{bound}");
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn the_calls_of_the_model_stop_at_the_budget() {
     let w = World::with(&format!("{RECIPE}{}", TRAINS.replace("60", "3")));
     // One that can't be reached is not a search that found nothing.
-    let e = harness::train(&w.source(), Box::new(Own), true, &mut |_| {}).unwrap_err();
+    let e = harness::train(
+        &w.source(),
+        Box::new(Own),
+        true,
+        &mut |_| {},
+        Arc::new(|_| {}),
+    )
+    .unwrap_err();
     assert!(matches!(e, Error::Unanswered(_)), "{e}");
     let (trained, asked) = w.train(|_, _| json!({"do": "attempts"}));
     let trained = trained.unwrap();
@@ -709,7 +766,13 @@ fn the_calls_of_the_model_stop_at_the_budget() {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn nothing_is_trained_where_a_build_has_no_sandbox() {
     let tmp = tempfile::tempdir().unwrap();
-    let trained = harness::train(tmp.path(), Box::new(Own), false, &mut |_| {});
+    let trained = harness::train(
+        tmp.path(),
+        Box::new(Own),
+        false,
+        &mut |_| {},
+        Arc::new(|_| {}),
+    );
     assert!(matches!(trained, Err(Error::Unconfined)));
 }
 

@@ -6,17 +6,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use agent_loop::{Config, Model, Plugins};
+use agent_loop::{Config, LoadedPlugin, Model, Plugins};
 use event_log::{EventDraft, JsonlStore, LocalBlobStore, Log, LogStore};
 use gateway::{SandboxBackend, SecretHeader, Secrets, UnconfinedBackend};
-use host::Host;
+use host::{Host, Policy};
 use kernel::{Budget, Judged};
 use train::{Asked, Held, Record};
 use types::{
     Allow, Body, By, CandId, Commit, ConversationId, ConversationStarted, Decision, Timestamp,
 };
-use versions::{Bumped, Ledger, Passed, RecipeFile, Review, Rules, Upstream, Versions};
+use versions::{Bumped, Ledger, RecipeFile, Review, Rules, Upstream, Versions};
 
+use crate::compare::compare;
 use crate::{Conversation, Error, fresh, shipped, snapshot};
 
 /// What each plugin call may use (W1).
@@ -100,12 +101,24 @@ pub fn unmatched_params(source: &Path) -> Result<Vec<String>, Error> {
     Ok(versions.unmatched(&main, params.lists())?)
 }
 
+/// Where secrets come from, once they are needed.
+pub type Vault<'a> = &'a dyn Fn() -> Result<Arc<dyn Secrets>, Error>;
+
 /// Checks the candidate `id` of the agent at `source` and, if it passes
 /// the gate, lands it on `main`. Returns the tag that it got.
 ///
 /// With a recipe, `train.toml`, on `main`, the candidate goes through the
 /// gate of training too: it lands only if it is better on the gate window.
-pub fn submit(source: &Path, id: &CandId) -> Result<String, Error> {
+///
+/// `secrets` is asked for only if the recipe has fresh runs, and `tell` gets in
+/// words how those go. The words have some of what is held back: they are for
+/// the owner alone, and not to be stored.
+pub fn submit(
+    source: &Path,
+    id: &CandId,
+    secrets: Vault,
+    tell: &mut dyn FnMut(String),
+) -> Result<String, Error> {
     let versions = Versions::open(source)?;
     // A candidate may not change any plugin that eft ships, nor what the
     // recipe freezes (T1). Without a recipe, a plugin's tier says alone
@@ -151,8 +164,37 @@ pub fn submit(source: &Path, id: &CandId) -> Result<String, Error> {
     // not land any more is not measured, and nothing is spent on it.
     let held = record.hold()?;
     versions.may_land(&passed, &ledger)?;
-    let judged = judge(&root, &held, &versions, recipe, id, &passed, (&host, &kept))?;
-    Ok(versions.promote(passed, Some(judged), &ledger)?)
+    let policies = |commit| -> Result<_, Error> {
+        let plugins = versions.plugins(commit, &host, &kept, &shipped::built())?;
+        Ok(plugins.policies)
+    };
+    let both = [policies(passed.main())?, policies(passed.commit())?];
+    let cand = Asked {
+        id,
+        commit: passed.commit(),
+        main: passed.main(),
+        line: passed.line(),
+    };
+    let judged = judge((source, &root), &held, recipe, cand, &both, (secrets, tell))?;
+    match versions.promote(passed, Some(judged), &ledger) {
+        Err(versions::Error::Rejected(id, versions::Rejected::Deferred))
+            if recipe.0.gate.evidence.fresh && {
+                let (has, needs) = gated(&windows(source)?, &recipe.0);
+                has >= needs
+            } =>
+        {
+            Err(versions::Error::Rejected(id, versions::Rejected::Uncased).into())
+        }
+        landed => Ok(landed?),
+    }
+}
+
+/// How many conversations count for the next gate window, and how many it
+/// needs.
+pub(crate) fn gated(placed: &[train::Placed], recipe: &train::Recipe) -> (usize, usize) {
+    let counts = |p: &&train::Placed| p.counts && p.window == kernel::Window::Gate;
+    let needs = recipe.windows.gate.get() as usize;
+    (placed.iter().filter(counts).count(), needs)
 }
 
 /// The candidate `id`, which waits for your review, with what it changes.
@@ -170,37 +212,31 @@ pub fn answer(source: &Path, review: Review, yes: bool) -> Result<Option<String>
 /// line of the ledger (T3). Nor is it in an error: one of a conversation
 /// does not say of which.
 fn judge(
-    root: &Path,
+    (source, root): (&Path, &Path),
     held: &Held,
-    versions: &Versions,
-    (recipe, file): &(train::Recipe, RecipeFile),
-    id: &CandId,
-    passed: &Passed,
-    (host, kept): (&Host, &Path),
+    recipe: &(train::Recipe, RecipeFile),
+    cand: Asked,
+    [before, after]: &[Vec<LoadedPlugin<Policy>>; 2],
+    (secrets, tell): (Vault, &mut dyn FnMut(String)),
 ) -> Result<Judged, Error> {
+    let (settings, file) = recipe;
     let (log, blobs) = (JsonlStore::new(root), LocalBlobStore::new(root));
-    let policies = |commit| -> Result<_, Error> {
-        let plugins = versions.plugins(commit, host, kept, &shipped::built())?;
-        Ok(plugins.policies)
-    };
-    let (before, after) = (policies(passed.main())?, policies(passed.commit())?);
     let gate = train::Gate {
         record: held,
         log: &log,
         ids: &log.conversations()?,
-        recipe,
+        recipe: settings,
         at: &file.commit,
         closed: file.changed.get(1..).unwrap_or_default(),
     };
-    let cand = Asked {
-        id,
-        commit: passed.commit(),
-        main: passed.main(),
+    let outcomes = &settings.objective.outcomes;
+    let measure = |c: &ConversationId, head| {
+        train::measure(&log, &blobs, (c, head), BASE, [before, after], outcomes)
     };
-    let outcomes = &recipe.objective.outcomes;
-    Ok(gate.judge(cand, &|c, head| {
-        train::measure(&log, &blobs, (c, head), BASE, [&before, &after], outcomes)
-    })?)
+    match settings.gate.evidence.fresh {
+        true => compare(source, recipe, &gate, cand, &measure, secrets()?, tell),
+        false => Ok(gate.judge(cand, &measure)?),
+    }
 }
 
 /// The conversations of the agent at `source`, each in its window of

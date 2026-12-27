@@ -3,7 +3,7 @@ source: crates/eft/tests/help.rs
 expression: "all.join(\"\\n\\n\")"
 ---
 ── eft --help ──
-A plugin-based agent harness
+eft: A plugin-based agent harness
 
 Usage: eft [OPTIONS]
        eft <COMMAND>
@@ -31,19 +31,18 @@ Examples:
   eft run 'Why does the build fail?'
   eft log show conv_01JE7Q --inline-blobs
 
-With no command, in a terminal, eft opens its screen: a box to start a
-conversation, and a card for each page. Archive has the conversations,
-Data what they give to train the agent on, Versions the versions of the
-agent, and Plugins those it runs with. The last row says what the keys
-do. A click works too, and a drag over a conversation copies its text.
-[⚙] above the card of Data, or s, opens the agent's settings.
+With no command, `eft` opens its screen: your conversations, the data they
+give, the versions of the agent and its plugins. The last row there says what
+the keys do.
 
 Exit codes:
   0  ok
   1  error
   2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
+  3  stopped by you: Ctrl-C left `eft run`
+  4  `eft log verify` found the log broken
+
+For help with a specific command, see: `eft help <command>`.
 
 ── eft bump --help ──
 Take what this eft ships into the agent's source
@@ -62,13 +61,6 @@ into it, as one commit on main. A plugin of yours that no longer builds
 or loads with them is bound no more, and eft says which: `eft rollback`
 runs the version before.
 
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
-
 ── eft cand --help ──
 Make, check and remove candidates: changes to the agent
 
@@ -79,6 +71,7 @@ Commands:
   list    List the candidates: id, commit, state and directory
   submit  Check a candidate and, if it passes, make it the agent
   show    Show what happened to a candidate: each state it came to
+  gate    Show what the gate measured of each candidate, on a terminal only
   review  Show what a candidate changes, and answer whether it lands
   drop    Remove a candidate: its branch and its directory
   help    Print this message or the help of the given subcommand(s)
@@ -99,20 +92,13 @@ turn. What happens to a candidate is written to the ledger, in the store:
 `show` reads it.
 
 With a train.toml on main, a candidate must also do better on conversations
-that are held back. If not, all it says is `rejected`. What was measured is
-in the store, in gate/log. A candidate that is deferred waits for more
-conversations: submit it again.
+that are held back. If not, all it says is `rejected`. `gate` shows you what
+was measured. A candidate that is deferred waits for more conversations:
+submit it again.
 
-A candidate that changes a gated plugin lands only with your yes: `review`
-shows what it changes and asks you. With no answer in a week, it is
-rejected.
-
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
+A candidate that changes a tool or a gated plugin lands only with your yes:
+`review` shows what it changes and asks you. With no answer in a week, it
+is rejected.
 
 ── eft cand new --help ──
 Make a candidate, and say where to change it
@@ -152,6 +138,23 @@ Arguments:
 Options:
   -h, --help  Print help
 
+── eft cand gate --help ──
+Show what the gate measured of each candidate, on a terminal only
+
+Usage: eft cand gate
+
+Options:
+  -h, --help  Print help
+
+It names conversations that are held back, so it needs a terminal. A
+comparison with `no answer yet` runs now, or was stopped and goes on with
+the next submit. A candidate that is deferred is not shown, since nothing
+was measured.
+
+For each conversation that eft tried to make cases from for fresh runs, it
+shows how many there are and why there is no other. Why a case was not
+admitted is not kept: it is shown on the terminal while the case is tried.
+
 ── eft cand review --help ──
 Show what a candidate changes, and answer whether it lands
 
@@ -181,20 +184,16 @@ Usage: eft init [OPTIONS]
 
 Options:
       --model <NAME>  The model's name at the provider [default: gpt-6.2-sol]
-      --url <URL>     The full chat-completions URL of an OpenAI-compatible server, which needs --model too. Without it, eft uses OpenAI's Responses API. `http` only to this machine, which needs no key
-      --store <DIR>   Where conversations are logged [default: ~/.eft/store]. Secrets stay in ~/.eft/secrets.toml
+      --url <URL>     The full chat-completions URL of an OpenAI-compatible server, which needs
+                      --model too. Without it, eft uses OpenAI's Responses API. `http` only to this
+                      machine, which needs no key
+      --store <DIR>   Where conversations are logged [default: ~/.eft/store]. Secrets stay in
+                      ~/.eft/secrets.toml
   -h, --help          Print help
 
 Examples:
   eft init
   eft init --model llama3.2 --url http://localhost:11434/v1/chat/completions
-
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
 
 ── eft list --help ──
 List the conversations
@@ -213,13 +212,6 @@ Examples:
 The latest comes first. The state is the last one in the log, so a
 conversation whose eft was killed still says that it runs.
 
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
-
 ── eft log --help ──
 Show, verify and tail conversation logs
 
@@ -227,7 +219,8 @@ Usage: eft log [OPTIONS] <COMMAND>
 
 Commands:
   show    Print a conversation's events, one per line: seq, time, kind, call, body
-  verify  Re-hash the chain, check the head file, and check each blob that the events refer to. Exits 4 if something was changed or is missing
+  verify  Re-hash the chain, check the head file, and check each blob that the events refer to.
+          Exits 4 if something was changed or is missing
   tail    Print the events, then each new one as it is appended. Ctrl-C stops it (exit status 130)
   help    Print this message or the help of the given subcommand(s)
 
@@ -240,13 +233,6 @@ Examples:
   eft log verify conv_01JE7Q
   eft log tail conv_01JE7Q
 
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
-
 ── eft log show --help ──
 Print a conversation's events, one per line: seq, time, kind, call, body
 
@@ -258,8 +244,11 @@ Arguments:
 Options:
       --kind <KIND>   Only events of these kinds. Repeat it, or separate kinds with commas
       --store <DIR>   The store [default: ~/.eft/store]
-      --inline-blobs  Show each blob a body references as its text, cut after 200 bytes. A redacted, missing or binary blob is shown as such
-      --json          One JSON object per line: each line exactly as stored. With --inline-blobs, the event is written out again and each blob ref gains `text`, `redacted`, `missing`, `binary` or `corrupt`
+      --inline-blobs  Show each blob a body references as its text, cut after 200 bytes. A redacted,
+                      missing or binary blob is shown as such
+      --json          One JSON object per line: each line exactly as stored. With --inline-blobs,
+                      the event is written out again and each blob ref gains `text`, `redacted`,
+                      `missing`, `binary` or `corrupt`
   -h, --help          Print help
 
 Examples:
@@ -268,7 +257,8 @@ Examples:
   eft log show conv_01JE7Q --json | jq .body
 
 ── eft log verify --help ──
-Re-hash the chain, check the head file, and check each blob that the events refer to. Exits 4 if something was changed or is missing
+Re-hash the chain, check the head file, and check each blob that the events refer to. Exits 4 if
+something was changed or is missing
 
 Usage: eft log verify [OPTIONS] <CONVERSATION>
 
@@ -282,13 +272,6 @@ Options:
 
 Example:
   eft log verify conv_01JE7Q --json
-
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
 
 ── eft log tail --help ──
 Print the events, then each new one as it is appended. Ctrl-C stops it (exit status 130)
@@ -328,13 +311,6 @@ Examples:
 The servers are in eft.toml, and each change is a commit, so `eft rollback`
 takes it back. The agent has the tool `mcp` while there is a server.
 
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
-
 ── eft mcp add --help ──
 Add a server, and ask it for its tools
 
@@ -345,7 +321,8 @@ Arguments:
   <URL>   Its MCP endpoint: `https`, or `http` to this machine
 
 Options:
-      --key <SECRET>  The secret with its key, sent as `authorization: Bearer <key>`. Without a secret of that name, you are asked for its value
+      --key <SECRET>  The secret with its key, sent as `authorization: Bearer <key>`. Without a
+                      secret of that name, you are asked for its value
       --about <TEXT>  What it is for, so that the agent knows when to use it
   -h, --help          Print help
 
@@ -387,13 +364,6 @@ main keeps every commit, so nothing is lost: `eft rollback main` runs the
 latest again. What lands while the agent is rolled back lands on main and
 does not run before that.
 
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
-
 ── eft run --help ──
 Chat with the agent in the terminal
 
@@ -405,10 +375,12 @@ Arguments:
 Options:
       --workspace <DIR>   The directory the conversation works in [default: the current directory]
       --resume <ID>       Go on with a conversation, in the workspace it started in
-      --version <COMMIT>  Run this version of the agent: a commit of its source, by any name git has for it [default: the latest, taken anew before each turn]
+      --version <COMMIT>  Run this version of the agent: a commit of its source, by any name git has
+                          for it [default: the latest, taken anew before each turn]
       --plain             Read whole lines, as the terminal gives them, without the box
   -p, --prompt <PROMPT>   Send this one message, show its turn as --plain does, and exit
-      --json              With -p, print each event of the turn as it is logged, one JSON object per line, in place of the model's text
+      --json              With -p, print each event of the turn as it is logged, one JSON object per
+                          line, in place of the model's text
       --allow <WHAT>      What the agent may do without asking you: ask (nothing), edits or all
   -h, --help              Print help
 
@@ -438,20 +410,15 @@ every call. A policy's deny stays a deny. A resumed conversation keeps
 what it allowed, unless you say again. Without --allow, a new one starts
 with the permissions in the settings of eft.
 
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
-
 ── eft secret --help ──
 Set, list and delete secrets
 
 Usage: eft secret <COMMAND>
 
 Commands:
-  set   Set a secret. Its value is read at a hidden prompt on a terminal, or from stdin otherwise, without one trailing newline. Never from a flag, so it stays out of shell history and process lists
+  set   Set a secret. Its value is read at a hidden prompt on a terminal, or from stdin otherwise,
+        without one trailing newline. Never from a flag, so it stays out of shell history and
+        process lists
   list  Print the secrets' names, one per line. Never their values
   rm    Delete a secret
   help  Print this message or the help of the given subcommand(s)
@@ -465,15 +432,9 @@ Examples:
   eft secret list
   eft secret rm openai
 
-Exit codes:
-  0  ok
-  1  error
-  2  usage error
-  3  stopped by you: Ctrl-C left eft run
-  4  eft log verify found the log broken
-
 ── eft secret set --help ──
-Set a secret. Its value is read at a hidden prompt on a terminal, or from stdin otherwise, without one trailing newline. Never from a flag, so it stays out of shell history and process lists
+Set a secret. Its value is read at a hidden prompt on a terminal, or from stdin otherwise, without
+one trailing newline. Never from a flag, so it stays out of shell history and process lists
 
 Usage: eft secret set <NAME>
 
@@ -509,5 +470,6 @@ Usage: eft train [OPTIONS] --once
 
 Options:
       --once        Train one step, and end
-      --unconfined  Build what the agent wrote without a sandbox, where eft has none for a build. It has one on macOS and Linux, and does nothing there
+      --unconfined  Build what the agent wrote without a sandbox, where eft has none for a build. It
+                    has one on macOS and Linux, and does nothing there
   -h, --help        Print help

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "gate.run",
+  "description": "What one run of a comparison showed, in the gate's record. outage is whether the model's provider failed it, and passed what the check of the task said, if it said something. tokens is in and out. uncounted says that the model answered and its server did not say how many tokens that took. It is for you: no search gets any of it (T3).",
+  "$ref": "envelope.json",
+  "required": ["kind", "cand", "body"],
+  "properties": {
+    "kind": { "const": "gate.run" },
+    "body": {
+      "type": "object",
+      "required": ["case", "repeat", "side", "run", "end", "outage", "tokens", "wall_ms"],
+      "properties": {
+        "case": { "type": "integer", "minimum": 0 },
+        "repeat": { "type": "integer", "minimum": 0 },
+        "side": { "enum": ["main", "candidate"] },
+        "run": { "type": "string", "minLength": 1 },
+        "end": { "enum": ["finished", "limit", "setup-failed", "cut-short", "ungraded"] },
+        "outage": { "type": "boolean" },
+        "passed": { "type": "boolean" },
+        "tokens": { "type": "integer", "minimum": 0 },
+        "uncounted": { "type": "boolean" },
+        "wall_ms": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

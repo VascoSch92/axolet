@@ -10,17 +10,18 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use event_log::{JsonlStore, LogStore, line_digest};
 use gateway::Secrets;
 use kernel::Window;
 use serde_json::json;
-use train::{Access, ArtifactError, Conversations, Gate, Held, Recipe, Recorded};
+use train::{Access, ArtifactError, Conversations, Gate, Held, Placed, Recipe, Recorded};
 use types::{
     ArtifactKind, ArtifactRef, Commit, ConversationId, Digest, GateCases, GateHead, GateInputs,
     GateLeftOut, GateNotSetUp, NoCase, Seq,
 };
-use versions::Versions;
+use versions::{RecipeFile, Versions};
 
 use crate::Error;
 use crate::contents::Contents;
@@ -33,28 +34,33 @@ use crate::trainer::Asks;
 /// The conversations of a gate window, oldest first, each with its cases.
 pub type Cases = Vec<(ConversationId, Vec<Case>)>;
 
+/// How long one submit makes cases: after this it begins with no other
+/// conversation.
+pub const MAKING: Duration = Duration::from_secs(30 * 60);
+
 /// The gate window of the agent at `source`, by `recipe`, that of `main`. One
 /// that is open is returned if nothing that it froze changed, and is closed if
 /// something did. Else the next one is opened, once it is full.
 ///
-/// `None` if it is not full yet, or if `[budget] model_calls` was spent before
-/// it was: the next call goes on. An error leaves all as it is, also one that
-/// says that the provider of the workspaces or that of the model can't be
-/// reached.
+/// `None` if it is not full yet, or if `[budget] model_calls` or the time
+/// `making` was spent before it was: the next call goes on. An error leaves all
+/// as it is, also one that says that the provider of the workspaces or that of
+/// the model can't be reached.
 ///
 /// `tell` gets in words why a conversation has no case, or one less. The words
 /// and those of an error can have some of what is held back: they are for the
 /// owner alone, and not to be stored.
 pub fn gate_cases(
     source: &Path,
-    recipe: &Recipe,
+    (recipe, file): &(Recipe, RecipeFile),
     held: &Held,
     secrets: Arc<dyn Secrets>,
     tell: &mut dyn FnMut(String),
+    making: Duration,
 ) -> Result<Option<Cases>, Error> {
+    let began = Instant::now();
     let versions = Versions::open(source)?;
     let main = versions.resolve("refs/heads/main")?;
-    let file = versions.recipe_file(&main)?;
     let manifest = versions.manifest(&main)?;
     let root = store(source, manifest.store)?;
     let log = JsonlStore::new(&root);
@@ -109,19 +115,55 @@ pub fn gate_cases(
     loop {
         let now = gate.now()?;
         let placed = placed(&now);
-        // The newest first: it is of the window however many count.
+        // Those that cost nothing first. Then one that was never tried comes
+        // before one that has to be tried again: else one that you go on with
+        // could take the calls of every submit. Of each the newest first: it is
+        // of the window however many count.
         let gated = placed.iter().rev().filter(|p| p.window == Window::Gate);
-        let next = gated.into_iter().find(|p| !ready.contains_key(&p.id));
-        let Some(next) = next else {
+        let mut next: Option<(u8, Seq, &Placed)> = None;
+        for p in gated.filter(|p| !ready.contains_key(&p.id)) {
+            let head = log.head(&p.id)?;
+            let turn = match now.tried(&p.id, head, &with) {
+                Some(_) => 0,
+                None if !now.was_tried(&p.id) => 1,
+                None => 2,
+            };
+            if next.is_none_or(|(first, ..)| turn < first) {
+                next = Some((turn, head, p));
+            }
+        }
+        let counts = |p: &&Placed| p.window == Window::Gate && p.counts;
+        let has = placed.iter().filter(counts).count();
+        let needs = recipe.windows.gate.get() as usize;
+        let Some((turn, head, next)) = next else {
             let opened = gate.open(&placed, &now, Some(inputs))?;
+            if opened.is_none() && has >= needs {
+                tell(
+                    "The gate has the conversations that it needs, but no case was made of any of \
+                     them, and fresh runs need one at least. Nothing was compared, and no query \
+                     is spent. Name a generator in plugins.generators that makes a case of one, \
+                     go on with new conversations, or take `fresh` out of gate.evidence."
+                        .into(),
+                );
+            }
             let family = |head: GateHead| {
                 let cases = ready.remove(&head.conversation).unwrap_or_default();
                 (head.conversation, cases)
             };
             return Ok(opened.map(|o| o.conversations.into_iter().map(family).collect()));
         };
+        recipe.gate.fits(ready.values().map(Vec::len).sum())?;
+        let stopped = |why: &str| {
+            format!(
+                "{why}. The gate has {has} of the {needs} conversations that it needs, and the \
+                 next submit goes on from there."
+            )
+        };
+        if turn > 0 && began.elapsed() >= making {
+            tell(stopped("The time to make cases is up"));
+            return Ok(None);
+        }
         let access = Access::host(held, &placed)?;
-        let head = log.head(&next.id)?;
         let tried = now.tried(&next.id, head, &with);
         let before = match tried {
             Some(tried) => {
@@ -131,7 +173,7 @@ pub fn gate_cases(
             }
             None => None,
         };
-        let mut tell = |why| tell(format!("the conversation `{}`: {why}", next.id.0));
+        let mut told = |why| tell(format!("the conversation `{}`: {why}", next.id.0));
         let made = match before {
             Some((tried, cases)) => {
                 let made = Made {
@@ -140,11 +182,14 @@ pub fn gate_cases(
                     not_set_up: Vec::new(),
                 };
                 let pairs: Vec<_> = tried.not_set_up.iter().map(refs).collect();
-                maker.admit(&access, &pairs, made, &mut tell)?
+                maker.admit(&access, &pairs, made, &mut told)?
             }
-            None => match maker.make(&access, &next.id, head, &mut tell)? {
+            None => match maker.make(&access, &next.id, head, &mut told)? {
                 Some(made) => made,
-                None => return Ok(None),
+                None => {
+                    tell(stopped("The model calls of one submit are spent"));
+                    return Ok(None);
+                }
             },
         };
         let line = GateCases {

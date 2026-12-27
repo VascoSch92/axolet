@@ -10,8 +10,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore};
+use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore, line_digest};
 use types::{
     Body, By, CallDeclared, CallId, CallState, CallStateChange, CandId, CandStateChange, Claims,
     Commit, ConversationId, ConversationStarted, Decision, GateOpened, Risk, Timestamp,
@@ -599,11 +601,82 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
 
     // What was measured is in the record of the gate, and the ledger
     // names no conversation.
-    let record = all_text(&store.join("gate"));
-    let fixed = "\"fixed\":[\"held-1\",\"held-2\"],\"broken\":[],\"accepted\":true";
-    assert!(record.contains(fixed), "{record}");
+    let record = JsonlStore::gate(&store).read(&ConversationId("gate".into()), 1, u32::MAX);
+    let accepted = record.unwrap().into_iter().filter_map(|e| match e.body {
+        Body::GateQuery(q) if q.accepted => Some((q.fixed, q.broken)),
+        _ => None,
+    });
+    let held = |id: &str| ConversationId(id.into());
+    let fixed = vec![held("held-1"), held("held-2")];
+    assert_eq!(accepted.collect::<Vec<_>>(), [(fixed, vec![])]);
     assert_eq!(recorded(&store, "gate.query"), 3);
     assert!(!all_text(&store.join("ledger")).contains("held-"));
+    // You see it on a terminal, and nothing else does.
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    assert_eq!(code, Some(0), "{shown}");
+    for said in [
+        "  accepted  by the replay alone\r\n  fixed:  held-1, held-2\r\n  broken: none\r\n",
+        &format!("  {late}  rejected  by the replay alone\r\n  fixed:  none\r\n"),
+    ] {
+        assert!(shown.contains(said), "{shown}");
+    }
+    assert!(!shown.contains("Cases"), "{shown}");
+    let e = fails(home, &["cand", "gate"]);
+    assert_eq!(
+        e,
+        "eft: this needs a terminal: it names conversations that are held back\n"
+    );
+    // Nor a pipe, with a terminal for what goes wrong.
+    let piped = with_stdout(home, &["cand", "gate"], "", Some(Stdio::piped()));
+    let (shown, piped, code) = piped;
+    assert_eq!((&*piped, code), ("", Some(1)), "{shown}");
+    assert!(shown.contains("this needs a terminal"), "{shown}");
+    // It waits for nobody who is at the gate.
+    let (gate, stream) = (JsonlStore::gate(&store), ConversationId("gate".into()));
+    let fence = gate.acquire(&stream).unwrap();
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    gate.release(&stream, fence).unwrap();
+    assert_eq!(code, Some(0), "{shown}");
+    // A line that was changed says nothing of what was measured.
+    let log = fs::read_dir(store.join("gate/log")).unwrap();
+    let mut log = log.map(|file| file.unwrap().path());
+    let log = log.find(|file| file.extension().is_some_and(|e| e == "jsonl"));
+    let log = log.unwrap();
+    let written = fs::read_to_string(&log).unwrap();
+    fs::write(&log, written.replacen("held-1", "held-9", 1)).unwrap();
+    let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+    assert_eq!(code, Some(1), "{shown}");
+    assert!(shown.contains("the gate's record was changed"), "{shown}");
+    assert!(!shown.contains("held-"), "{shown}");
+    // Nor does one that is as it was written, by an eft that this one can't
+    // read. The words of what reads it have some of the line.
+    let (before, last) = written.trim_end().rsplit_once('\n').unwrap();
+    let head = store.join("gate/head");
+    let anchor = fs::read_to_string(&head).unwrap();
+    for (old, new) in [
+        ("\"fixed\":[]", "\"fixed\":\"held-1\""),
+        (
+            "\"broken\":[]",
+            "\"broken\":[],\"incomplete\":\"\\u001b[2Jheld-1\"",
+        ),
+    ] {
+        let line = last.replace(old, new);
+        assert_ne!(line, last);
+        let [was, now] = [last, &line].map(|line| line_digest(line.as_bytes()).0);
+        assert!(anchor.contains(&was), "{anchor}");
+        fs::write(&head, anchor.replace(&was, &now)).unwrap();
+        fs::write(&log, format!("{before}\n{line}\n")).unwrap();
+        let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
+        assert_eq!(code, Some(1), "{shown}");
+        let said = "eft: the gate's record has a line that this eft can't read\r\n";
+        assert!(shown.ends_with(said), "{shown}");
+        assert!(
+            !shown.contains("held-") && !shown.contains("[2J"),
+            "{shown}"
+        );
+    }
+    fs::write(&head, anchor).unwrap();
+    fs::write(&log, written).unwrap();
     // Neither the ledger nor the record of the gate is a conversation.
     assert!(!says(home, &["list"]).contains("gate"));
 }
@@ -775,18 +848,21 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     loads();
     let submits = |change: Change| {
         let (id, _) = candidate(home, change);
-        let out = eft(home, &["cand", "submit", &id]);
-        if !out.status.success() {
-            says(home, &["cand", "drop", &id]);
+        let e = fails(home, &["cand", "submit", &id]);
+        // It changes a tool, so what passes lands with your yes.
+        if e.contains("changes a tool") && e.contains("waits for your review") {
+            return e + &reviewed(home, &id, "y").0;
         }
-        text(&out.stdout) + &text(&out.stderr)
+        says(home, &["cand", "drop", &id]);
+        e
     };
+    let lands = |said: &str| assert!(said.contains("It is on main, as h/"), "{said}");
     let drops_shell: Change = &|_, manifest| manifest.replace(both, alone);
     let binds_shell: Change = &|_, manifest| manifest.replace(alone, both);
 
     // It binds a plugin that eft ships.
     let said = submits(binds_shell);
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
     // Your own crate is changed only with the file.
     let changes = |dir: &Path| {
         let lib = dir.join("plugins/mine/src/lib.rs");
@@ -804,7 +880,7 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
         fs::write(dir.join("plugins/mine/plugin.toml"), says).unwrap();
         manifest
     });
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
 
     // A bump brings the files of what eft ships, and unbinds nothing.
     let bound = fs::read_to_string(&file).unwrap();
@@ -843,11 +919,11 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     }
     let said = submits(drops_shell);
     // It lands through the gate of training: its rule asks for no gain.
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
     let told = "eft: train.toml: [params] names `policy.later`, and main has no such plugin\n";
     assert!(said.contains(told), "{said}");
     let said = submits(binds_shell);
-    assert!(said.contains(" passed."), "{said}");
+    lands(&said);
 }
 
 #[test]
@@ -889,6 +965,23 @@ fn a_validator_in_the_source_reads_what_a_candidate_changes() {
 /// Runs `eft cand review ID` on a terminal, types `answer` once it is
 /// asked, and returns what the terminal showed and the exit code.
 fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
+    on_a_terminal(home, &["cand", "review", id], answer)
+}
+
+/// Runs eft on a terminal, as [`reviewed`] does.
+fn on_a_terminal(home: &Path, args: &[&str], answer: &str) -> (String, Option<i32>) {
+    let (shown, _, code) = with_stdout(home, args, answer, None);
+    (shown, code)
+}
+
+/// The same with its stdout at `stdout`, if that is not the terminal. Also
+/// returns what came there, if it is a pipe.
+fn with_stdout(
+    home: &Path,
+    args: &[&str],
+    answer: &str,
+    stdout: Option<Stdio>,
+) -> (String, String, Option<i32>) {
     use std::io::{Read, Write};
     use std::os::fd::FromRawFd;
     let (mut controller, mut terminal) = (0, 0);
@@ -912,10 +1005,10 @@ fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
             fs::File::from_raw_fd(terminal),
         )
     };
-    let mut review = command(home, home, &["cand", "review", id]);
+    let mut review = command(home, home, args);
     review.stdin(terminal.try_clone().unwrap());
     review
-        .stdout(terminal.try_clone().unwrap())
+        .stdout(stdout.unwrap_or_else(|| terminal.try_clone().unwrap().into()))
         .stderr(terminal);
     // A yes that is there before there is anything to answer.
     controller.write_all(b"y\n").unwrap();
@@ -933,7 +1026,11 @@ fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
                 .unwrap();
         }
     }
-    (text(&shown), child.wait().unwrap().code())
+    let mut piped = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        stdout.read_to_string(&mut piped).unwrap();
+    }
+    (text(&shown), piped, child.wait().unwrap().code())
 }
 
 #[test]
@@ -1027,4 +1124,72 @@ fn a_review_is_answered_on_a_terminal_and_a_yes_lands_the_candidate() {
     );
     assert_eq!(git(&source, &["rev-parse", "main"]), tip);
     assert_eq!(states(home, &id), format!("{was} accepted"));
+}
+
+/// Waits until the crate of `fixtures/slow` is being built for the agent
+/// in `home`, and returns the file that its build script writes on and on.
+fn beats(home: &Path) -> PathBuf {
+    fn below(dir: &Path) -> Option<PathBuf> {
+        let mut entries = fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+        entries.find_map(|path| match path.ends_with("out/beats") {
+            true => Some(path),
+            false => below(&path),
+        })
+    }
+    let start = Instant::now();
+    loop {
+        if let Some(beats) = below(&home.join(".eft/store/artifacts")) {
+            return beats;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "never built");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Checks that nothing writes `beats` any more. It is removed.
+fn still(beats: &Path) {
+    let size = || fs::metadata(beats).unwrap().len();
+    thread::sleep(Duration::from_millis(300));
+    let before = size();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), before);
+    // The next build is another one.
+    fs::remove_file(beats).unwrap();
+}
+
+/// The build is in a process group of its own, which Ctrl-C does not reach.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_build_ends_when_eft_is_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let (source, store) = with_a_recipe(home);
+    let slow = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/slow");
+    let (id, _) = candidate(home, |dir, m| adds(dir, m, &slow, "slow"));
+    let stops = |args: &[&str]| {
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            let mut eft = command(home, home, args).spawn().unwrap();
+            let beats = beats(home);
+            // SAFETY: kill takes no pointers, and eft was not waited for.
+            unsafe { libc::kill(eft.id() as libc::pid_t, signal) };
+            let status = eft.wait().unwrap();
+            let by = std::os::unix::process::ExitStatusExt::signal(&status);
+            assert_eq!(by, Some(signal), "{args:?}");
+            still(&beats);
+        }
+    };
+    stops(&["cand", "submit", &id]);
+
+    // A step of training builds the plugins of `main`.
+    copy(&slow, &source.join("plugins/slow"));
+    let trains = "\n[plugins]\nattributor = \"plugins/slow\"\nsearch = \"plugins/slow\"\n\n\
+                  [budget]\nmodel_calls = 1\n";
+    fs::write(source.join("train.toml"), format!("{RECIPE}{trains}")).unwrap();
+    git(&source, &["add", "."]);
+    git(&source, &["commit", "-q", "-m", "trains"]);
+    // The recipe changed, and counts what came after that.
+    for n in 1..=5 {
+        denied(&store, &format!("c-{n}"), 4_000_000_000_000 + n);
+    }
+    stops(&["train", "--once"]);
 }

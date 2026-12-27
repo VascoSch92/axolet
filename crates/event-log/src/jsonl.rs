@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use types::{ConversationId, Digest, ENVELOPE_VERSION, Event, Seq};
+use types::{Body, ConversationId, Digest, ENVELOPE_VERSION, Event, Redacted, Seq};
 
 use crate::blobs::{Hold, LocalBlobStore, remove};
 use crate::stops::stop;
@@ -142,12 +142,14 @@ pub enum Problem {
     NoHead,
 }
 
-/// The fields of a line that the chain needs.
+/// The fields of a line that the chain needs, and its kind.
 #[derive(Deserialize)]
 struct Link {
     seq: Seq,
     #[serde(default)]
     prev: Option<Digest>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -329,6 +331,8 @@ impl JsonlStore {
     pub fn delete(&self, conversation: &ConversationId) -> Result<()> {
         let dir = self.conversation_dir(conversation)?;
         let lease = lease_there(&dir)?;
+        // No lease finishes these once the log is gone.
+        self.finish(conversation, redactions(&dir.join("log"))?)?;
         let mut only = HashSet::new();
         digests(&dir.join("log"), |digest| {
             only.insert(digest.to_owned());
@@ -374,6 +378,19 @@ impl JsonlStore {
         drop(lease);
         lock(&self.appended).remove(conversation);
         sync_dir(&self.root.join("conversations")).map_err(Error::from)
+    }
+
+    /// Finishes the redactions of `conversation` that were cut short. An event
+    /// that names no blob has nothing to finish.
+    fn finish(&self, conversation: &ConversationId, redacted: Vec<(Seq, Redacted)>) -> Result<()> {
+        let blobs = LocalBlobStore::new(&self.root);
+        for (seq, r) in redacted {
+            match blobs.gone(conversation, seq, &r.blob, &r.reason) {
+                Ok(()) | Err(Error::InvalidDigest(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     /// The directories of all logs that can name a blob of `conversation`, but
@@ -653,9 +670,11 @@ impl LogStore for JsonlStore {
         stop("after the token");
         lease.0.sync_all()?;
 
-        let writer = Arc::new(Mutex::new(recover(lease, dir, &log_dir)?));
+        let (writer, redacted) = recover(lease, dir, &log_dir)?;
         // The head file is right again, and the log may be a new one.
         lock(&self.appended).remove(conversation);
+        self.finish(conversation, redacted)?;
+        let writer = Arc::new(Mutex::new(writer));
         self.slots()
             .insert(conversation.clone(), Slot { fence, writer });
         Ok(fence)
@@ -804,6 +823,23 @@ fn digests(log_dir: &Path, mut each: impl FnMut(&str)) -> Result<()> {
     Ok(())
 }
 
+/// The redactions in a log that is deleted. Lines that can't be read are left
+/// out: also a broken log can be deleted.
+fn redactions(log_dir: &Path) -> Result<Vec<(Seq, Redacted)>> {
+    let mut found = Vec::new();
+    let mut line = Vec::new();
+    for (_, path) in segments(log_dir)? {
+        let mut reader = BufReader::new(File::open(path)?);
+        while read_line(&mut reader, &mut line)? == Line::Complete {
+            let event = serde_json::from_slice::<Event>(&line);
+            if let Ok((seq, Body::Redacted(r))) = event.map(|e| (e.seq, e.body)) {
+                found.push((seq, r));
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Start a new segment for `w`, whose first line is `first`.
 fn rotate(w: &mut Writer, first: Seq) -> Result<()> {
     let log_dir = w.dir.join("log");
@@ -819,8 +855,9 @@ fn rotate(w: &mut Writer, first: Seq) -> Result<()> {
 }
 
 /// Cut off an incomplete last line, rebuild `.idx` files, rewrite the head
-/// file, and open the last segment for appending.
-fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
+/// file, and open the last segment for appending. Also gives the redactions
+/// in that segment.
+fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<(Writer, Vec<(Seq, Redacted)>)> {
     let mut segments = segments(log_dir)?;
     rebuild_indexes(log_dir, &segments)?;
     let (first, path, scan) = loop {
@@ -859,7 +896,7 @@ fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
     if let Some(hash) = &scan.last_hash {
         write_head(&dir, last_seq, Some(hash), true)?;
     }
-    Ok(Writer {
+    let writer = Writer {
         _lease: lease,
         live: true,
         dir,
@@ -869,7 +906,8 @@ fn recover(lease: Lease, dir: PathBuf, log_dir: &Path) -> Result<Writer> {
         last_seq,
         last_hash: scan.last_hash,
         head_behind: false,
-    })
+    };
+    Ok((writer, scan.redacted))
 }
 
 /// Rebuild the `.idx` of each segment but the last whose length doesn't
@@ -991,6 +1029,7 @@ struct Scan {
     /// Bytes up to the end of the last complete line.
     valid_len: u64,
     last_hash: Option<Digest>,
+    redacted: Vec<(Seq, Redacted)>,
 }
 
 /// Read a segment's complete lines and check that they are numbered from `first`.
@@ -1011,6 +1050,12 @@ fn scan_segment(path: &Path, first: Seq) -> Result<Scan> {
         scan.offsets.push(scan.valid_len);
         scan.valid_len += buf.len() as u64 + 1;
         scan.last_hash = Some(line_digest(&buf));
+        if link.kind.as_deref() == Some("redacted") {
+            let event: Event = serde_json::from_slice(&buf).map_err(|e| corrupt(path, e))?;
+            if let Body::Redacted(r) = event.body {
+                scan.redacted.push((event.seq, r));
+            }
+        }
     }
     Ok(scan)
 }

@@ -129,6 +129,11 @@ impl Passed {
     pub fn main(&self) -> &Commit {
         &self.base
     }
+
+    /// Its line in the ledger. Each submit that is not stopped ends it.
+    pub fn line(&self) -> Seq {
+        self.at
+    }
 }
 
 /// What `main` sets for every candidate: what none changes of the plugins,
@@ -183,6 +188,9 @@ pub enum Rejected {
     /// The gate of training has no window for it: the last one is spent,
     /// and the next is not full yet (T4).
     Deferred,
+    /// The same, but the conversations for the next one are there: what is
+    /// missing is a case of one of them.
+    Uncased,
     /// It passed, and waits for your review.
     Review,
     /// The time for your review is over (V2).
@@ -238,15 +246,22 @@ impl fmt::Display for Rejected {
             }
             Rejected::Gate => f.write_str("rejected"),
             Rejected::Review => f.write_str(
-                "it passed, and changes a gated plugin: it waits for your review. Answer \
-                 with `eft cand review` and its id, within a week of when it began to wait",
+                "it passed, and changes a tool or a gated plugin: it waits for your review. \
+                 Answer with `eft cand review` and its id, within a week of when it began to \
+                 wait",
             ),
             Rejected::Expired => {
                 f.write_str("the time for your review is over: submit it again to be asked again")
             }
             Rejected::Deferred => f.write_str(
                 "deferred: it waits for the next gate window, which opens when enough \
-                 new conversations have an outcome. Submit it again then",
+                 new conversations have an outcome, and with `fresh` in gate.evidence when \
+                 cases were made of them. Submit it again then",
+            ),
+            Rejected::Uncased => f.write_str(
+                "deferred: the gate has the conversations it needs, and not their cases. \
+                 One conversation at least has to give one. Submit it again to go on. On a \
+                 terminal it says more",
             ),
         }
     }

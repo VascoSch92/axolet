@@ -57,7 +57,6 @@ use versions::Versions;
 use crate::ask::{describe, named, question};
 use crate::call::{self, Call, Calls, Gave, call_rows, read_gave, summary};
 use crate::ctrl_c;
-use crate::exit_codes;
 use crate::lines::{self, Lines, say};
 use crate::names;
 use crate::stream::{Stream, end_stream, print_stream};
@@ -119,8 +118,7 @@ const NO_PASTE: &str = "a paste never answers an ask, so it was dropped";
     "workspace, except those that often hold secrets, as .env; all covers\n",
     "every call. A policy's deny stays a deny. A resumed conversation keeps\n",
     "what it allowed, unless you say again. Without --allow, a new one starts\n",
-    "with the permissions in the settings of eft.\n\n",
-    exit_codes!()
+    "with the permissions in the settings of eft.",
 ))]
 pub struct RunArgs {
     /// Send this first, and go on from there.

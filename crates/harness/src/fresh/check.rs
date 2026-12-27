@@ -18,10 +18,11 @@ use host::{Artifact, CommandReport, TaskVerifier};
 use kernel::{Exclusion, Grade};
 use serde::Deserialize;
 use train::Access;
-use types::{ArtifactKind, ArtifactRef, Digest, GateCase, RunEnd};
+use types::{ArtifactKind, ArtifactRef, ConversationId, Digest, GateCase, RunEnd};
 
 use super::{Agent, ExecutionPlan, Input, Run, Runs, TaskBody, fits, no_secrets_in};
 use crate::Error;
+use crate::harness::new_id;
 use crate::snapshot::{git, output};
 
 /// How many commands one check may have.
@@ -88,6 +89,11 @@ pub struct Admission {
 }
 
 impl Case {
+    /// How long a run of it may take, and then its check too.
+    pub(crate) fn seconds(&self) -> u64 {
+        self.plan.limits.seconds.get().into()
+    }
+
     /// What says which case it is, and on what plan.
     pub(crate) fn named(&self) -> GateCase {
         GateCase {
@@ -237,13 +243,23 @@ impl Runs {
     /// says so. One that was cut short gets none. A run that left too much to
     /// copy is a failed one: it could else hide that it failed.
     pub fn measure(&self, agent: &Agent, case: &Case) -> Result<Run, Error> {
+        self.measure_as(&new_id(), agent, case)
+    }
+
+    /// The same as the run `id`, which no other is.
+    pub(crate) fn measure_as(
+        &self,
+        id: &ConversationId,
+        agent: &Agent,
+        case: &Case,
+    ) -> Result<Run, Error> {
         if self.grader()?.1 != case.grader {
             let why = "the case was admitted with another build of the task verifier";
             return Err(Error::Refused(why.into()));
         }
         no_secrets_in(&agent.contents, &[("verifier", &case.verifier)])?;
         self.readable(&[&case.verifier])?;
-        let mut run = self.run(agent, &case.plan, &case.task, &case.environment)?;
+        let mut run = self.run_as(id, agent, &case.plan, &case.task, &case.environment)?;
         if let (Some(workspace), true) = (&run.workspace, run.report.end != RunEnd::CutShort) {
             let left = left_in(Path::new(workspace.dir())).map_err(|e| e.to_string());
             match left.and_then(|left| {
@@ -262,6 +278,23 @@ impl Runs {
             }
         }
         Ok(run)
+    }
+
+    /// Refuses `cases` if one has a secret of `agent` in it: no run of it would
+    /// start.
+    pub(crate) fn may_see<'a>(
+        &self,
+        agent: &Agent,
+        mut cases: impl Iterator<Item = &'a Case>,
+    ) -> Result<(), Error> {
+        cases.try_for_each(|case| {
+            let all = [
+                ("task", &case.task),
+                ("environment", &case.environment),
+                ("verifier", &case.verifier),
+            ];
+            no_secrets_in(&agent.contents, &all)
+        })
     }
 
     /// Whether no file of `case` was redacted since it was admitted.

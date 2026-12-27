@@ -34,6 +34,13 @@ Linux Podman too:
 cargo test --workspace --tests -- --ignored
 ```
 
+One test takes a recorded conversation through all of training, to a new version
+and back. It needs the network, and takes about three minutes:
+
+```sh
+cargo test -p eft --test path -- --ignored
+```
+
 ## Where things are
 
 - `crates/` — the program. What each crate does is in
