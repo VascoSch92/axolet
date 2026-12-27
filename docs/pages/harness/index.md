@@ -48,5 +48,4 @@ eft is young. These parts are designed and not built:
 
 - a sandbox for the commands the agent runs,
 - several calls at the same time: today they run one after the other,
-- subagents,
 - a memory that lasts from one conversation to the next.

@@ -66,10 +66,17 @@ impl Secrets for FromEnv {
     fn resolve(&self, name: &str) -> Option<Secret> {
         std::env::var(name.to_uppercase()).ok().map(Secret::new)
     }
+
+    fn any_in(&self, data: &[u8]) -> bool {
+        let keys = ["openai"]; // all that you have
+        keys.iter().filter_map(|k| self.resolve(k)).any(|k| k.is_in(data))
+    }
 }
 ```
 
-`name` is what `eft.toml` calls the secret, such as `openai`.
+`name` is what `eft.toml` calls the secret, such as `openai`. `any_in` says
+whether a text has one of your keys in it: [training](../learning.md) never gets
+such a text.
 
 ## Errors
 

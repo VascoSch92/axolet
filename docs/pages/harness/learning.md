@@ -63,5 +63,5 @@ If your agent is older than this feature, run `eft bump` first.
 - **You can undo it.** What it learned is a [version](versions.md), and
   `eft rollback` takes it back.
 
-What the agent wrote is built in a sandbox, which eft has only on macOS.
-Elsewhere, `eft train` refuses unless you add `--unconfined`.
+What the agent wrote is built in a sandbox, on macOS and on Linux 6.2 or newer.
+An older Linux can't train.

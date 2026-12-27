@@ -24,8 +24,8 @@ keys.
 | `Ctrl-C` | stop the turn; a second one leaves at once |
 | `Ctrl-O` | open or close the last tool calls |
 | `PgUp` `PgDn` | scroll, as the mouse wheel does |
-| `←` on an empty box | go back to the screen, if you came from there |
-| `Ctrl-D` on an empty box | leave the chat |
+| `←` on an empty box | go back to the screen, if you came from there; a turn goes on |
+| `Ctrl-D` on an empty box | the same, or leave if you started with `eft run` |
 
 A click on a line of tool calls opens or closes it. A drag selects text and
 copies it.
@@ -35,7 +35,11 @@ copies it.
 The seconds are counted just above the box. You can keep typing: what you send
 waits, and is sent when the turn ends.
 
-A turn also ends when it has spent its [budget](settings.md#limits-of-a-turn).
+You can also go back to the screen with `←` and do something else. The turn goes
+on, and the lists there say whether it works or asks you something. `Enter` opens
+it again. If you leave eft, it asks first, and then stops what still works.
+
+A turn also ends when it has spent its [budget](settings.md#limits).
 
 ## When it asks
 

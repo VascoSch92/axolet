@@ -28,7 +28,7 @@ can change that time in the [settings](../tui/settings.md).
 ## Ask less
 
 Each conversation has its own level. A new one starts with that of the
-[settings](../tui/settings.md#questions). Change it with `/permissions` in the
+[settings](../tui/settings.md#permissions). Change it with `/permissions` in the
 chat, or start with `eft run --allow`:
 
 | Level | What runs without asking |
@@ -62,6 +62,8 @@ eft secret set openai     # asks for the value, and does not show it
 eft secret list           # the names, never the values
 eft secret rm openai
 ```
+
+The [settings](../tui/settings.md#secrets) can do this too.
 
 `eft.toml` holds only the *name* of a secret, so your keys are never in the
 agent's git history.

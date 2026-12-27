@@ -40,6 +40,8 @@ fell behind; nothing is lost, and it goes on from the log.
 | `ModelResponse` | `model.response` | the model replied; `tokens` says what it cost |
 | `ModelRequest` | `model.request` | a tool asked the model something, such as `fetch` about a page |
 | `ModelAnswer` | `model.answer` | the model answered that tool; it has `tokens` too |
+| `AgentStarted` | `agent.started` | a call started a [sub-agent](../extend.md#sub-agents), with a log of its own |
+| `AgentEnded` | `agent.ended` | the sub-agent ended; it has `tokens` too |
 | `ModelRetry` | `model.retry` | the model's server failed, and is asked again |
 | `CallProposed` | `call.proposed` | the model asked for a call |
 | `CallDeclared` | `call.declared` | the tool said what the call touches |

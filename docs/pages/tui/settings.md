@@ -1,14 +1,16 @@
 # Settings
 
-Press `s` on the screen of `eft`, or click `[⚙]`. Choose a value, press
-`Enter`, type the new one and press `Enter` again.
+Press `s` on the screen of `eft`, or click `[⚙]`. There is a window for each
+group below: `Enter` opens one, and `Esc` goes back. To change a value, press
+`Enter` on it, type the new one and press `Enter` again.
 
 Each change is saved in `~/.eft/source/eft.toml` as a git commit, so you can
 [go back](../harness/versions.md#go-back). A chat that is open has it from its next turn.
+Only secrets are [kept apart](#secrets).
 
 You can type a number as `64000`, `64,000` or `64k`.
 
-## The model
+## Model
 
 | Setting | In `eft.toml` | What it is |
 |---|---|---|
@@ -18,7 +20,7 @@ You can type a number as `64000`, `64,000` or `64k`.
 | Longest reply | `model.max_tokens` | the most tokens one reply may use, reasoning included |
 | Context | `model.context_tokens` | the most tokens of the conversation sent with each request |
 
-## Limits of a turn
+## Limits
 
 A turn is all the agent does between your message and its answer. It stops
 when it reaches one of these:
@@ -31,18 +33,37 @@ when it reaches one of these:
 
 Type `no limit` to take away the limit on tokens or time.
 
-## Questions
+## Permissions
 
 | Setting | In `eft.toml` | What it is |
 |---|---|---|
 | Permissions | `allow` | what a new conversation may do [without asking](../harness/permissions.md#ask-less): `ask`, `edits` or `all` |
 | Wait for you | `ask_ms` | how long a question waits before the call is refused |
 
+## Skills
+
+Turns your [skills](../harness/extend.md#skills) on or off, and lists them.
+`Enter` on one shows its text.
+
+## MCP servers
+
+Your [MCP servers](../harness/extend.md#mcp-servers). **New MCP server** asks for
+a name, a URL and a key, `Enter` changes the URL of one, and `D` deletes it.
+
+## Secrets
+
+The names of your [secrets](../harness/permissions.md#secrets), never their
+values. **New secret** adds one, `Enter` gives one a new value, `e` says what it
+is for, and `D` deletes it.
+
+They are in `~/.eft/secrets.toml`, not in git, so you can't go back. A chat that is
+open has the change once you open it again.
+
 ## Only in the file
 
 Some things are changed only by hand, in `~/.eft/source/eft.toml`:
 
-- `[plugins]`: which plugins the agent has,
+- `[plugins]`: which other plugins the agent has,
 - `model.effort`: how hard the model reasons, such as `"high"`,
 - `model.stream`: `false` if the server can't send a reply in pieces,
 - `store`: where conversations are kept.

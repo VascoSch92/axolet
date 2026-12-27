@@ -9,7 +9,7 @@ takes the path of the source:
 | `review(source, id)` | a candidate that waits for your yes, with its `diff` |
 | `answer(source, review, yes)` | your answer to it |
 | `bump(source)` | takes what this eft ships into the agent |
-| `train(source, secrets, unconfined)` | one step of [training](../learning.md) |
+| `train(source, secrets, unconfined, tell)` | one step of [training](../learning.md); `tell` gets what you should know of it |
 | `ledger(source)` | what happened to each candidate |
 
 One more takes the store: `delete(store, id)` deletes a conversation for good,

@@ -11,7 +11,7 @@ goes through one from start to end.
 | World | You write | You may call |
 |---|---|---|
 | `policy` | `vote_on(proposal) -> vote` | the log |
-| `tool` | `spec()`, `declare(args) -> claims`, `invoke(args, grant) -> output` | the log, the gateway and the model |
+| `tool` | `spec()`, `declare(args) -> claims`, `invoke(args, grant) -> output` | the log, the gateway, the model, a sub-agent and the settings |
 | `projection` | `files() -> paths`, `view(at, budget_tokens) -> text` | the log |
 | `messages` | `build(at, budget_tokens, system) -> messages` | the log |
 | `model-adapter` | `encode(request)`, `decode(response)`, `piece(events)` | nothing |
@@ -31,6 +31,10 @@ wit_bindgen::generate!({ path: "../../wit", world: "harness:api/policy" });
 `files` names the files of the workspace that `view` needs, 16 at most, such as
 `AGENTS.md`. eft reads each once in a conversation and logs it, and `view` finds
 it in the log. It returns an empty list if it needs none.
+
+One part of a path may be `*`, as in `.agents/skills/*/SKILL.md`. Of the home
+folder it can name only skills: a path that starts with `~/` must end with
+`/SKILL.md`.
 
 ## Policy
 
@@ -80,12 +84,24 @@ cover it:
 | `search_text` | finds a text in the files below a folder |
 | `exec` | runs a command, with your secrets as variables if you name them |
 | `fetch` | sends an HTTP request |
+| `fetch_with_secrets` | the same, with your secrets as headers |
 
 ### The model
 
 A tool that reads a lot and gives back little can ask the model that you set,
 with `side_model::ask(grant, instructions, text)`. The model sees only these two
 texts, not the conversation. It counts in the budget of the turn.
+
+### A sub-agent
+
+`sub_agent::run(grant, task, tools)` gives a task to a
+[sub-agent](extend.md#sub-agents) and returns its answer. It has only the tools
+that you name, and may do only what your call claims.
+
+### The settings
+
+`settings::get("mcp")` gives the MCP servers of `eft.toml`, as JSON. There is no
+other table yet.
 
 ## The log
 

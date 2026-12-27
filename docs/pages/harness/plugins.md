@@ -12,10 +12,12 @@ plugin: a policy that tries to reach a file does not load at all.
 | Kind | Its job | Shipped with eft |
 |---|---|---|
 | `messages` | builds what the model sees from the log | `context-basic` |
-| `projection` | adds text to the system prompt | `context-agents-md`, for the `AGENTS.md` of the folder |
+| `projection` | adds text to the system prompt | `context-agents-md`, for the `AGENTS.md` of the folder; `context-skills`\* |
 | `policy` | says yes, ask or no to each call | `policy-base` |
-| `tool` | gives the agent something it can do | `tool-fs`, `tool-shell`, `tool-fetch` |
+| `tool` | gives the agent something it can do | `tool-fs`, `tool-shell`, `tool-fetch`; `tool-mcp`\*, `tool-agent`\* |
 | `model-adapter` | talks to a model's server | `model-responses` or `model-http` |
+
+\* Off until you turn it on: see [Skills, MCP and sub-agents](extend.md).
 
 Only a tool can touch files, run commands or use the network, and only through
 the gateway. The others can read the log at most.

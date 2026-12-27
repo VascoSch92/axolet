@@ -18,6 +18,7 @@ nav = [
     { "Permissions and secrets" = "harness/permissions.md" },
     { "Plugins" = "harness/plugins.md" },
     { "Plugin API" = "harness/plugin-api.md" },
+    { "Skills, MCP and sub-agents" = "harness/extend.md" },
     { "Versions" = "harness/versions.md" },
     { "The log" = "harness/log.md" },
     { "Learning" = "harness/learning.md" },

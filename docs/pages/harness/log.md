@@ -7,7 +7,7 @@ that?" are all made from it.
 ```sh
 eft log show conv_01JE7Q      # the events
 eft log tail conv_01JE7Q      # and each new one as it comes
-eft log verify conv_01JE7Q    # check that nobody changed it
+eft log verify conv_01JE7Q    # check that nothing was changed or is missing
 ```
 
 `eft list` has the ids.
@@ -89,6 +89,6 @@ eft log show conv_01JE7Q --json --inline-blobs --kind call.proposed |
 How many tokens a conversation used:
 
 ```sh
-eft log show conv_01JE7Q --json --kind model.response,model.answer |
+eft log show conv_01JE7Q --json --kind model.response,model.answer,agent.ended |
   jq -s 'map(.body.tokens.in + .body.tokens.out) | add'
 ```

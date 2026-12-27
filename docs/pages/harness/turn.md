@@ -45,7 +45,7 @@ The model is told about each end, so it can try something else.
 
 - The agent **answers**.
 - The **budget** is spent: requests, tokens or time. You set
-  [the limits](../tui/settings.md#limits-of-a-turn).
+  [the limits](../tui/settings.md#limits).
 - **You stop it** with `Ctrl-C`. That reaches the call that runs too.
 - It **fails**, for example because the model's server doesn't answer. eft
   first tries again a few times, for about half a minute.
