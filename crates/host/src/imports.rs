@@ -197,7 +197,10 @@ impl log_read::Host for Ctx {
         let bytes = match content {
             Ok(Content::Present(bytes)) => bytes,
             Ok(Content::Redacted { .. } | Content::Missing) => return Ok(None),
-            Err(event_log::Error::InvalidDigest(_)) => return Ok(None),
+            // What was stored is as lost as if the file were gone.
+            Err(event_log::Error::InvalidDigest(_) | event_log::Error::Changed(_)) => {
+                return Ok(None);
+            }
             Err(e) => wasmtime::bail!("{e}"),
         };
         // A character the cut split in two is left out, not shown as U+FFFD:

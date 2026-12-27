@@ -732,7 +732,7 @@ impl Training for Step {
             };
             let read = |blob: &types::Digest| match self.blobs.get(blob) {
                 Ok(Content::Present(bytes)) => Ok(Some(bytes)),
-                Ok(_) => Ok(None),
+                Ok(_) | Err(event_log::Error::Changed(_)) => Ok(None),
                 Err(e) => Err(text(e)),
             };
             let keep_back = |text: &str| self.contents.text(text).is_some();

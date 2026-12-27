@@ -89,7 +89,10 @@ impl std::error::Error for ArtifactError {}
 
 impl From<event_log::Error> for ArtifactError {
     fn from(e: event_log::Error) -> ArtifactError {
-        ArtifactError::Store(e)
+        match e {
+            event_log::Error::Changed(digest) => Changed(digest),
+            e => ArtifactError::Store(e),
+        }
     }
 }
 
@@ -347,7 +350,7 @@ impl Registry {
     /// The bytes that `blob` names.
     fn bytes(&self, blobs: &LocalBlobStore, blob: &Digest) -> Result<Vec<u8>> {
         match blobs.get(blob)? {
-            Content::Present(bytes) if line_digest(&bytes) == *blob => Ok(bytes),
+            Content::Present(bytes) => Ok(bytes),
             _ => Err(Changed(blob.clone())),
         }
     }

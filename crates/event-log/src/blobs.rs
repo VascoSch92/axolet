@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,17 +24,20 @@ use crate::{Error, EventDraft, Fence, LogStore, Result, line_digest};
 
 /// Storage for payloads, addressed by the SHA-256 of their bytes.
 pub trait BlobStore {
-    /// Store `bytes` once; storing the same bytes again only returns the same ref.
+    /// Store `bytes` once; storing the same bytes again only returns the same
+    /// ref, and puts back what was changed.
     /// Fails with [`Error::Redacted`] if these bytes were redacted, so
     /// redacted content can't come back.
     fn put(&self, bytes: &[u8]) -> Result<BlobRef>;
 
     /// A blob's bytes, or why they are gone: redacted (through any
-    /// conversation), or missing.
+    /// conversation), or missing. Fails with [`Error::Changed`] if they are not
+    /// those that were stored.
     fn get(&self, blob: &Digest) -> Result<Content>;
 
     /// Like [`get`](BlobStore::get), but at most the first `max` bytes, for a
-    /// reader that needs no more.
+    /// reader that needs no more. All of them are checked, but for a `max` of
+    /// 0, which only asks whether the blob is there.
     fn get_prefix(&self, blob: &Digest, max: usize) -> Result<Content>;
 
     /// Like [`get_prefix`](BlobStore::get_prefix), from byte `start` on.
@@ -71,9 +74,9 @@ pub trait BlobStore {
 /// The local [`BlobStore`]: one file per blob under `<root>/blobs/sha256/`.
 pub struct LocalBlobStore {
     root: PathBuf,
-    /// Tests set this to run between `put`'s check for a redaction and its write.
+    /// Tests set this to run after the look for a redaction of a `put` or a read.
     #[cfg(test)]
-    before_write: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    after_look: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl LocalBlobStore {
@@ -82,7 +85,7 @@ impl LocalBlobStore {
         LocalBlobStore {
             root: root.into(),
             #[cfg(test)]
-            before_write: std::sync::Mutex::new(None),
+            after_look: std::sync::Mutex::new(None),
         }
     }
 
@@ -101,31 +104,45 @@ impl LocalBlobStore {
             .join(hex))
     }
 
-    /// At most `max` bytes of a blob from byte `start` on, or why they are gone.
-    fn read(&self, blob: &Digest, start: u64, max: u64) -> Result<Content> {
+    /// At most `max` bytes of a blob from byte `start` on, or why they are
+    /// gone. Only the whole blob can be checked against its digest.
+    fn read(&self, blob: &Digest, start: u64, max: usize) -> Result<Content> {
         let path = self.path(blob)?;
         if let Some(marker) = read_marker(&path)? {
             return Ok(Content::Redacted {
                 reason: marker.reason,
             });
         }
-        let mut file = match File::open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Content::Missing),
+        self.race_point();
+        let read = match max {
+            0 => fs::metadata(&path).map(|_| Vec::new()),
+            _ => fs::read(&path),
+        };
+        let mut bytes = match read {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // It may have been redacted since.
+                let marker = read_marker(&path)?;
+                return Ok(
+                    marker.map_or(Content::Missing, |m| Content::Redacted { reason: m.reason })
+                );
+            }
             Err(e) => return Err(e.into()),
         };
-        let len = file.metadata()?.len();
-        file.seek(SeekFrom::Start(start.min(len)))?;
-        let mut bytes = Vec::with_capacity(len.saturating_sub(start).min(max) as usize);
-        file.take(max).read_to_end(&mut bytes)?;
+        if max > 0 && line_digest(&bytes) != *blob {
+            return Err(Error::Changed(blob.clone()));
+        }
+        let start = usize::try_from(start).unwrap_or(usize::MAX);
+        bytes.drain(..start.min(bytes.len()));
+        bytes.truncate(max);
         Ok(Content::Present(bytes))
     }
 
-    /// Where tests make a redaction race a `put`.
+    /// Where tests make a redaction race a `put` or a read.
     fn race_point(&self) {
         #[cfg(test)]
         {
-            let f = self.before_write.lock().unwrap().take();
+            let f = self.after_look.lock().unwrap().take();
             if let Some(f) = f {
                 f();
             }
@@ -143,7 +160,7 @@ impl BlobStore for LocalBlobStore {
         if marker_path(&path).exists() {
             return Err(Error::Redacted(blob.blob));
         }
-        if !path.exists() {
+        if !fs::read(&path).is_ok_and(|had| had == bytes) {
             self.race_point();
             write_file(&path, bytes)?;
         }
@@ -157,15 +174,15 @@ impl BlobStore for LocalBlobStore {
     }
 
     fn get(&self, blob: &Digest) -> Result<Content> {
-        self.read(blob, 0, u64::MAX)
+        self.read(blob, 0, usize::MAX)
     }
 
     fn get_prefix(&self, blob: &Digest, max: usize) -> Result<Content> {
-        self.read(blob, 0, max as u64)
+        self.read(blob, 0, max)
     }
 
     fn get_range(&self, blob: &Digest, start: u64, max: usize) -> Result<Content> {
-        self.read(blob, start, max as u64)
+        self.read(blob, start, max)
     }
 
     fn redact(
@@ -296,13 +313,52 @@ mod tests {
     use crate::JsonlStore;
 
     #[test]
-    fn a_put_racing_a_redaction_does_not_bring_the_bytes_back() {
+    fn changed_bytes_are_not_given_out_and_a_put_brings_back_what_was_stored() {
         let dir = tempfile::TempDir::new().unwrap();
         let blobs = LocalBlobStore::new(dir.path());
-        let blob = line_digest(b"a key");
-        // `put` finds no marker, then this redaction runs before it writes.
-        let (root, target) = (dir.path().to_owned(), blob.clone());
-        *blobs.before_write.lock().unwrap() = Some(Box::new(move || {
+        let blob = blobs.put(b"abcdef").unwrap().blob;
+        let path = blobs.path(&blob).unwrap();
+        for bad in ["abcdeg", "abc", "abcdefg", ""] {
+            fs::write(&path, bad).unwrap();
+            // Also a part that is as it was, or that is not there any more.
+            let reads = [
+                blobs.get(&blob),
+                blobs.get_prefix(&blob, 2),
+                blobs.get_range(&blob, 1, 2),
+                blobs.get_range(&blob, 9, 2),
+            ];
+            for read in reads {
+                assert!(
+                    matches!(&read, Err(Error::Changed(d)) if *d == blob),
+                    "{read:?}"
+                );
+            }
+            // This only asks whether it is there.
+            assert_eq!(
+                blobs.get_prefix(&blob, 0).unwrap(),
+                Content::Present(vec![])
+            );
+
+            assert_eq!(blobs.put(b"abcdef").unwrap().blob, blob);
+            assert_eq!(
+                blobs.get(&blob).unwrap(),
+                Content::Present(b"abcdef".into())
+            );
+        }
+        assert_eq!(
+            blobs.get_range(&blob, 4, 9).unwrap(),
+            Content::Present(b"ef".into())
+        );
+        assert_eq!(
+            blobs.get_range(&blob, 9, 9).unwrap(),
+            Content::Present(vec![])
+        );
+    }
+
+    /// Redacts `text` once a call of `blobs` has looked for that.
+    fn redact_meanwhile(blobs: &LocalBlobStore, text: &[u8]) {
+        let (root, target) = (blobs.root.clone(), line_digest(text));
+        *blobs.after_look.lock().unwrap() = Some(Box::new(move || {
             let log = JsonlStore::new(&root);
             let conv = ConversationId("c".into());
             let fence = log.acquire(&conv).unwrap();
@@ -311,7 +367,15 @@ mod tests {
                 .redact(&log, &conv, fence, ts, &target, "leaked")
                 .unwrap();
         }));
+    }
 
+    #[test]
+    fn a_put_racing_a_redaction_does_not_bring_the_bytes_back() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let blobs = LocalBlobStore::new(dir.path());
+        let blob = line_digest(b"a key");
+        // `put` finds no marker, then this redaction runs before it writes.
+        redact_meanwhile(&blobs, b"a key");
         assert!(matches!(blobs.put(b"a key"), Err(Error::Redacted(d)) if d == blob));
         assert!(!blobs.path(&blob).unwrap().exists());
         assert_eq!(
@@ -320,5 +384,21 @@ mod tests {
                 reason: "leaked".into()
             }
         );
+    }
+
+    #[test]
+    fn a_read_racing_a_redaction_says_why_it_is_gone() {
+        for max in [0, 9] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let blobs = LocalBlobStore::new(dir.path());
+            let blob = blobs.put(b"a key").unwrap().blob;
+            redact_meanwhile(&blobs, b"a key");
+            assert_eq!(
+                blobs.get_prefix(&blob, max).unwrap(),
+                Content::Redacted {
+                    reason: "leaked".into()
+                }
+            );
+        }
     }
 }

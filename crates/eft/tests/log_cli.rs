@@ -109,6 +109,18 @@ fn build() -> (TempDir, JsonlStore, Fence) {
     (dir, store, fence)
 }
 
+/// The same, but nothing is missing: as if the last blob were redacted too.
+fn whole() -> (TempDir, JsonlStore, Fence) {
+    let (dir, store, fence) = build();
+    let blobs = LocalBlobStore::new(dir.path());
+    let missing = Digest(format!("sha256:{}", "0".repeat(64)));
+    let ts = "2026-12-03T10:15:02.123Z".parse().unwrap();
+    blobs
+        .redact(&store, &conv(), fence, ts, &missing, "gone")
+        .unwrap();
+    (dir, store, fence)
+}
+
 fn segment(root: &Path) -> PathBuf {
     root.join("conversations")
         .join(CONV)
@@ -285,16 +297,19 @@ fn show_inline_blobs_trusts_redacted_events_over_the_blob_store() {
 
 #[test]
 fn verify_an_intact_log() {
-    let (dir, _store, _) = build();
+    let (dir, _store, _) = whole();
     let out = run(dir.path(), &["log", "verify", CONV]);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(stdout(&out), ["intact: 7 events, the head file matches"]);
+    assert_eq!(
+        stdout(&out),
+        ["intact: 8 events with all their blobs, the head file matches"]
+    );
 
     let out = run(dir.path(), &["log", "verify", CONV, "--json"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         json_lines(&out),
-        [serde_json::json!({"intact": true, "head": 7, "anchored": 7})]
+        [serde_json::json!({"intact": true, "head": 8, "anchored": 8})]
     );
 }
 
@@ -562,27 +577,73 @@ fn show_json_prints_a_line_byte_for_byte_and_text_escapes_control_characters() {
 }
 
 #[test]
+fn verify_names_the_event_whose_blob_was_changed_or_is_missing() {
+    let (dir, _store, _) = whole();
+    let path = |text: &[u8]| {
+        let blobs = LocalBlobStore::new(dir.path());
+        blobs.path(&line_digest(text)).unwrap()
+    };
+    let verify = || {
+        let out = run(dir.path(), &["log", "verify", CONV]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        let human = stdout(&out).concat();
+        let out = run(dir.path(), &["log", "verify", CONV, "--json"]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        (human, json_lines(&out).remove(0))
+    };
+    // An output that is not UTF-8, which the fourth event has.
+    let output = [0xff, 0xfe, 0x00];
+    fs::remove_file(path(&output)).unwrap();
+    let (human, verdict) = verify();
+    assert!(human.starts_with("broken at seq 4: "), "{human}");
+    assert!(human.contains("is missing"), "{human}");
+    assert_eq!(verdict["intact"], false);
+    assert_eq!(verdict["seq"], 4);
+    assert_eq!(verdict["problem"], "blob_missing");
+    assert_eq!(verdict["blob"], line_digest(&output).0);
+
+    // The first that is wrong is named.
+    fs::write(path(b"hello world"), "hello WORLD").unwrap();
+    let (human, verdict) = verify();
+    assert!(human.starts_with("broken at seq 2: "), "{human}");
+    assert!(human.contains("was changed"), "{human}");
+    assert_eq!(verdict["seq"], 2);
+    assert_eq!(verdict["problem"], "blob_changed");
+    assert_eq!(verdict["blob"], line_digest(b"hello world").0);
+
+    // Also in a field that only a newer eft knows.
+    fs::write(path(b"hello world"), "hello world").unwrap();
+    fs::write(path(&output), output).unwrap();
+    let gone = line_digest(b"gone").0;
+    let body = format!(r#"{{"state":"Idle","new":{{"blob":"{gone}","size":4}}}}"#);
+    append_by_hand(dir.path(), "conversation.state", "1.1", &body);
+    let (_, verdict) = verify();
+    assert_eq!(verdict["problem"], "blob_missing");
+    assert_eq!(verdict["blob"], gone);
+}
+
+#[test]
 fn verify_says_when_the_head_file_anchors_fewer_lines() {
-    let (dir, store, fence) = build();
-    let at_7 = fs::read(head_file(dir.path())).unwrap();
+    let (dir, store, fence) = whole();
+    let at_8 = fs::read(head_file(dir.path())).unwrap();
     store.append(&conv(), running(9), fence).unwrap();
     // As after a crash between an append and its head write, or a line
     // added by hand.
-    fs::write(head_file(dir.path()), at_7).unwrap();
+    fs::write(head_file(dir.path()), at_8).unwrap();
 
     let out = run(dir.path(), &["log", "verify", CONV]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         stdout(&out),
         [
-            "intact: 8 events, but the head file only anchors up to seq 7: \
+            "intact: 9 events, but the head file only anchors up to seq 8: \
           the last 1 chain correctly and nothing vouches for them"
         ]
     );
     let out = run(dir.path(), &["log", "verify", CONV, "--json"]);
     assert_eq!(
         json_lines(&out),
-        [serde_json::json!({"intact": true, "head": 8, "anchored": 7})]
+        [serde_json::json!({"intact": true, "head": 9, "anchored": 8})]
     );
 }
 

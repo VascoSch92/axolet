@@ -205,9 +205,11 @@ pub fn votes(
     if !kernels.is_empty() {
         return Ok(kernels);
     }
-    let args = match blobs.get(&d.args.blob)? {
-        Content::Present(bytes) => String::from_utf8(bytes).ok(),
-        Content::Redacted { .. } | Content::Missing => None,
+    let args = match blobs.get(&d.args.blob) {
+        Ok(Content::Present(bytes)) => String::from_utf8(bytes).ok(),
+        Ok(Content::Redacted { .. } | Content::Missing) => None,
+        Err(event_log::Error::Changed(_)) => None,
+        Err(e) => return Err(e.into()),
     };
     let args = args.ok_or_else(|| Error::Args(d.call.clone()))?;
     let vote = |p: &LoadedPlugin<Policy>| {
