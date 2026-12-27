@@ -87,13 +87,15 @@ pub type Tell = Arc<dyn Fn(String) + Send + Sync>;
 /// sandbox can't hold a build it always is.
 ///
 /// `tell` gets what the owner has to know of the step, however it ends, and
-/// no plugin does. It can have some of what is held back, and is not to be
-/// stored.
+/// no plugin does. `gate` gets how the gate's cases and fresh runs go: the words
+/// have some of what is held back, so they are for the owner alone, and not to
+/// be stored.
 pub fn train(
     source: &Path,
     secrets: Box<dyn Secrets>,
     unconfined: bool,
-    tell: Tell,
+    tell: &mut dyn FnMut(String),
+    gate: Tell,
 ) -> Result<Trained, Error> {
     if !unconfined && !gateway::confine::AVAILABLE {
         return Err(Error::Unconfined);
@@ -121,18 +123,18 @@ pub fn train(
     // The cases, and what runs them, before the search costs anything.
     let mut ready = true;
     if recipe.0.gate.evidence.fresh {
-        let mut tell = |words| tell(words);
-        let cases = gate_cases(source, &recipe, &held, secrets.clone(), &mut tell, MAKING)?;
-        ready = cases.is_some();
+        let mut tell = |words| gate(words);
+        let cases = gate_cases(source, &recipe, &held, secrets.clone(), &mut tell, MAKING);
+        ready = cases.map_err(Error::of_gate)?.is_some();
         if ready {
             reach(source, secrets.clone())?;
         }
     }
     let (recipe, _) = recipe;
     let placed = windows(source)?;
-    let gate = |p: &&train::Placed| p.counts && p.window == kernel::Window::Gate;
+    let counts = |p: &&train::Placed| p.counts && p.window == kernel::Window::Gate;
     let (has, needs) = (
-        placed.iter().filter(gate).count(),
+        placed.iter().filter(counts).count(),
         recipe.windows.gate.get() as usize,
     );
     if has < needs || !ready {
@@ -207,7 +209,7 @@ pub fn train(
             failed: None,
             gate: None,
         }),
-        tell: tell.clone(),
+        tell: gate,
     });
     let trained = tried(&step, &trainers, &attributor, &search);
     if let Some((n, first)) = step.contents.kept_back() {

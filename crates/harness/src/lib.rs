@@ -159,6 +159,9 @@ pub enum Error {
     GateBusy,
     /// The gate of training can't read a conversation of the store.
     GateUnread,
+    /// The gate's cases or fresh runs failed. The words can have some of what is
+    /// held back: they are for the owner alone, and not to be stored.
+    Gate(Box<Error>),
     Log(event_log::Error),
     Loop(agent_loop::Error),
     Gateway(gateway::GatewayError),
@@ -234,6 +237,7 @@ impl fmt::Display for Error {
             Error::Ledger(why) => write!(f, "the ledger: {why}"),
             Error::GateBusy => write!(f, "{}", train::Error::Busy),
             Error::GateUnread => write!(f, "{}", train::Error::Unread),
+            Error::Gate(e) => write!(f, "{e}"),
             Error::Log(e) => write!(f, "log: {e}"),
             Error::Loop(e) => write!(f, "the loop: {e}"),
             Error::Gateway(e) => write!(f, "the gateway: {e}"),
@@ -259,11 +263,23 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Plugin(_, e) => Some(e),
+            Error::Gate(e) => Some(e),
             Error::Log(e) => Some(e),
             Error::Loop(e) => Some(e),
             Error::Gateway(e) => Some(e),
             Error::Workspace(_, e) => Some(e),
             _ => None,
+        }
+    }
+}
+
+impl Error {
+    /// The same, said of what is held back. Those that never name any of it stay
+    /// as they are.
+    pub(crate) fn of_gate(self) -> Error {
+        match self {
+            e @ (Error::Recipe(_) | Error::GateBusy | Error::GateUnread) => e,
+            e => Error::Gate(Box::new(e)),
         }
     }
 }

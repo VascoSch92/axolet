@@ -127,6 +127,24 @@ fn open() -> Result<(PathBuf, Versions), String> {
     Ok((source, versions))
 }
 
+/// Shows how the gate's fresh runs go, on a terminal alone. The words have some
+/// of what is held back, and what the agent runs has no terminal.
+pub(crate) fn of_gate(words: String) {
+    if stderr().is_terminal() {
+        eprintln!("{}", clean(&words));
+    }
+}
+
+/// Why it failed, without what is held back unless a terminal shows it.
+pub(crate) fn why(e: Error) -> String {
+    match e {
+        Error::Gate(_) if !stderr().is_terminal() => "the gate failed. The reason can name a \
+             conversation that is held back, so it is shown on a terminal only"
+            .into(),
+        e => e.to_string(),
+    }
+}
+
 pub(crate) fn done(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -180,14 +198,8 @@ fn cand(command: Cand) -> Result<(), String> {
                 let path = path.ok_or_else(|| Error::Secrets("HOME is not set".into()))?;
                 Ok(Arc::new(FileSecrets::open(&path)?) as Arc<dyn Secrets>)
             };
-            // It says what is held back: what the agent runs has no terminal.
-            let mut tell = |words: String| {
-                if stderr().is_terminal() {
-                    eprintln!("{}", clean(&words));
-                }
-            };
-            let tag = harness::submit(&source, &CandId(id.clone()), &secrets, &mut tell);
-            let tag = tag.map_err(|e| e.to_string())?;
+            let tag = harness::submit(&source, &CandId(id.clone()), &secrets, &mut of_gate);
+            let tag = tag.map_err(why)?;
             landed(&versions, &ledger, &id, &tag)?;
         }
         Cand::Review { id } => {

@@ -35,7 +35,8 @@ pub(crate) fn compare(
     if let Some(judged) = gate.asked(&cand)? {
         return Ok(judged);
     }
-    let window = gate_cases(source, recipe, gate.record, secrets.clone(), tell, MAKING)?;
+    let window = gate_cases(source, recipe, gate.record, secrets.clone(), tell, MAKING);
+    let window = window.map_err(Error::of_gate)?;
     let Some(window) = window else {
         return Ok(cand.judged(kernel::Verdict::Defer));
     };
@@ -47,7 +48,7 @@ pub(crate) fn compare(
     let agent = |commit| {
         let agent = runs.agent(Some(commit), secrets.clone())?;
         let all = cases.iter().map(|(_, case)| case);
-        runs.may_see(&agent, all)?;
+        runs.may_see(&agent, all).map_err(Error::of_gate)?;
         Ok::<_, Error>(agent)
     };
     let agents = [agent(cand.main)?, agent(cand.commit)?];
@@ -62,7 +63,8 @@ pub(crate) fn compare(
         done: 0,
         tell,
     };
-    gate.compare(cand, measure, &mut running)
+    let judged = gate.compare(cand, measure, &mut running);
+    judged.map_err(Error::of_gate)
 }
 
 /// Fails if the provider of the workspaces or the server of the model can't be

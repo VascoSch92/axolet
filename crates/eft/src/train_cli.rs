@@ -9,7 +9,7 @@ use harness::{Error, FileSecrets, Trained};
 use types::CandState;
 use versions::{Rejected, Versions};
 
-use crate::cand_cli::{done, landed, listed};
+use crate::cand_cli::{done, landed, listed, of_gate, why};
 use crate::text::clean;
 
 #[derive(Args)]
@@ -31,11 +31,12 @@ fn train(args: TrainArgs) -> Result<(), String> {
     let source = harness::default_source().ok_or("HOME is not set")?;
     let path = harness::default_secrets().ok_or("HOME is not set")?;
     let secrets = FileSecrets::open(&path).map_err(|e| e.to_string())?;
-    let tell = Arc::new(|note: String| eprintln!("{}", clean(&note)));
-    let trained = harness::train(&source, Box::new(secrets), args.unconfined, tell);
+    let mut tell = |note: String| eprintln!("{}", clean(&note));
+    let gate = Arc::new(of_gate);
+    let trained = harness::train(&source, Box::new(secrets), args.unconfined, &mut tell, gate);
     let trained = trained.map_err(|e| match e {
         Error::Unconfined => format!("{e}; --unconfined builds it without one"),
-        e => e.to_string(),
+        e => why(e),
     });
     match trained? {
         Trained::Waits { has, needs } => println!(
@@ -73,7 +74,7 @@ fn train(args: TrainArgs) -> Result<(), String> {
                 }
             }
             if let Some(crash) = crash {
-                return Err(crash.to_string());
+                return Err(why(crash));
             }
         }
     }

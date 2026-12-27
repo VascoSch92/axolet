@@ -1123,7 +1123,8 @@ fn what_is_missing_before_the_first_run_spends_nothing() {
     let id = w.candidate();
     assert!(w.window(FRESH).unwrap().is_some());
     let e = w.submit_with(&id, Arc::new(New), &|_| {}).unwrap_err();
-    assert!(matches!(e, Error::Refused(_)), "{e}");
+    let refused = matches!(&e, Error::Gate(e) if matches!(**e, Error::Refused(_)));
+    assert!(refused, "{e}");
     assert_eq!(w.record().len(), 3);
     assert!(accepted(w.submit(&id)));
 }
@@ -1202,7 +1203,13 @@ fn a_recipe_with_the_replay_alone_needs_nothing_else() {
 fn training_begins_once_the_gate_has_what_it_needs() {
     let trains = |port, last: &str| {
         let w = World::compares_on(port, last);
-        harness::train(&w.source, Box::new(NoKey), true, Arc::new(|_| {}))
+        harness::train(
+            &w.source,
+            Box::new(NoKey),
+            true,
+            &mut |_| {},
+            Arc::new(|_| {}),
+        )
     };
     let (port, _) = agent_model(|_| Reply::Status("401 X"));
     let waits = trains(port, "fails");
@@ -1214,22 +1221,71 @@ fn training_begins_once_the_gate_has_what_it_needs() {
     let away = trains(dead.unwrap().port(), "two");
     assert!(matches!(away, Err(Error::Unanswered(_))), "{away:?}");
 
-    // Both had cases once. They have to be made again, and there is no call of
-    // the model left for one.
+    // Both had cases once. They have to be made again, and the calls of the
+    // model are enough for one of the two.
     let (port, _) = model();
     let w = World::new((port, 1));
     let evidence = "queries = 1\nmax_runs = 5\nevidence = [\"fresh\"]";
     w.change("train.toml", "queries = 1", evidence);
     w.conversation(1, "asks", false);
-    w.conversation(2, "two", false);
+    w.conversation(2, "asks two", false);
     w.conversation(3, "sealed", true);
+    assert_eq!(w.window(FRESH).unwrap(), None);
     assert!(w.window(FRESH).is_err());
     assert_eq!(w.record(), ["c2 2", "c1 1"]);
     w.change("train.toml", "max_runs = 5", "max_runs = 6");
-    w.change("train.toml", "model_calls = 1", "model_calls = 0");
-    let waits = harness::train(&w.source, Box::new(NoKey), true, Arc::new(|_| {}));
+    let waits = harness::train(
+        &w.source,
+        Box::new(NoKey),
+        true,
+        &mut |_| {},
+        Arc::new(|_| {}),
+    );
     let both = matches!(waits, Ok(Trained::Waits { has: 2, needs: 2 }));
     assert!(both, "{waits:?}");
+}
+
+/// What an agent runs has no terminal, and it could read there what is held
+/// back.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn without_a_terminal_nothing_that_is_held_back_is_named() {
+    let eft = |w: &World, args: &[&str]| {
+        let home = w.source.with_file_name("home");
+        fs::create_dir_all(&home).unwrap();
+        let _ = std::os::unix::fs::symlink(home.parent().unwrap(), home.join(".eft"));
+        let mut eft = Command::new(env!("CARGO_BIN_EXE_eft"));
+        let out = eft.args(args).env("HOME", home).output().unwrap();
+        let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        for held in ["c1", "c2", "nothing to check", "s a directory"] {
+            assert!(!said.contains(held), "{said}");
+        }
+        said
+    };
+    let train = ["train", "--once", "--unconfined"];
+    // One gives no case, and the reason quotes it.
+    let w = World::compares_on(9, "fails");
+    let said = eft(&w, &train);
+    assert!(said.contains("the gate has 1 of the 2"), "{said}");
+    // How the runs go.
+    let (port, _) = agent_model(|body| works(body, is_candidate(body)));
+    let w = World::compares(port);
+    let id = w.candidate().0;
+    let said = eft(&w, &["cand", "submit", &id]);
+    assert_eq!(w.record()[16..], ["query +c1,c2 -", "closed Cap c1,c2"]);
+    assert!(!said.contains("fixed"), "{said}");
+    // An error in the middle of it.
+    let w = World::compares(port);
+    let id = w.candidate().0;
+    assert!(w.window(FRESH).unwrap().is_some());
+    let blobs = LocalBlobStore::new(w.store.join(REGISTRY));
+    let blob = blobs.path(&line_digest(b"0\n")).unwrap();
+    fs::remove_file(&blob).unwrap();
+    fs::create_dir(&blob).unwrap();
+    for args in [&["cand", "submit", &id][..], &train] {
+        let said = eft(&w, args);
+        assert!(said.contains("the gate failed. The reason"), "{said}");
+    }
 }
 
 /// A search learns whether its candidate landed, and not why it didn't.
@@ -1332,7 +1388,7 @@ fn a_search_gets_the_same_answer_for_every_rejection() {
         let tell = Arc::new(move |line: String| said.lock().unwrap().push(line));
         let blobs = LocalBlobStore::new(w.store.join(REGISTRY));
         *spoilt.lock().unwrap() = blobs.path(&line_digest(b"0\n")).unwrap();
-        let trained = harness::train(&w.source, Box::new(NoKey), true, tell);
+        let trained = harness::train(&w.source, Box::new(NoKey), true, &mut |_| {}, tell);
         let words = words.lock().unwrap().concat();
         (
             trained,
