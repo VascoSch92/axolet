@@ -3,6 +3,7 @@
 //! ```text
 //! <root>/blobs/sha256/ab/cd/abcd…            raw bytes, named by the SHA-256 of the bytes
 //! <root>/blobs/sha256/ab/cd/abcd….redacted   left in their place by a redaction
+//! <root>/blobs.lock                          empty: see [`Hold`]
 //! ```
 //!
 //! Blobs are shared by every conversation that stores the same bytes, so a
@@ -20,15 +21,20 @@ use serde::{Deserialize, Serialize};
 use types::{BlobRef, Body, By, ConversationId, Digest, Event, Redacted, Seq, Timestamp};
 
 use crate::jsonl::sync_dir;
+use crate::stops::stop;
 use crate::{Error, EventDraft, Fence, LogStore, Result, line_digest};
 
 /// Storage for payloads, addressed by the SHA-256 of their bytes.
 pub trait BlobStore {
+    /// Keep deletions out: see [`Hold`].
+    fn hold(&self) -> Result<Hold>;
+
     /// Store `bytes` once; storing the same bytes again only returns the same
     /// ref, and puts back what was changed.
     /// Fails with [`Error::Redacted`] if these bytes were redacted, so
-    /// redacted content can't come back.
-    fn put(&self, bytes: &[u8]) -> Result<BlobRef>;
+    /// redacted content can't come back. Let `hold`, which is of this store,
+    /// go only once an event that names the blob is appended.
+    fn put(&self, hold: &Hold, bytes: &[u8]) -> Result<BlobRef>;
 
     /// A blob's bytes, or why they are gone: redacted (through any
     /// conversation), or missing. Fails with [`Error::Changed`] if they are not
@@ -69,6 +75,45 @@ pub trait BlobStore {
         blob: &Digest,
         reason: &str,
     ) -> Result<Seq>;
+}
+
+/// No deletion of a conversation removes blobs while there is one of these. A
+/// deletion looks which blobs no other log names, and one that was put is in
+/// no log until its event is there.
+///
+/// Any number can be there at once, also in one thread. But a deletion waits
+/// for all of them, so have one only for the puts and the append, and not
+/// while a plugin, a model or you are waited for. It ends with its process.
+pub struct Hold(File);
+
+impl Hold {
+    fn new(root: &Path, lock: fn(&File) -> io::Result<()>) -> Result<Hold> {
+        let path = root.join("blobs.lock");
+        let mut open = OpenOptions::new();
+        let open = open.read(true).write(true).create(true).truncate(false);
+        let held = || {
+            fs::create_dir_all(root)?;
+            let file = open.open(&path)?;
+            lock(&file)?;
+            Ok(Hold(file))
+        };
+        // Without it no conversation goes on, so say what file it is.
+        held().map_err(|e: io::Error| {
+            io::Error::new(e.kind(), format!("{}: {e}", path.display())).into()
+        })
+    }
+
+    /// Waits until nobody holds the blobs at `root`, and keeps all others out.
+    pub(crate) fn alone(root: &Path) -> Result<Hold> {
+        Hold::new(root, File::lock)
+    }
+}
+
+impl Drop for Hold {
+    /// Not only closed: a child that this process forks has the file too.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 /// The local [`BlobStore`]: one file per blob under `<root>/blobs/sha256/`.
@@ -151,7 +196,11 @@ impl LocalBlobStore {
 }
 
 impl BlobStore for LocalBlobStore {
-    fn put(&self, bytes: &[u8]) -> Result<BlobRef> {
+    fn hold(&self) -> Result<Hold> {
+        Hold::new(&self.root, File::lock_shared)
+    }
+
+    fn put(&self, _hold: &Hold, bytes: &[u8]) -> Result<BlobRef> {
         let blob = BlobRef {
             blob: line_digest(bytes),
             size: bytes.len() as u64,
@@ -170,6 +219,7 @@ impl BlobStore for LocalBlobStore {
             remove(&path)?;
             return Err(Error::Redacted(blob.blob));
         }
+        stop("after a put");
         Ok(blob)
     }
 
@@ -313,10 +363,25 @@ mod tests {
     use crate::JsonlStore;
 
     #[test]
+    fn an_error_of_the_lock_says_which_file_it_is() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("blobs.lock");
+        fs::create_dir(&path).unwrap();
+        let holds = [
+            LocalBlobStore::new(dir.path()).hold(),
+            Hold::alone(dir.path()),
+        ];
+        for hold in holds {
+            let error = hold.err().unwrap().to_string();
+            assert!(error.contains(path.to_str().unwrap()), "{error}");
+        }
+    }
+
+    #[test]
     fn changed_bytes_are_not_given_out_and_a_put_brings_back_what_was_stored() {
         let dir = tempfile::TempDir::new().unwrap();
         let blobs = LocalBlobStore::new(dir.path());
-        let blob = blobs.put(b"abcdef").unwrap().blob;
+        let blob = blobs.put(&blobs.hold().unwrap(), b"abcdef").unwrap().blob;
         let path = blobs.path(&blob).unwrap();
         for bad in ["abcdeg", "abc", "abcdefg", ""] {
             fs::write(&path, bad).unwrap();
@@ -339,7 +404,10 @@ mod tests {
                 Content::Present(vec![])
             );
 
-            assert_eq!(blobs.put(b"abcdef").unwrap().blob, blob);
+            assert_eq!(
+                blobs.put(&blobs.hold().unwrap(), b"abcdef").unwrap().blob,
+                blob
+            );
             assert_eq!(
                 blobs.get(&blob).unwrap(),
                 Content::Present(b"abcdef".into())
@@ -376,7 +444,9 @@ mod tests {
         let blob = line_digest(b"a key");
         // `put` finds no marker, then this redaction runs before it writes.
         redact_meanwhile(&blobs, b"a key");
-        assert!(matches!(blobs.put(b"a key"), Err(Error::Redacted(d)) if d == blob));
+        assert!(
+            matches!(blobs.put(&blobs.hold().unwrap(), b"a key"), Err(Error::Redacted(d)) if d == blob)
+        );
         assert!(!blobs.path(&blob).unwrap().exists());
         assert_eq!(
             blobs.get(&blob).unwrap(),
@@ -391,7 +461,7 @@ mod tests {
         for max in [0, 9] {
             let dir = tempfile::TempDir::new().unwrap();
             let blobs = LocalBlobStore::new(dir.path());
-            let blob = blobs.put(b"a key").unwrap().blob;
+            let blob = blobs.put(&blobs.hold().unwrap(), b"a key").unwrap().blob;
             redact_meanwhile(&blobs, b"a key");
             assert_eq!(
                 blobs.get_prefix(&blob, max).unwrap(),

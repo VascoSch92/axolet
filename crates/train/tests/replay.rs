@@ -74,7 +74,10 @@ impl Log {
         let declared = CallDeclared {
             tool: tool.into(),
             claims: claims(args),
-            args: self.blobs.put(args.as_bytes()).unwrap(),
+            args: self
+                .blobs
+                .put(&self.blobs.hold().unwrap(), args.as_bytes())
+                .unwrap(),
         };
         let body = Body::CallDeclared(declared.clone());
         self.push(Some(call), By::Kernel, body);
@@ -259,7 +262,7 @@ fn a_replay_is_scored_against_what_you_answered() {
     let log = Log::new();
     let model = ModelResponse {
         model: "m".into(),
-        response: log.blobs.put(b"reply").unwrap(),
+        response: log.blobs.put(&log.blobs.hold().unwrap(), b"reply").unwrap(),
         tokens: Tokens {
             input: 10,
             output: 5,
@@ -393,7 +396,7 @@ fn a_call_whose_arguments_are_gone_gets_no_vote() {
     gone(votes(&[], &*log.blobs, &log.c, &d).unwrap_err());
 
     // Changed.
-    d.args = log.blobs.put(b"two").unwrap();
+    d.args = log.blobs.put(&log.blobs.hold().unwrap(), b"two").unwrap();
     fs::write(log.blobs.path(&d.args.blob).unwrap(), "TWO").unwrap();
     gone(votes(&[], &*log.blobs, &log.c, &d).unwrap_err());
 }

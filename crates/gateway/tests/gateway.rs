@@ -1966,7 +1966,7 @@ fn no_secret_value_appears_in_any_event_or_blob() {
     let p = Proposal {
         call: CallId("1".into()),
         tool: "t".into(),
-        args: blobs.put(args.as_bytes()).unwrap(),
+        args: blobs.put(&blobs.hold().unwrap(), args.as_bytes()).unwrap(),
         claims: Some(claims(
             &["host:127.0.0.1", "secret:api", "secret:nope"],
             &["workspace:*"],
@@ -1999,7 +1999,7 @@ fn no_secret_value_appears_in_any_event_or_blob() {
         "{text}"
     );
     let out = ToolOutput {
-        output: blobs.put(&output).unwrap(),
+        output: blobs.put(&blobs.hold().unwrap(), &output).unwrap(),
         retention: Retention::Pinned,
     };
     for a in turn

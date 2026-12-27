@@ -221,7 +221,7 @@ fn build(host: &Host, at: u64, budget: u32) -> Result<Vec<Value>, String> {
 fn context_basic_builds_the_chat_from_a_log_made_before_this_change() {
     let (d, store, host) = host();
     let blobs = LocalBlobStore::new(d.path());
-    let put = |s: &str| blobs.put(s.as_bytes()).unwrap();
+    let put = |s: &str| blobs.put(&blobs.hold().unwrap(), s.as_bytes()).unwrap();
     let request = put("AN EARLIER REQUEST");
     let reply = put(&json!({"content": "Looking.", "tool_calls": [
         {"id": "x0", "tool": "fs", "args": "{\"op\":\"read_file\",\"path\":\"/w/a\"}"},
@@ -346,7 +346,7 @@ fn context_basic_builds_the_chat_from_a_log_made_before_this_change() {
 fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
     let (d, store, host) = host();
     let blobs = LocalBlobStore::new(d.path());
-    let put = |s: &str| blobs.put(s.as_bytes()).unwrap();
+    let put = |s: &str| blobs.put(&blobs.hold().unwrap(), s.as_bytes()).unwrap();
     let reply = put(r#"{"content":"","tool_calls":[{"id":"","tool":"shell","args":"{}"}]}"#);
     // 100 KB of output, with a character of two bytes across each cut.
     let out = format!(
@@ -424,7 +424,9 @@ fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
 fn context_basic_says_so_when_your_messages_alone_do_not_fit() {
     let (d, store, host) = host();
     let blobs = LocalBlobStore::new(d.path());
-    let message = blobs.put("x".repeat(40_000).as_bytes()).unwrap();
+    let message = blobs
+        .put(&blobs.hold().unwrap(), "x".repeat(40_000).as_bytes())
+        .unwrap();
     append(&store, vec![(None, Body::InputUser(InputBody { message }))]);
     let e = build(&host, 1, 8_000).unwrap_err();
     assert!(e.contains("more than context_tokens = 8000"), "{e}");

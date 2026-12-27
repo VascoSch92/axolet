@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use types::{ConversationId, Digest, ENVELOPE_VERSION, Event, Seq};
 
-use crate::blobs::{LocalBlobStore, remove};
+use crate::blobs::{Hold, LocalBlobStore, remove};
 use crate::stops::stop;
 use crate::{
     AGENT, Error, EventDraft, Fence, GATE, LEDGER, LogStore, REGISTRY, Result, is_agent,
@@ -333,26 +333,60 @@ impl JsonlStore {
         digests(&dir.join("log"), |digest| {
             only.insert(digest.to_owned());
         })?;
-        // The ledger and the record of the gate are logs of the store too.
-        let mut others = vec![self.root.join(LEDGER), self.root.join(GATE)];
-        for other in self.all()? {
-            if other != *conversation {
-                others.push(self.conversation_dir(&other)?);
-            }
-        }
-        for other in others {
-            digests(&other.join("log"), |digest| {
+        // While this holds the blobs alone, each turn waits at its next put. So
+        // all that can be done before that or after it is.
+        let mut read = HashMap::new();
+        for log in self.other_logs(conversation)? {
+            let end = end(&log)?;
+            digests(&log, |digest| {
                 only.remove(digest);
             })?;
+            read.insert(log, end);
+        }
+        stop("before it is alone");
+        let alone = Hold::alone(&self.root)?;
+        stop("alone");
+        for log in self.other_logs(conversation)? {
+            // Also one that is new.
+            if read.get(&log) != Some(&end(&log)?) {
+                digests(&log, |digest| {
+                    only.remove(digest);
+                })?;
+            }
         }
         let blobs = LocalBlobStore::new(&self.root);
+        let mut dirs = HashSet::new();
         for digest in only {
-            remove(&blobs.path(&Digest(digest))?)?;
+            let path = blobs.path(&Digest(digest))?;
+            match fs::remove_file(&path) {
+                Ok(()) => dirs.extend(path.parent().map(Path::to_owned)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        stop("removed");
+        drop(alone);
+        stop("before the blobs are synced");
+        for dir in dirs {
+            sync_dir(&dir)?;
         }
         remove_all(&dir)?;
         drop(lease);
         lock(&self.appended).remove(conversation);
         sync_dir(&self.root.join("conversations")).map_err(Error::from)
+    }
+
+    /// The directories of all logs that can name a blob of `conversation`, but
+    /// for its own.
+    fn other_logs(&self, conversation: &ConversationId) -> Result<Vec<PathBuf>> {
+        // The ledger and the record of the gate are logs of the store too.
+        let mut logs = vec![self.root.join(LEDGER), self.root.join(GATE)];
+        for other in self.all()? {
+            if other != *conversation {
+                logs.push(self.conversation_dir(&other)?);
+            }
+        }
+        Ok(logs.iter().map(|dir| dir.join("log")).collect())
     }
 
     /// Deletes this whole store, which has `conversation` and no other. All
@@ -729,6 +763,22 @@ fn lease_there(dir: &Path) -> Result<Option<Lease>> {
         Err(TryLockError::WouldBlock) => Err(Error::Leased),
         Err(TryLockError::Error(e)) => Err(e.into()),
     }
+}
+
+/// The last segment of a log, its size and its last line.
+type End = (PathBuf, u64, Option<Vec<u8>>);
+
+/// How far a log goes, or `None` if it has no segment.
+/// Only the end of a log ever changes, so one with the same end is the same. A
+/// line that an append took back can be as long as the one after it, so the
+/// size alone does not say it.
+fn end(log_dir: &Path) -> Result<Option<End>> {
+    let Some((_, path)) = segments(log_dir)?.pop() else {
+        return Ok(None);
+    };
+    let len = fs::metadata(&path)?.len();
+    let last = last_line(&path)?;
+    Ok(Some((path, len, last)))
 }
 
 /// Every digest that the lines of a log name, whatever kind of event names
@@ -1118,6 +1168,7 @@ fn corrupt(path: &Path, e: serde_json::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use crate::{BlobStore, Content};
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
@@ -1439,5 +1490,153 @@ mod tests {
             drop(held);
             assert_eq!(got.expect("the append to b waited for a").unwrap(), 1);
         });
+    }
+
+    /// Conversations that share blobs, in the store at `dir`.
+    struct Shared<'a> {
+        dir: &'a Path,
+        log: JsonlStore,
+        blobs: LocalBlobStore,
+    }
+
+    impl Shared<'_> {
+        fn new(dir: &Path) -> Shared<'_> {
+            Shared {
+                dir,
+                log: JsonlStore::new(dir),
+                blobs: LocalBlobStore::new(dir),
+            }
+        }
+
+        fn says(&self, id: &str, texts: &[&str]) {
+            let id = ConversationId(id.into());
+            let fence = self.log.acquire(&id).unwrap();
+            for text in texts {
+                let hold = self.blobs.hold().unwrap();
+                let message = self.blobs.put(&hold, text.as_bytes()).unwrap();
+                let body = Body::InputUser(types::InputBody { message });
+                let draft = EventDraft { body, ..ev(1) };
+                self.log.append(&id, draft, fence).unwrap();
+            }
+            self.log.release(&id, fence).unwrap();
+        }
+
+        fn delete(&self, id: &str) {
+            self.log.delete(&ConversationId(id.into())).unwrap();
+        }
+
+        /// Whether another could `hold` them, or have them alone.
+        fn free(&self) -> (bool, bool) {
+            let lock = File::open(self.dir.join("blobs.lock")).unwrap();
+            let hold = lock.try_lock_shared().is_ok();
+            let _ = lock.unlock();
+            let alone = lock.try_lock().is_ok();
+            let _ = lock.unlock();
+            (hold, alone)
+        }
+
+        fn is_there(&self, text: &str) -> bool {
+            let blob = line_digest(text.as_bytes());
+            self.blobs.get(&blob).unwrap() == Content::Present(text.into())
+        }
+    }
+
+    #[test]
+    fn a_deletion_and_a_put_with_its_append_wait_for_each_other() {
+        let test = "jsonl::tests::a_deletion_and_a_put_with_its_append_wait_for_each_other";
+        if let Some(root) = stops::root() {
+            let store = Shared::new(&root);
+            // Which of both the parent stops says what this child is for.
+            match std::env::var("EFT_TEST_STOP").unwrap().as_str() {
+                "after a put" => store.says("b", &["Continue."]),
+                _ => store.delete("a"),
+            }
+            return;
+        }
+        for dies in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Shared::new(dir.path());
+            store.says("a", &["Continue."]);
+            assert_eq!(store.free(), (true, true));
+            // More than one can put at once, but none can delete.
+            let puts = Child::stopped(test, dir.path(), "after a put");
+            assert_eq!(store.free(), (true, false));
+            match dies {
+                false => puts.goes_on(),
+                true => puts.dies(),
+            }
+            assert_eq!(store.free(), (true, true));
+
+            let deletes = Child::stopped(test, dir.path(), "alone");
+            assert_eq!(store.free(), (false, false));
+            match dies {
+                false => deletes.goes_on(),
+                true => deletes.dies(),
+            }
+            assert_eq!(store.free(), (true, true));
+            // One that was cut short left what it had to do.
+            assert_eq!(store.log.exists(&ConversationId("a".into())).unwrap(), dies);
+            assert!(store.is_there("Continue."));
+        }
+    }
+
+    #[test]
+    fn a_deletion_leaves_what_was_logged_since_it_read_the_logs() {
+        let test = "jsonl::tests::a_deletion_leaves_what_was_logged_since_it_read_the_logs";
+        if let Some(root) = stops::root() {
+            return Shared::new(&root).delete("a");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Shared::new(dir.path());
+        let texts = ["in b", "in a new one", "in place of a line", "only in a"];
+        store.says("a", &texts);
+        store.says("b", &["something else"]);
+        // This line of an append may still be taken back.
+        store.says("c", &["a line", "another"]);
+        let c = segment_path(&dir.path().join("conversations/c/log"), 1);
+        let line = fs::read_to_string(&c).unwrap();
+        let old = line_digest(b"another").0;
+        assert!(line.contains(&old));
+
+        let deletes = Child::stopped(test, dir.path(), "before it is alone");
+        store.says("b", &["in b"]);
+        store.says("new", &["in a new one"]);
+        let new = line_digest(b"in place of a line").0;
+        fs::write(&c, line.replace(&old, &new)).unwrap();
+        deletes.goes_on();
+        for kept in ["in b", "in a new one", "in place of a line"] {
+            assert!(store.is_there(kept), "{kept}");
+        }
+        assert!(!store.is_there("only in a"));
+    }
+
+    #[test]
+    fn a_blob_that_is_put_again_during_a_deletion_stays() {
+        let test = "jsonl::tests::a_blob_that_is_put_again_during_a_deletion_stays";
+        if let Some(root) = stops::root() {
+            return Shared::new(&root).delete("a");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = Shared::new(dir.path());
+        store.says("a", &["Continue.", "only in a"]);
+        // Nobody puts them again before the last one is removed.
+        let removes = Child::stopped(test, dir.path(), "removed");
+        assert!(!store.is_there("Continue.") && !store.is_there("only in a"));
+        assert_eq!(store.free(), (false, false));
+        removes.dies();
+
+        store.says("a", &["Continue.", "only in a"]);
+        let cut = Child::stopped(test, dir.path(), "before the blobs are synced");
+        assert!(!store.is_there("Continue.") && !store.is_there("only in a"));
+        // Its log is still there: it goes only once they are gone for sure.
+        assert!(store.log.exists(&ConversationId("a".into())).unwrap());
+        // The others do not wait for that.
+        assert_eq!(store.free(), (true, true));
+        store.says("b", &["Continue."]);
+        cut.dies();
+        assert!(store.is_there("Continue."));
+        store.delete("a");
+        assert!(store.is_there("Continue.") && !store.is_there("only in a"));
+        assert!(!store.log.exists(&ConversationId("a".into())).unwrap());
     }
 }

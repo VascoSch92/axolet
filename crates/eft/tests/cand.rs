@@ -441,7 +441,9 @@ fn denied(store: &Path, id: &str, at: u64) {
             writes: vec!["dir:/w".into()],
             risk: Risk::Destructive,
         },
-        args: blobs.put(br#"{"command":"rm x"}"#).unwrap(),
+        args: blobs
+            .put(&blobs.hold().unwrap(), br#"{"command":"rm x"}"#)
+            .unwrap(),
     };
     for (call, body) in [
         (None, Body::ConversationStarted(started)),

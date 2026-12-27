@@ -126,9 +126,8 @@ impl World {
     }
 
     fn blob(&self, text: &str) -> BlobRef {
-        LocalBlobStore::new(&self.store)
-            .put(text.as_bytes())
-            .unwrap()
+        let blobs = LocalBlobStore::new(&self.store);
+        blobs.put(&blobs.hold().unwrap(), text.as_bytes()).unwrap()
     }
 
     fn append(&self, c: &str, call: Option<&str>, body: Body) {
