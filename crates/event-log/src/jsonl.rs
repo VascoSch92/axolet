@@ -14,6 +14,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use types::{ConversationId, Digest, ENVELOPE_VERSION, Event, Seq};
@@ -614,30 +615,41 @@ impl LogStore for JsonlStore {
             sync_dir(above)?;
         }
 
-        let lease = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join("lease"))?;
+        let mut open = OpenOptions::new();
+        open.read(true).write(true);
+        let path = dir.join("lease");
+        let (lease, new) = match open.clone().create_new(true).open(&path) {
+            Ok(lease) => (lease, true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (open.open(&path)?, false),
+            Err(e) => return Err(e.into()),
+        };
         match lease.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err(Error::Leased),
             Err(TryLockError::Error(e)) => return Err(e.into()),
         }
         let mut lease = Lease(lease);
-        let mut text = String::new();
-        lease.0.read_to_string(&mut text)?;
-        let last: u64 = match text.trim() {
-            "" => 0,
-            t => t
-                .parse()
-                .map_err(|_| Error::Corrupt(format!("lease token `{t}`")))?,
-        };
-        let fence = Fence(last + 1);
-        lease.0.set_len(0)?;
-        lease.0.seek(SeekFrom::Start(0))?;
-        lease.0.write_all(format!("{}\n", fence.0).as_bytes())?;
+        let mut text = Vec::new();
+        lease.0.read_to_end(&mut text)?;
+        let last = str::from_utf8(&text)
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok());
+        let fence = Fence(match last {
+            Some(last) => last
+                .checked_add(1)
+                .ok_or_else(|| Error::Corrupt(format!("lease token `{last}`")))?,
+            None if new => 1,
+            // Older versions emptied the file before they wrote it, and a
+            // crash could leave it so. What it had is lost, but no count gets
+            // to the time in nanoseconds: a lease takes longer than one.
+            None => SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_nanos() as u64,
+        });
+        stop("before the token");
+        write_token(&mut lease.0, last, fence.0)?;
+        stop("after the token");
         lease.0.sync_all()?;
 
         let writer = Arc::new(Mutex::new(recover(lease, dir, &log_dir)?));
@@ -717,6 +729,24 @@ impl LogStore for JsonlStore {
             _ => named,
         })
     }
+}
+
+/// Writes the token `next` over the one before it. A crash can leave the
+/// first bytes of the new one and the last of the old one. Where both have as
+/// many digits that is never less than the old one. So where `next` has one
+/// more, as 10 after 9, the old one gets a zero first: 9, 90, 10.
+fn write_token(lease: &mut File, last: Option<u64>, next: u64) -> io::Result<()> {
+    let next = format!("{next}\n");
+    let longer = last.map(|last| format!("{last}0\n"));
+    if let Some(longer) = longer.filter(|longer| longer.len() == next.len()) {
+        lease.rewind()?;
+        lease.write_all(longer.as_bytes())?;
+        stop("within the token");
+    }
+    lease.rewind()?;
+    lease.write_all(next.as_bytes())?;
+    // What could not be read may have been longer.
+    lease.set_len(next.len() as u64)
 }
 
 /// The lease of the conversation in `dir`, to delete it: not with `acquire`,
@@ -1167,6 +1197,103 @@ mod tests {
         one.release(&id, fence).unwrap();
         assert!(!two.held(&id).unwrap());
         two.acquire(&id).unwrap();
+    }
+
+    #[test]
+    fn a_crash_while_the_lease_is_taken_gives_no_token_twice() {
+        let conv = ConversationId("c".into());
+        if let Some(root) = stops::root() {
+            JsonlStore::new(root).acquire(&conv).unwrap();
+            return;
+        }
+        let test = "jsonl::tests::a_crash_while_the_lease_is_taken_gives_no_token_twice";
+        for at in ["before the token", "after the token"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = JsonlStore::new(dir.path());
+            let mut old = Fence(0);
+            // Past 9, where the number gets longer.
+            for _ in 0..12 {
+                let child = Child::stopped(test, dir.path(), at);
+                assert!(matches!(store.acquire(&conv), Err(Error::Leased)), "{at}");
+                child.goes_on();
+                Child::stopped(test, dir.path(), at).dies();
+                let new = store.acquire(&conv).unwrap();
+                assert!(new > old, "{at}: {new:?} after {old:?}");
+                // It lost no count, or it would go on from the time.
+                assert!(new.0 <= old.0 + 3, "{at}: {new:?} after {old:?}");
+                let stale = store.append(&conv, ev(0), old);
+                assert!(matches!(stale, Err(Error::StaleFence)), "{at}");
+                store.append(&conv, ev(0), new).unwrap();
+                store.release(&conv, new).unwrap();
+                old = new;
+            }
+        }
+        // One that gets longer is written in two steps.
+        let dir = tempfile::tempdir().unwrap();
+        let store = JsonlStore::new(dir.path());
+        store.acquire(&conv).unwrap();
+        drop(store);
+        for last in [9, 99, 999] {
+            let lease = dir.path().join("conversations/c/lease");
+            fs::write(lease, format!("{last}\n")).unwrap();
+            Child::stopped(test, dir.path(), "within the token").dies();
+            let store = JsonlStore::new(dir.path());
+            assert!(store.acquire(&conv).unwrap().0 > last);
+        }
+    }
+
+    #[test]
+    fn a_token_that_was_half_written_is_not_followed_by_a_lower_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, conv) = (JsonlStore::new(dir.path()), ConversationId("c".into()));
+        let lease = dir.path().join("conversations/c/lease");
+        let next = || {
+            let fence = store.acquire(&conv).unwrap();
+            store.release(&conv, fence).unwrap();
+            fence.0
+        };
+        // One more each time, also where the number gets longer.
+        for k in 1..=120 {
+            assert_eq!(next(), k);
+        }
+        for last in [
+            1, 8, 9, 10, 19, 89, 90, 99, 109, 199, 999, 1099, 9999, 129_999,
+        ] {
+            let old = format!("{last}\n").into_bytes();
+            fs::write(&lease, &old).unwrap();
+            assert!(next() > last);
+            let new = fs::read(&lease).unwrap();
+            // What the file has after each write of it.
+            let mut stages = vec![old];
+            if new.len() > stages[0].len() {
+                stages.push(format!("{last}0\n").into_bytes());
+            }
+            stages.push(new);
+            for pair in stages.windows(2) {
+                for cut in 0..=pair[1].len() {
+                    let mut torn = pair[1][..cut].to_vec();
+                    torn.extend(pair[0].iter().skip(cut));
+                    fs::write(&lease, &torn).unwrap();
+                    let after = next();
+                    assert!(after > last, "{after} after {last}, from {torn:?}");
+                }
+            }
+        }
+        // As an older version left it, or a power cut.
+        // The time in nanoseconds, and not in anything longer than a lease takes.
+        let mut last = 1_000_000_000_000_000_000;
+        let long = "x".repeat(99);
+        for lost in ["", "\n", "12\0\0", "x", &long] {
+            fs::write(&lease, lost).unwrap();
+            let after = next();
+            assert!(after > last, "{after} after {last}, from {lost:?}");
+            last = next();
+            assert_eq!(last, after + 1);
+        }
+
+        fs::write(&lease, format!("{}\n", u64::MAX)).unwrap();
+        let store = JsonlStore::new(dir.path());
+        assert!(matches!(store.acquire(&conv), Err(Error::Corrupt(_))));
     }
 
     #[test]
