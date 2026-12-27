@@ -5482,3 +5482,86 @@ fn a_conversation_that_asks_in_another_terminal_needs_you() {
     assert_eq!(screen.end().0, 0);
     server.join().unwrap();
 }
+
+/// Waits until the crate of `fixtures/slow` is being built for the agent
+/// in `home`, and returns the file that its build script writes on and on.
+fn beats(home: &Path) -> PathBuf {
+    fn below(dir: &Path) -> Option<PathBuf> {
+        let mut entries = fs::read_dir(dir).ok()?.flatten().map(|e| e.path());
+        entries.find_map(|path| match path.ends_with("out/beats") {
+            true => Some(path),
+            false => below(&path),
+        })
+    }
+    let start = Instant::now();
+    loop {
+        if let Some(beats) = below(&home.join(".eft/store/artifacts")) {
+            return beats;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "never built");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Checks that nothing writes `beats` any more. It is removed.
+fn still(beats: &Path) {
+    let size = || fs::metadata(beats).unwrap().len();
+    thread::sleep(Duration::from_millis(300));
+    let before = size();
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), before);
+    // The next build is another one.
+    fs::remove_file(beats).unwrap();
+}
+
+/// A new version of the agent is built while the box is there.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_build_ends_with_the_box_and_the_terminal_is_given_back() {
+    let h = home();
+    let (port, _, _) = serve(vec![]);
+    source(&h, port, 60_000);
+    let source = h.home.join(".eft/source");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let slow = repo.join("tests/fixtures/slow");
+    let copy = |from: &Path, to: &str| {
+        let to = source.join(to);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(from, to).unwrap();
+    };
+    for file in ["Cargo.toml", "Cargo.lock", "build.rs", "src/lib.rs"] {
+        copy(&slow.join(file), &format!("plugins/slow/{file}"));
+    }
+    copy(&repo.join("../../wit/agent.wit"), "wit/agent.wit");
+    let pin = "rust-toolchain.toml";
+    copy(&repo.join("../..").join(pin), pin);
+    let path = source.join("eft.toml");
+    let manifest = fs::read_to_string(&path).unwrap();
+    let slow = manifest.replace("tools = [", "tools = [\"slow\", ");
+    let commit = |manifest: &str| {
+        fs::write(&path, manifest).unwrap();
+        git(&source, &["add", "."]);
+        git(&source, &["commit", "-q", "-m", "next"]);
+    };
+    let own = PathBuf::from(std::env::var_os("HOME").unwrap());
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        commit(&format!("# {signal}\n{manifest}"));
+        let mut eft = boxed(&h, &[]);
+        for (name, dir) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+            eft.env(name, std::env::var_os(name).unwrap_or(own.join(dir).into()));
+        }
+        let mut s = Session::spawn(eft, Some((20, 100)), false);
+        s.shows("· idle");
+        commit(&slow);
+        s.send("Hello.\r");
+        let beats = beats(&h.home);
+        match signal {
+            libc::SIGINT => s.send("\x03"),
+            _ => s.signal(signal),
+        }
+        let (code, _) = s.end();
+        assert_eq!(code, if signal == libc::SIGINT { 3 } else { -1 });
+        given_back(&s);
+        still(&beats);
+    }
+}

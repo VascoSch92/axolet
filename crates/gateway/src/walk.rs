@@ -13,16 +13,18 @@
 //! at its end is not followed, but a directory above it that is replaced
 //! by a link between the check and the open is.
 
-use std::ffi::{OsStr, OsString};
-use std::fs::File;
+use std::ffi::{CString, OsStr, OsString};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use kernel::Grant;
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
+use rustix::io::Errno;
 
 use crate::ignore::Ignore;
 use crate::secret_names::may_hold_secret;
@@ -252,6 +254,150 @@ pub fn files_in(root: &Path, below: &[&str]) -> io::Result<Vec<(OsString, File)>
     Ok(files)
 }
 
+/// How many bytes of the disk the files below the directory at `root`
+/// take. A program may be writing there: what is gone counts nothing. An
+/// error if not all of it can be added up: `root` is gone, a directory
+/// can't be read or lies deeper than [`DEPTH_LIMIT`], or it is not done at
+/// `until`. A link counts as itself.
+pub(crate) fn size(root: &Path, until: Instant) -> io::Result<u64> {
+    let dir = rustix::fs::open(root, DIR, Mode::empty())?;
+    size_below(&dir, 0, until)
+}
+
+/// No error if what was to be opened is not there any more, or another
+/// file has its name.
+fn gone(e: Errno) -> io::Result<()> {
+    match e {
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => Ok(()),
+        e => Err(e.into()),
+    }
+}
+
+// The fields are of other types on macOS than on Linux.
+#[allow(clippy::unnecessary_cast)]
+fn size_below(dir: &OwnedFd, depth: usize, until: Instant) -> io::Result<u64> {
+    let mut size = 0;
+    for entry in Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if Instant::now() >= until {
+            return Err(io::Error::other("it takes too long"));
+        }
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let about = match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(about) => about,
+            Err(e) => {
+                gone(e)?;
+                continue;
+            }
+        };
+        let takes = about.st_blocks as u64 * 512;
+        if FileType::from_raw_mode(about.st_mode) != FileType::Directory {
+            // A file with two names is met twice.
+            size += takes / (about.st_nlink as u64).max(1);
+            continue;
+        }
+        size += takes;
+        if depth == DEPTH_LIMIT {
+            return Err(io::Error::other("its directories are too deep"));
+        }
+        match rustix::fs::openat(dir, name, DIR, Mode::empty()) {
+            Ok(inside) => size += size_below(&inside, depth + 1, until)?,
+            Err(e) => gone(e)?,
+        }
+    }
+    Ok(size)
+}
+
+/// How long [`remove`] tries.
+const REMOVING: Duration = Duration::from_secs(60);
+
+/// Removes the directory at `root` and all that is in it, also what a
+/// program left there that wants it to stay, or that still writes there: a
+/// directory with no rights gets them back first. Only `root` is taken by
+/// its path. What is below is taken by its name in an open directory, and
+/// no link is followed.
+///
+/// What a directory holds is moved up into `root` before the directory is
+/// removed. So a tree of any depth needs two open directories at a time,
+/// and no stack.
+pub fn remove(root: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(root)?.is_dir() {
+        return fs::remove_file(root);
+    }
+    usable(CWD, root.as_os_str())?;
+    let top = rustix::fs::open(root, DIR, Mode::empty())?;
+    let until = Instant::now() + REMOVING;
+    let in_time = || match Instant::now() < until {
+        true => Ok(()),
+        false => Err(io::Error::other("it takes too long")),
+    };
+    let mut moved = 0u64;
+    loop {
+        let all = entries(&top)?;
+        if all.is_empty() {
+            return fs::remove_dir(root);
+        }
+        let mut failed = None;
+        let mut done = false;
+        for (name, kind) in all {
+            if let Err(late) = in_time() {
+                return Err(failed.unwrap_or(late));
+            }
+            let mut take = || -> io::Result<()> {
+                if kind != EntryKind::Dir {
+                    return Ok(rustix::fs::unlinkat(&top, &name, AtFlags::empty())?);
+                }
+                usable(top.as_fd(), &name)?;
+                let dir = rustix::fs::openat(&top, &name, DIR, Mode::empty())?;
+                for (inside, kind) in entries(&dir)? {
+                    in_time()?;
+                    if kind != EntryKind::Dir {
+                        rustix::fs::unlinkat(&dir, &inside, AtFlags::empty())?;
+                        continue;
+                    }
+                    // To move a directory is to write in it.
+                    usable(dir.as_fd(), &inside)?;
+                    // A program may have taken the name, also for `dir`.
+                    loop {
+                        moved += 1;
+                        let to = format!(".eft-{moved}");
+                        match rustix::fs::renameat(&dir, &inside, &top, to) {
+                            Err(Errno::NOTEMPTY | Errno::EXIST) => in_time()?,
+                            moved => break moved?,
+                        }
+                    }
+                    done = true;
+                }
+                Ok(rustix::fs::unlinkat(&top, &name, AtFlags::REMOVEDIR)?)
+            };
+            match take() {
+                Ok(()) => done = true,
+                Err(e) => failed = Some(e),
+            }
+        }
+        // It may have changed meanwhile: then there is something to do.
+        if let (false, Some(e)) = (done, failed) {
+            return Err(e);
+        }
+    }
+}
+
+/// Gives the owner every right on the directory `name` in `dir`, and
+/// nobody else any. A link of that name is not followed.
+fn usable(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
+    let name = CString::new(name.as_bytes())?;
+    let (dir, link) = (dir.as_raw_fd(), libc::AT_SYMLINK_NOFOLLOW);
+    // By `libc`: `rustix` can't do it without following a link on Linux.
+    // SAFETY: the name ends with a NUL, and `dir` is open.
+    match unsafe { libc::fchmodat(dir, name.as_ptr(), 0o700, link) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 /// How much of a workspace is copied, in bytes and in files.
 const COPY_LIMIT: u64 = 256 << 20;
 const COPY_FILES: usize = 100_000;
@@ -364,4 +510,88 @@ fn shown(line: &[u8]) -> String {
     }
     text.truncate(end);
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::fs::RenameFlags;
+    use std::os::unix::fs::symlink;
+    use std::thread;
+
+    /// Whatever rights are left on it, and deeper than files can be open
+    /// at a time. What a link names stays as it is.
+    #[test]
+    fn a_directory_that_wants_to_stay_is_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, other) = (tmp.path().join("dir"), tmp.path().join("other"));
+        for d in [&dir, &other] {
+            fs::create_dir(d).unwrap();
+        }
+        fs::write(other.join("yours"), "yours").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::create_dir_all(dir.join("d/".repeat(300))).unwrap();
+        for (n, mode) in [0o000, 0o300, 0o500].into_iter().enumerate() {
+            for d in [dir.join(format!("{n}")), dir.join(format!("d/d/{n}"))] {
+                fs::create_dir_all(d.join("in")).unwrap();
+                fs::write(d.join("in/file"), "x").unwrap();
+                symlink(&other, d.join("link")).unwrap();
+                fs::set_permissions(d.join("in"), fs::Permissions::from_mode(mode)).unwrap();
+                fs::set_permissions(d, fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        symlink(&other, dir.join("link")).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+        remove(&dir).unwrap();
+        assert!(!dir.exists());
+        // A link in its place goes, and not what it names.
+        symlink(&other, &dir).unwrap();
+        remove(&dir).unwrap();
+        assert!(!dir.is_symlink());
+        fs::write(&dir, "").unwrap();
+        remove(&dir).unwrap();
+        // Nor do the names that `remove` itself gives keep it.
+        for n in 1..4 {
+            fs::create_dir_all(dir.join(format!(".eft-{n}/a/b"))).unwrap();
+        }
+        remove(&dir).unwrap();
+        assert!(!dir.exists());
+        let mode = fs::metadata(&other).unwrap().permissions().mode() & 0o777;
+        // Its own directory is removed only so.
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(mode, 0o500);
+        assert_eq!(fs::read(other.join("yours")).unwrap(), b"yours");
+    }
+
+    /// While a program puts a link in the place of a directory again and
+    /// again, nothing outside is changed.
+    #[test]
+    fn a_directory_that_changes_leads_nowhere_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, other) = (tmp.path().join("dir"), tmp.path().join("other"));
+        fs::create_dir_all(other.join("in")).unwrap();
+        fs::write(other.join("in/yours"), "yours").unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o755)).unwrap();
+        thread::scope(|s| {
+            let changes = s.spawn(|| {
+                let (d, link) = (dir.join("d"), dir.join("e"));
+                for _ in 0..2_000 {
+                    let _ = fs::create_dir_all(d.join("in"));
+                    let _ = symlink(&other, &link);
+                    for _ in 0..20 {
+                        let swap = RenameFlags::EXCHANGE;
+                        let _ = rustix::fs::renameat_with(CWD, &d, CWD, &link, swap);
+                    }
+                }
+            });
+            while !changes.is_finished() {
+                let _ = remove(&dir);
+            }
+        });
+        assert_eq!(
+            fs::metadata(&other).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(fs::read(other.join("in/yours")).unwrap(), b"yours");
+    }
 }

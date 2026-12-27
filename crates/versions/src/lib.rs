@@ -250,6 +250,9 @@ pub struct Versions {
     git_dir: PathBuf,
     /// The git that reads files, started when one is first read.
     objects: Mutex<Option<Objects>>,
+    /// What a build of a crate may take. Only a test sets another.
+    #[doc(hidden)]
+    pub bounds: gateway::bounds::Bounds,
 }
 
 impl Versions {
@@ -268,6 +271,7 @@ impl Versions {
             source,
             git_dir,
             objects: Mutex::new(None),
+            bounds: build::BOUNDS,
         })
     }
 

@@ -49,6 +49,7 @@
 #[path = "../../../plugins/policy-base/src/secret_names.rs"]
 mod secret_names;
 
+pub mod bounds;
 pub mod confine;
 #[cfg(unix)]
 mod container;
@@ -68,7 +69,7 @@ pub use fixture::Fixture;
 #[cfg(unix)]
 pub use provider::{File, Provider, Workspace, WorkspaceSpec};
 #[cfg(unix)]
-pub use walk::{files_in, left_in};
+pub use walk::{files_in, left_in, remove};
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
