@@ -103,9 +103,9 @@ that are held back. If not, all it says is `rejected`. What was measured is
 in the store, in gate/log. A candidate that is deferred waits for more
 conversations: submit it again.
 
-A candidate that changes a gated plugin lands only with your yes: `review`
-shows what it changes and asks you. With no answer in a week, it is
-rejected.
+A candidate that changes a tool or a gated plugin lands only with your yes:
+`review` shows what it changes and asks you. With no answer in a week, it
+is rejected.
 
 Exit codes:
   0  ok

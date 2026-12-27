@@ -182,7 +182,7 @@ proptest! {
 }
 
 #[test]
-fn a_change_to_a_gated_plugin_needs_your_review_whatever_the_candidate_says() {
+fn a_change_to_a_gated_plugin_or_a_tool_needs_your_review_whatever_the_candidate_says() {
     use PluginKind::*;
     let (gated, free) = (Some(Tier::Gated), Some(Tier::Free));
     for (kind, main, now, needs) in [
@@ -194,9 +194,11 @@ fn a_change_to_a_gated_plugin_needs_your_review_whatever_the_candidate_says() {
         (Projection, None, free, true),
         (Messages, gated, None, true),
         (ModelAdapter, None, gated, true),
-        // A kind that is never gated needs none.
-        (Tool, None, free, false),
-        (Tool, free, free, false),
+        // A tool is never gated, and needs it all the same.
+        (Tool, None, free, true),
+        (Tool, free, free, true),
+        (Tool, free, None, true),
+        // A policy needs none.
         (Policy, None, free, false),
     ] {
         assert_eq!(

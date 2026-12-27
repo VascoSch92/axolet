@@ -183,12 +183,12 @@ impl World {
         (cand.id, cand.dir.unwrap())
     }
 
-    /// A new candidate that binds the file tools in main's `eft.toml` as
-    /// it is now, which is all it changes.
-    fn binds_tools(&self) -> (CandId, Commit) {
+    /// A new candidate that adds [`NOTE`] to main's `eft.toml` as it is
+    /// now, which is all it changes. That needs no review.
+    fn notes(&self) -> (CandId, Commit) {
         let (id, dir) = self.candidate();
         let now = fs::read_to_string(dir.join("eft.toml")).unwrap();
-        let bound = now.replace("tools = []", "tools = [\"tool-fs\"]");
+        let bound = now.replace("tools = []", &format!("tools = []{NOTE}"));
         assert_ne!(bound, now);
         fs::write(dir.join("eft.toml"), bound).unwrap();
         (id, commit(&dir))
@@ -267,11 +267,14 @@ const BARE: &str = "[plugins]\nmessages = \"bare\"\npolicies = [\"p\"]\nmodels =
     [model]\nadapter = \"m\"\nname = \"x\"\nmax_tokens = 1\ncontext_tokens = 1000\n\n\
     [budget]\nmodel_calls = 1\n";
 
-/// An `eft.toml` that binds the default plugins of [`World::built`], and
-/// these tools.
-fn manifest(tools: &str) -> String {
+/// A comment under `[plugins]`: a change that needs no review.
+const NOTE: &str = " # none yet";
+
+/// An `eft.toml` that binds the default plugins of [`World::built`], but no
+/// tool, with this after them.
+fn manifest(note: &str) -> String {
     format!(
-        "[plugins]\nmessages = \"context-basic\"\ntools = [{tools}]\nmodels = [\"model-http\"]\n\n\
+        "[plugins]\nmessages = \"context-basic\"\ntools = []{note}\nmodels = [\"model-http\"]\n\n\
          [model]\nadapter = \"model-http\"\nname = \"m\"\nmax_tokens = 1\n\
          context_tokens = 1000\n\n[budget]\nmodel_calls = 1\n"
     )
@@ -914,7 +917,7 @@ fn the_candidate_that_main_moved_under_often_goes_first() {
 fn what_passes_lands_on_main_as_it_was_checked() {
     let w = World::built();
     let base = w.main();
-    let (id, tip) = w.binds_tools();
+    let (id, tip) = w.notes();
     let dir = w.found(&id).dir.unwrap();
     let passed = w.gate(&id).unwrap();
     assert_eq!(passed.commit(), &tip);
@@ -943,7 +946,7 @@ fn what_passes_lands_on_main_as_it_was_checked() {
     assert_eq!(git(&w.source, &["symbolic-ref", "HEAD"]), "refs/heads/main");
     assert_eq!(git(&w.source, &["status", "--porcelain"]), "");
     let bound = fs::read_to_string(w.source.join("eft.toml")).unwrap();
-    assert_eq!(bound, manifest("\"tool-fs\""));
+    assert_eq!(bound, manifest(NOTE));
     assert!(w.versions.candidates(&w.ledger).unwrap().is_empty() && !dir.exists());
     // It is accepted, at that commit, and the ledger keeps it.
     assert_eq!(w.states(&id), [&run[..], &[Accepted]].concat());
@@ -953,7 +956,7 @@ fn what_passes_lands_on_main_as_it_was_checked() {
         (Some(tip.clone()), Some(tip.clone()))
     );
     let plugins = w.versions.plugins(&tip, &w.host, &w.kept, &[]).unwrap();
-    assert_eq!(plugins.tools.len(), 1);
+    assert_eq!(plugins.tools.len(), 0);
 
     // The next one of the day is the second. A change that came after
     // it passed stays, with its candidate.
@@ -961,7 +964,7 @@ fn what_passes_lands_on_main_as_it_was_checked() {
     fs::write(dir.join("eft.toml"), manifest("")).unwrap();
     let second = commit(&dir);
     let passed = w.gate(&id).unwrap();
-    fs::write(dir.join("eft.toml"), manifest("\"tool-fs\"")).unwrap();
+    fs::write(dir.join("eft.toml"), manifest(NOTE)).unwrap();
     let later = commit(&dir);
     assert_eq!(
         w.versions.promote(passed, None, &w.ledger).unwrap(),
@@ -1002,7 +1005,7 @@ fn a_stop_ends_a_candidate_that_is_at_the_gate() {
     let w = World::built();
     let base = w.main();
     let run = [Draft, Submitted, Building, Mechanical, Validating, Gating];
-    let (id, _) = w.binds_tools();
+    let (id, _) = w.notes();
     let passed = w.gate(&id).unwrap();
     assert_eq!(w.states(&id), run);
     // Stopped there, it is cancelled, and what passed does not land.
@@ -1016,7 +1019,7 @@ fn a_stop_ends_a_candidate_that_is_at_the_gate() {
 
     // Submitted again while it is at the gate, it goes on from there. One
     // of the two submits lands it, and the other does nothing.
-    let (id, tip) = w.binds_tools();
+    let (id, tip) = w.notes();
     let first = w.gate(&id).unwrap();
     let second = w.gate(&id).unwrap();
     assert_eq!((w.main(), w.states(&id)), (base, run.to_vec()));
@@ -1038,7 +1041,7 @@ fn what_may_not_land_any_more_is_known_before_it_is_measured() {
     let asks = |passed: &versions::Passed| w.versions.may_land(passed, &w.ledger);
 
     // As it was left, it may land, and no line is written.
-    let (id, _) = w.binds_tools();
+    let (id, _) = w.notes();
     let passed = w.gate(&id).unwrap();
     asks(&passed).unwrap();
     assert_eq!(w.states(&id), run);
@@ -1050,7 +1053,7 @@ fn what_may_not_land_any_more_is_known_before_it_is_measured() {
     // `main` moved: superseded, and that counts for W5, however often it
     // is asked and also if it was deferred.
     for deferred in [false, true] {
-        let (id, _) = w.binds_tools();
+        let (id, _) = w.notes();
         let mut passed = w.gate(&id).unwrap();
         let mut states = run.to_vec();
         if deferred {
@@ -1070,7 +1073,7 @@ fn what_may_not_land_any_more_is_known_before_it_is_measured() {
 
     // It landed, and the eft that landed it was stopped before the ledger
     // had it: it is not superseded.
-    let (id, tip) = w.binds_tools();
+    let (id, tip) = w.notes();
     let passed = w.gate(&id).unwrap();
     git(&w.source, &["merge", "-q", "--ff-only", &tip.0]);
     let e = asks(&passed).unwrap_err();
@@ -1083,7 +1086,7 @@ fn what_may_not_land_any_more_is_known_before_it_is_measured() {
 fn one_that_is_left_at_the_gate_keeps_its_turn() {
     let w = World::built();
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), manifest("\"tool-fs\"")).unwrap();
+    fs::write(dir.join("eft.toml"), manifest(NOTE)).unwrap();
     commit(&dir);
     for calls in 2..1 + SUPERSEDED {
         w.you_commit(calls);
@@ -1093,7 +1096,7 @@ fn one_that_is_left_at_the_gate_keeps_its_turn() {
     // first once more. The other waits, which is known before anything is
     // spent on it, and stays where it is.
     w.you_commit(1 + SUPERSEDED);
-    let (other, _) = w.binds_tools();
+    let (other, _) = w.notes();
     let passed = w.gate(&other).unwrap();
     w.versions.may_land(&passed, &w.ledger).unwrap();
     assert_eq!(w.refused(&id), Rejected::Superseded);
@@ -1123,7 +1126,7 @@ fn a_candidate_that_landed_without_its_line_is_accepted_and_never_cancelled() {
     // the candidate, and the ledger has it at the gate.
     let left = || {
         let w = World::built();
-        let (id, tip) = w.binds_tools();
+        let (id, tip) = w.notes();
         w.gate(&id).unwrap();
         git(&w.source, &["merge", "-q", "--ff-only", &tip.0]);
         assert_eq!((w.main(), w.states(&id)), (tip.clone(), run.to_vec()));
@@ -1161,7 +1164,7 @@ fn a_candidate_that_landed_without_its_line_is_accepted_and_never_cancelled() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn nothing_lands_on_a_main_that_moved_since_the_gate() {
     let w = World::built();
-    let (id, _) = w.binds_tools();
+    let (id, _) = w.notes();
     let passed = w.gate(&id).unwrap();
     let yours = w.you_commit(2);
     let e = w.versions.promote(passed, None, &w.ledger).err().unwrap();
@@ -1181,7 +1184,7 @@ fn nothing_lands_on_a_main_that_moved_since_the_gate() {
     // One that passed does not land before the one the others wait for:
     // main moves under that one twice more.
     let dir = w.found(&id).dir.unwrap();
-    let (other, _) = w.binds_tools();
+    let (other, _) = w.notes();
     let passed = w.gate(&other).unwrap();
     let mut yours = yours;
     for calls in [3, 4] {
@@ -1218,7 +1221,7 @@ fn what_passes_can_start_a_loop() {
     let w = World::built();
     // Plugins that load, and that no loop starts with: one tool twice.
     let (id, dir) = w.candidate();
-    let twice = manifest("\"tool-fs\", \"tool-fs\"");
+    let twice = manifest("").replace("tools = []", "tools = [\"tool-fs\", \"tool-fs\"]");
     fs::write(dir.join("eft.toml"), twice).unwrap();
     commit(&dir);
     let refused = w.refused(&id);
@@ -1233,7 +1236,7 @@ fn what_passes_can_start_a_loop() {
 fn a_rollback_runs_an_earlier_commit_and_main_keeps_the_later_ones() {
     let w = World::built();
     let zero = w.main();
-    let (id, one) = w.binds_tools();
+    let (id, one) = w.notes();
     let first = w
         .versions
         .promote(w.gate(&id).unwrap(), None, &w.ledger)
@@ -1246,7 +1249,7 @@ fn a_rollback_runs_an_earlier_commit_and_main_keeps_the_later_ones() {
     assert_eq!(w.versions.head().unwrap(), one);
     assert_eq!(w.main(), two);
     let bound = fs::read_to_string(w.source.join("eft.toml")).unwrap();
-    assert_eq!(bound, manifest("\"tool-fs\""));
+    assert_eq!(bound, manifest(NOTE));
     assert_eq!(git(&w.source, &["status", "--porcelain"]), "");
     // Any commit that main has, by any name.
     assert_eq!(w.versions.rollback(&zero.0[..12]).unwrap(), zero);
@@ -1489,7 +1492,7 @@ fn only_an_accept_of_the_gate_of_training_lands_where_there_is_a_recipe() {
     fs::write(w.source.join("train.toml"), "").unwrap();
     let base = commit(&w.source);
     let run = [Draft, Submitted, Building, Mechanical, Validating, Gating];
-    let (id, tip) = w.binds_tools();
+    let (id, tip) = w.notes();
     let promote = |verdict: Option<Verdict>| {
         let passed = w.gate(&id).unwrap();
         assert_eq!(passed.main(), &w.main());
@@ -2141,14 +2144,14 @@ fn a_validator_of_yours_refuses_a_candidate_and_so_does_one_that_does_not_answer
         (&["yes", "no"][..], "validator `no`: no keys\\nhere"),
         (&["never", "yes"], "validator `never`: it did not answer"),
     ] {
-        let (id, _) = w.binds_tools();
+        let (id, _) = w.notes();
         let e = by(&id, names).unwrap_err().to_string();
         assert!(e.contains(why), "{e}");
         assert_eq!(w.states(&id), [&run[..], &[Rejected]].concat());
         assert!(w.found(&id).rejected.unwrap().starts_with(why));
     }
     // Passed by all, it is at the gate of training.
-    let (id, _) = w.binds_tools();
+    let (id, _) = w.notes();
     by(&id, &["yes"]).unwrap();
     assert_eq!(w.states(&id), [&run[..], &[Gating]].concat());
 
@@ -2281,6 +2284,27 @@ fn a_change_to_a_gated_plugin_lands_only_with_your_yes() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_change_to_a_tool_lands_only_with_your_yes() {
+    let w = World::built();
+    // Also with a change that needs no review.
+    let with = manifest(NOTE).replace("tools = []", "tools = [\"tool-fs\"]");
+    // It binds the tool, and the next one takes it out.
+    for (text, tools) in [(with, 1), (manifest(NOTE), 0)] {
+        let (id, dir) = w.candidate();
+        fs::write(dir.join("eft.toml"), text).unwrap();
+        let tip = commit(&dir);
+        w.to_review(&id);
+        assert_eq!(w.states(&id), TO_REVIEW);
+        let review = w.versions.review(&id, &w.ledger).unwrap();
+        w.versions.answer(review, true, &w.ledger).unwrap().unwrap();
+        assert_eq!(w.main(), tip);
+        let plugins = w.versions.plugins(&tip, &w.host, &w.kept, &[]).unwrap();
+        assert_eq!(plugins.tools.len(), tools);
+    }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn an_answer_for_a_candidate_that_is_not_asking_is_an_error() {
     let w = World::two_models();
     let not = |id: &CandId, state: &str| {
@@ -2292,7 +2316,7 @@ fn an_answer_for_a_candidate_that_is_not_asking_is_an_error() {
         );
         assert_eq!(w.states(id), lines);
     };
-    let (id, _) = w.binds_tools();
+    let (id, _) = w.notes();
     not(&id, "draft");
     w.gate(&id).unwrap();
     not(&id, "gating");
@@ -2338,9 +2362,9 @@ fn an_answer_for_a_candidate_that_is_not_asking_is_an_error() {
 fn a_review_that_nobody_answers_ends_as_rejected() {
     let w = World::two_models();
     let main = w.main();
-    let gating = |tools: &str| {
+    let gating = |note: &str| {
         let (id, dir) = w.candidate();
-        fs::write(dir.join("eft.toml"), manifest(tools)).unwrap();
+        fs::write(dir.join("eft.toml"), manifest(note)).unwrap();
         git(
             &dir,
             &["commit", "-q", "--allow-empty", "-a", "-m", "change"],
@@ -2360,7 +2384,7 @@ fn a_review_that_nobody_answers_ends_as_rejected() {
     assert!(e.contains("it is rejected"), "{e}");
 
     // The answer came too late: a yes lands nothing.
-    let (id, tip) = gating("\"tool-fs\"");
+    let (id, tip) = gating(NOTE);
     w.asks_until(&id, &tip, in_ms(1_500));
     let late = [(); 2].map(|()| w.versions.review(&id, &w.ledger).unwrap());
     std::thread::sleep(std::time::Duration::from_millis(1_600));
@@ -2408,7 +2432,7 @@ fn a_review_that_ended_holds_no_other_candidate_up() {
     }
     git(&dir, &["rebase", "-q", "main"]);
     w.to_review(&first);
-    let (other, _) = w.binds_tools();
+    let (other, _) = w.notes();
     assert_eq!(w.refused(&other), Rejected::Waits(first.clone()));
     let review = w.versions.review(&first, &w.ledger).unwrap();
     w.versions.answer(review, false, &w.ledger).unwrap();

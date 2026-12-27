@@ -203,13 +203,13 @@ impl Versions {
     }
 
     /// Whether what `tip` changes of the plugins of `base` needs your
-    /// review: it changes a plugin of the gated tier, by its crate or by the
-    /// slots that bind it. A plugin whose `plugin.toml` is not valid needs
-    /// it too.
+    /// review: it changes a plugin of the gated tier or a tool, by its crate
+    /// or by the slots that bind it. A plugin whose `plugin.toml` is not
+    /// valid needs it too.
     pub(crate) fn needs_review(&self, base: &Commit, tip: &Commit) -> Result<bool, Error> {
         let (old, new) = (self.manifest(base)?.plugins, self.manifest(tip)?.plugins);
         let (was, now) = (old.bound(), new.bound());
-        let gated = |name: &str| -> Result<bool, Error> {
+        let needs = |name: &str| -> Result<bool, Error> {
             let (Ok(main), Ok(own)) = (self.is(base, &was, name)?, self.is(tip, &now, name)?)
             else {
                 return Ok(true);
@@ -223,11 +223,11 @@ impl Versions {
                 .any(|(kind, _)| reviewed(*kind, of(&main.kinds, *kind), of(&own.kinds, *kind))))
         };
         for name in self.crates_changed(base, tip)? {
-            if gated(&name)? {
+            if needs(&name)? {
                 return Ok(true);
             }
         }
-        // The order of a slot counts, so the gated plugins of each are
+        // The order of a slot counts, so those of each that need it are
         // compared as a list.
         for slot in ["messages", "context", "policies", "tools", "models"] {
             let mut lists = [names(&was, slot), names(&now, slot)];
@@ -237,7 +237,7 @@ impl Versions {
             for list in &mut lists {
                 let mut of = Vec::new();
                 for name in std::mem::take(list) {
-                    if gated(name)? {
+                    if needs(name)? {
                         of.push(name);
                     }
                 }
@@ -415,11 +415,11 @@ mod tests {
     }
 
     const MAIN: &str = "[plugins]\nmessages = \"m\"\ncontext = [\"a\", \"free\", \"b\"]\n\
-        policies = [\"p\"]\ntools = [\"t\"]\nmodels = [\"x\"]\n\n[model]\nadapter = \"x\"\n\
+        policies = [\"p\"]\ntools = [\"t\", \"s\"]\nmodels = [\"x\"]\n\n[model]\nadapter = \"x\"\n\
         name = \"n\"\nmax_tokens = 1\ncontext_tokens = 1\n\n[budget]\nmodel_calls = 1\n";
 
     #[test]
-    fn what_changes_a_gated_plugin_needs_your_review_and_nothing_else_does() {
+    fn what_changes_a_gated_plugin_or_a_tool_needs_your_review_and_nothing_else_does() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let init = Command::new("git").arg("init").arg("-q").arg(dir).output();
@@ -432,6 +432,7 @@ mod tests {
             ("free", Some(("projection", "free"))),
             ("b", None),
             ("t", Some(("tool", "free"))),
+            ("s", None),
         ] {
             krate(dir, name, says, "1");
         }
@@ -442,14 +443,32 @@ mod tests {
             assert_ne!(text, MAIN);
             fs::write(dir.join("eft.toml"), text).unwrap();
         };
+        let tools = |list: &str| {
+            let text = MAIN.replace("[\"t\", \"s\"]", list);
+            assert_ne!(text, MAIN);
+            fs::write(dir.join("eft.toml"), text).unwrap();
+        };
         type Change<'a> = &'a dyn Fn();
-        let cases: [(&str, bool, Change); 13] = [
+        let cases: [(&str, bool, Change); 18] = [
             ("nothing", false, &|| {}),
-            ("a tool", false, &|| krate(dir, "t", None, "2")),
-            ("a new tool", false, &|| {
+            ("a tool", true, &|| krate(dir, "t", None, "2")),
+            ("a new tool", true, &|| {
                 krate(dir, "u", Some(("tool", "free")), "1");
-                let two = MAIN.replace("[\"t\"]", "[\"u\", \"t\"]");
-                fs::write(dir.join("eft.toml"), two).unwrap();
+                tools("[\"t\", \"s\", \"u\"]");
+            }),
+            ("a tool that is bound no more", true, &|| tools("[\"s\"]")),
+            ("a tool that is gone", true, &|| {
+                fs::remove_dir_all(dir.join("plugins/t")).unwrap();
+                tools("[\"s\"]");
+            }),
+            // The model is told of them in this order.
+            ("the order of the tools", true, &|| tools("[\"s\", \"t\"]")),
+            ("a tool that calls itself another kind", true, &|| {
+                krate(dir, "t", Some(("policy", "free")), "1")
+            }),
+            ("a tool and a free projection", true, &|| {
+                krate(dir, "free", None, "2");
+                krate(dir, "t", None, "2");
             }),
             ("a new policy", false, &|| {
                 krate(dir, "q", Some(("policy", "free")), "1");
