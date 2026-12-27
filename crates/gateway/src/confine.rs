@@ -197,18 +197,26 @@ mod seatbelt {
             allow(rules, "network-outbound", "literal", &[NAMES]);
             rules.extend(b"(allow network-outbound (remote tcp \"*:*\"))\n");
         }
-        // A file could be marked as one that can't be removed.
+        // eft adds up what is in these directories: they stay where they are.
+        rule(rules, "deny file-write-unlink", "literal", reach.write);
+        // A file could be marked as one that can't be removed. One that is
+        // made with an access list, as `mkfifox_np` does, is not refused.
         rules.extend(b"(deny file-write-flags file-write-acl)\n");
         OsString::from_vec(std::mem::take(rules))
     }
 
     /// Adds one rule: `what` is allowed on each of `paths`, taken as `how`.
     fn allow<P: AsRef<Path>>(rules: &mut Vec<u8>, what: &str, how: &str, paths: &[P]) {
-        // A rule that names no path would allow it on every path.
+        rule(rules, &format!("allow {what}"), how, paths);
+    }
+
+    /// Adds one rule: `what`, on each of `paths`, taken as `how`.
+    fn rule<P: AsRef<Path>>(rules: &mut Vec<u8>, what: &str, how: &str, paths: &[P]) {
+        // A rule that names no path would be one for every path.
         if paths.is_empty() {
             return;
         }
-        rules.extend(format!("(allow {what}").bytes());
+        rules.extend(format!("({what}").bytes());
         for path in paths {
             rules.extend(format!(" ({how} \"").bytes());
             // A path may hold what would end it.
@@ -968,6 +976,36 @@ mod tests {
             assert!(said(&out).contains("Operation not permitted"), "{set}");
         }
         let out = sh(WAYS[0], &reach, "cp -p f g && chmod 700 g");
+        assert!(out.status.success(), "{}", said(&out));
+    }
+
+    /// What is added up is what was given to it, and not another.
+    #[test]
+    fn the_directory_it_writes_in_stays() {
+        each(keeps_its_directory);
+    }
+
+    fn keeps_its_directory(way: Way) {
+        let (_tmp, dir) = dirs();
+        let own = dir.join("own");
+        let reach = Reach {
+            read: &[],
+            write: &[&own],
+            network: false,
+        };
+        fs::create_dir(own.join("below")).unwrap();
+        for away in ["rmdir \"$PWD\"", "mv \"$PWD\" \"$PWD.2\""] {
+            let script = format!("rm -rf below; {away}");
+            let out = sh(way, &reach, &script);
+            assert!(!out.status.success(), "{away}");
+            assert!(own.is_dir() && !own.join("below").exists(), "{away}");
+        }
+        // Below it all goes on.
+        let out = sh(
+            way,
+            &reach,
+            "mkdir d && echo > d/f && mv d e && rm e/f && rmdir e",
+        );
         assert!(out.status.success(), "{}", said(&out));
     }
 

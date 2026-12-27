@@ -68,7 +68,7 @@ pub const BOUNDS: Bounds = Bounds {
 };
 
 /// No build takes this long: a directory this old is of a build that was
-/// stopped.
+/// stopped. So is one that is dated as far ahead, by its build.
 const STOPPED: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The files of a directory: the path of each in it, and its bytes.
@@ -279,8 +279,8 @@ fn compile(
     component(&cargo(&root, &root.join(&r.path), bounds)?)
 }
 
-/// The directory of a build, which is removed with this: whatever rights
-/// the build left on what is in it.
+/// The directory of a build, which is removed with this: whatever mode the
+/// build left on what is in it.
 struct Removed(PathBuf);
 
 impl Drop for Removed {
@@ -304,12 +304,9 @@ fn keep(kept: &Path, file: &Path, component: &[u8]) -> Result<(), String> {
 /// Removes from `kept` the directories of builds that were stopped.
 fn sweep(kept: &Path) {
     let stopped = |dir: &fs::DirEntry| {
-        let age = dir
-            .metadata()
-            .and_then(|m| m.modified())
-            .map(|t| t.elapsed());
-        dir.file_name().to_string_lossy().starts_with(BUILD)
-            && matches!(age, Ok(Ok(age)) if age > STOPPED)
+        let dated = dir.metadata().and_then(|m| m.modified());
+        let off = dated.map(|t| t.elapsed().unwrap_or_else(|ahead| ahead.duration()));
+        dir.file_name().to_string_lossy().starts_with(BUILD) && off.is_ok_and(|off| off > STOPPED)
     };
     for dir in fs::read_dir(kept).into_iter().flatten().flatten() {
         if stopped(&dir) {

@@ -1186,6 +1186,10 @@ fn a_crate_is_built_where_its_components_are_kept() {
     for (name, at) in [
         (".build-old", days(2)),
         (".build-new", days(0)),
+        (
+            ".build-ahead",
+            SystemTime::now() + Duration::from_secs(2 * 24 * 60 * 60),
+        ),
         ("old", days(2)),
     ] {
         let dir = kept.join(name);

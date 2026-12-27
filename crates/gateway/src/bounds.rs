@@ -5,7 +5,8 @@
 //! and does nothing but wait for eft: when eft is gone, however it ended,
 //! the shell ends the group. So Ctrl-C, which no longer reaches the
 //! program itself, still ends it. Not Ctrl-Z: it stops eft and its looks,
-//! and the program goes on. eft does not wait for the shell before
+//! and the program goes on. If that comes in the middle of a sum and lasts,
+//! the sum took too long, and the program is stopped once eft goes on. eft does not wait for the shell before
 //! it has ended the group: until then no other group can get its number.
 //!
 //! On Linux a program that [`crate::confine`] holds can't leave the group.
@@ -101,11 +102,19 @@ mod unix {
                 let most = time(bounds.time);
                 break Err(format!("{what} ran longer than {most} and was stopped"));
             }
-            if free(dir).is_some_and(|free| free < bounds.free) {
-                let least = bytes(bounds.free);
-                break Err(format!(
-                    "there is less than {least} free on the disk, so {what} was stopped"
-                ));
+            match free(dir) {
+                Ok(free) if free < bounds.free => {
+                    let least = bytes(bounds.free);
+                    break Err(format!(
+                        "there is less than {least} free on the disk, so {what} was stopped"
+                    ));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    break Err(format!(
+                        "what is free on the disk can't be told ({e}), so {what} was stopped"
+                    ));
+                }
             }
             if adds.is_finished() && Instant::now() >= look {
                 if let Err(why) = small(adds.join(), what, bounds) {
@@ -223,9 +232,9 @@ mod unix {
     }
 
     /// How many bytes are free on the disk that `dir` is on.
-    fn free(dir: &Path) -> Option<u64> {
-        let disk = rustix::fs::statvfs(dir).ok()?;
-        Some(disk.f_bavail.saturating_mul(disk.f_frsize))
+    fn free(dir: &Path) -> Io<u64> {
+        let disk = rustix::fs::statvfs(dir)?;
+        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
     }
 
     fn time(time: Duration) -> String {
@@ -342,6 +351,24 @@ mod tests {
             assert!(e.contains("can't be added up") && e.contains(why), "{e}");
             crate::remove(&dir).unwrap();
             assert!(!dir.exists());
+        }
+    }
+
+    /// Nor can what is no more where it was.
+    #[test]
+    fn what_takes_its_directory_away_is_stopped() {
+        for (away, ends) in [("mv dir gone; sleep 100", false), ("mv dir gone", true)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("dir");
+            std::fs::create_dir(&dir).unwrap();
+            let mut sh = Command::new("/bin/sh");
+            sh.args(["-c", away]).current_dir(tmp.path());
+            let start = Instant::now();
+            let e = run(sh, "the test", &dir, &BOUNDS).unwrap_err();
+            assert!(start.elapsed() < Duration::from_secs(60));
+            // Of one that ended at once, the sum may say it first.
+            let free = e.contains("what is free on the disk can't be told");
+            assert!(free || ends && e.contains("can't be added up"), "{e}");
         }
     }
 
@@ -491,7 +518,7 @@ mod tests {
     }
 
     /// A link is not followed, a file with two names counts once, and what
-    /// goes while it is counted is no error.
+    /// goes while it is counted is no error. The directory itself is one.
     #[test]
     fn the_size_is_of_what_is_there() {
         let tmp = tempfile::tempdir().unwrap();
@@ -508,7 +535,7 @@ mod tests {
         std::fs::hard_link(dir.join("a/b/one"), dir.join("two")).unwrap();
         let size = crate::walk::size(&dir, soon()).unwrap() - empty;
         assert!((900_000..1_200_000).contains(&size), "{size}");
-        assert_eq!(crate::walk::size(&dir.join("gone"), soon()).unwrap(), 0);
+        assert!(crate::walk::size(&dir.join("gone"), soon()).is_err());
         std::thread::scope(|s| {
             let changes = s.spawn(|| {
                 for _ in 0..300 {

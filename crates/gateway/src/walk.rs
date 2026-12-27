@@ -256,14 +256,12 @@ pub fn files_in(root: &Path, below: &[&str]) -> io::Result<Vec<(OsString, File)>
 
 /// How many bytes of the disk the files below the directory at `root`
 /// take. A program may be writing there: what is gone counts nothing. An
-/// error if not all of it can be added up: a directory can't be read or
-/// lies deeper than [`DEPTH_LIMIT`], or it is not done at `until`. A link
-/// counts as itself.
+/// error if not all of it can be added up: `root` is gone, a directory
+/// can't be read or lies deeper than [`DEPTH_LIMIT`], or it is not done at
+/// `until`. A link counts as itself.
 pub(crate) fn size(root: &Path, until: Instant) -> io::Result<u64> {
-    match rustix::fs::open(root, DIR, Mode::empty()) {
-        Ok(dir) => size_below(&dir, 0, until),
-        Err(e) => gone(e).map(|()| 0),
-    }
+    let dir = rustix::fs::open(root, DIR, Mode::empty())?;
+    size_below(&dir, 0, until)
 }
 
 /// No error if what was to be opened is not there any more, or another
@@ -326,12 +324,16 @@ const REMOVING: Duration = Duration::from_secs(60);
 /// removed. So a tree of any depth needs two open directories at a time,
 /// and no stack.
 pub fn remove(root: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(root)?.is_symlink() {
+    if !fs::symlink_metadata(root)?.is_dir() {
         return fs::remove_file(root);
     }
     usable(CWD, root.as_os_str())?;
     let top = rustix::fs::open(root, DIR, Mode::empty())?;
     let until = Instant::now() + REMOVING;
+    let in_time = || match Instant::now() < until {
+        true => Ok(()),
+        false => Err(io::Error::other("it takes too long")),
+    };
     let mut moved = 0u64;
     loop {
         let all = entries(&top)?;
@@ -341,8 +343,8 @@ pub fn remove(root: &Path) -> io::Result<()> {
         let mut failed = None;
         let mut done = false;
         for (name, kind) in all {
-            if Instant::now() >= until {
-                return Err(failed.unwrap_or_else(|| io::Error::other("it takes too long")));
+            if let Err(late) = in_time() {
+                return Err(failed.unwrap_or(late));
             }
             let mut take = || -> io::Result<()> {
                 if kind != EntryKind::Dir {
@@ -351,14 +353,22 @@ pub fn remove(root: &Path) -> io::Result<()> {
                 usable(top.as_fd(), &name)?;
                 let dir = rustix::fs::openat(&top, &name, DIR, Mode::empty())?;
                 for (inside, kind) in entries(&dir)? {
+                    in_time()?;
                     if kind != EntryKind::Dir {
                         rustix::fs::unlinkat(&dir, &inside, AtFlags::empty())?;
                         continue;
                     }
                     // To move a directory is to write in it.
                     usable(dir.as_fd(), &inside)?;
-                    moved += 1;
-                    rustix::fs::renameat(&dir, &inside, &top, format!(".eft-{moved}"))?;
+                    // A program may have taken the name, also for `dir`.
+                    loop {
+                        moved += 1;
+                        let to = format!(".eft-{moved}");
+                        match rustix::fs::renameat(&dir, &inside, &top, to) {
+                            Err(Errno::NOTEMPTY | Errno::EXIST) => in_time()?,
+                            moved => break moved?,
+                        }
+                    }
                     done = true;
                 }
                 Ok(rustix::fs::unlinkat(&top, &name, AtFlags::REMOVEDIR)?)
@@ -538,10 +548,18 @@ mod tests {
         symlink(&other, &dir).unwrap();
         remove(&dir).unwrap();
         assert!(!dir.is_symlink());
-        assert_eq!(
-            fs::metadata(&other).unwrap().permissions().mode() & 0o777,
-            0o500
-        );
+        fs::write(&dir, "").unwrap();
+        remove(&dir).unwrap();
+        // Nor do the names that `remove` itself gives keep it.
+        for n in 1..4 {
+            fs::create_dir_all(dir.join(format!(".eft-{n}/a/b"))).unwrap();
+        }
+        remove(&dir).unwrap();
+        assert!(!dir.exists());
+        let mode = fs::metadata(&other).unwrap().permissions().mode() & 0o777;
+        // Its own directory is removed only so.
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(mode, 0o500);
         assert_eq!(fs::read(other.join("yours")).unwrap(), b"yours");
     }
 
