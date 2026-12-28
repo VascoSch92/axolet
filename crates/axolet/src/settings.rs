@@ -8,7 +8,7 @@
 //! of your MCP servers are in `axolet.toml` too. Your secrets are there by
 //! their names. A value is never shown, nor is it in a
 //! commit: it goes from what you type to `secrets.toml`, with what you say
-//! that it is for.
+//! that it is for. The last window has no settings, but how much you did.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -29,6 +29,7 @@ use versions::{KeyEntry, Manifest, McpServer, SKILLS, Setting, Versions, check_s
 use crate::rename::{Named, Rename};
 use crate::run_cli::allowed;
 use crate::skill::Reading;
+use crate::stats::{self, Stats};
 use crate::text::clean_line;
 
 /// The room for the names, before the values.
@@ -49,15 +50,18 @@ enum Window {
     Skills,
     Servers,
     Secrets,
+    /// How much you did: nothing in it is a setting.
+    Stats,
 }
 
-const WINDOWS: [(Window, &str); 6] = [
+const WINDOWS: [(Window, &str); 7] = [
     (Window::Model, "Model"),
     (Window::Limits, "Limits"),
     (Window::Permissions, "Permissions"),
     (Window::Skills, "Skills"),
     (Window::Servers, "MCP servers"),
     (Window::Secrets, "Secrets"),
+    (Window::Stats, "Stats"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +280,8 @@ pub struct Settings {
     keys: Vec<(String, String)>,
     /// The file they are in.
     secrets: PathBuf,
+    /// How much you did.
+    pub stats: Stats,
     /// The last one was saved just now.
     pub saved: bool,
     /// Where the rows are, as last drawn: each with its place in `rows`, or
@@ -334,6 +340,7 @@ impl Settings {
             servers: m.mcp.clone(),
             keys,
             secrets,
+            stats: Stats::default(),
             saved: false,
             drawn: Vec::new(),
         }
@@ -364,7 +371,12 @@ impl Settings {
         }
     }
 
-    /// The rows of a window. None is empty.
+    /// Whether the window of the stats is open.
+    fn counts(&self) -> bool {
+        self.open && WINDOWS[self.window].0 == Window::Stats
+    }
+
+    /// The rows of a window. Only that of the stats has none.
     fn within(&self, window: Window) -> Range<usize> {
         let is = |row: &(What, String)| row.0.window() == window;
         let start = self.rows.iter().position(is).unwrap_or(0);
@@ -433,6 +445,7 @@ impl Settings {
             Doing::Deleting => &[("y", "delete"), ("esc", "keep")],
             Doing::Reading(_) => &[("↑↓", "scroll"), ("esc", "back")],
             Doing::Rows if !self.open => &[("↑↓", "choose"), ("enter", "open"), ("esc", "back")],
+            Doing::Rows if self.counts() => &[("esc", "back")],
             Doing::Rows => match self.on() {
                 What::Skill => &[("↑↓", "choose"), ("enter", "read"), ("esc", "back")],
                 What::Secret => &[
@@ -525,6 +538,13 @@ impl Settings {
 
     /// A key to the rows of a window.
     fn row_key(&mut self, key: &Key) -> Pressed {
+        if self.counts() {
+            match key {
+                Key::Escape | Key::Backspace | Key::Left => self.open = false,
+                _ => return Pressed::Other,
+            }
+            return Pressed::Here;
+        }
         let rows = self.shown();
         match key {
             Key::Up => self.chosen = self.chosen.saturating_sub(1).max(rows.start),
@@ -780,8 +800,12 @@ impl Settings {
     }
 
     /// How many rows it needs: those of the largest window, so that opening
-    /// one moves nothing. The skills are known only then, and scroll.
+    /// one moves nothing. The skills are known only then, and scroll. The stats
+    /// need more, and have it once they are open.
     pub fn height(&self) -> u16 {
+        if self.counts() {
+            return stats::HEIGHT;
+        }
         let each = WINDOWS.map(|(window, _)| match window {
             Window::Skills => 1,
             _ => self.within(window).len(),
@@ -801,6 +825,9 @@ impl Settings {
         self.drawn.clear();
         if let Doing::Reading(skill) = &mut self.doing {
             return skill.draw(area, buffer);
+        }
+        if self.counts() {
+            return self.stats.draw(area, buffer);
         }
         let rows = self.shown();
         let chosen = if self.open { self.chosen } else { self.window };
@@ -880,6 +907,7 @@ impl Settings {
                 said
             }
             Window::Secrets => names(What::Secret),
+            Window::Stats => self.stats.sum(),
         }
     }
 
@@ -1129,7 +1157,7 @@ pub(crate) mod tests {
     fn a_new_secret_has_a_name_and_then_a_value_that_is_not_shown() {
         let nowhere = Path::new("/nonexistent");
         let mut s = settings(&["openai"]);
-        for key in [Key::End, Key::Enter, Key::End, Key::Enter] {
+        for key in [Key::End, Key::Up, Key::Enter, Key::End, Key::Enter] {
             s.key(&key, nowhere).unwrap();
         }
         let typed = |s: &mut Settings, text: &str| {
@@ -1157,7 +1185,7 @@ pub(crate) mod tests {
     fn a_new_server_has_a_name_a_safe_url_and_a_key_that_is_not_shown() {
         let nowhere = Path::new("/nonexistent");
         let mut s = settings(&["openai"]);
-        for key in [Key::End, Key::Up, Key::Enter, Key::End, Key::Enter] {
+        for key in [Key::End, Key::Up, Key::Up, Key::Enter, Key::End, Key::Enter] {
             s.key(&key, nowhere).unwrap();
         }
         let typed = |s: &mut Settings, text: &str| {
@@ -1239,8 +1267,26 @@ pub(crate) mod tests {
         // The windows after it have their rows still.
         s.key(&Key::Escape, nowhere).unwrap();
         s.key(&Key::End, nowhere).unwrap();
+        s.key(&Key::Up, nowhere).unwrap();
         s.key(&Key::Enter, nowhere).unwrap();
         assert_eq!(s.on(), What::Secret);
+    }
+
+    #[test]
+    fn nothing_changes_in_the_stats_and_escape_leaves_them() {
+        let nowhere = Path::new("/nonexistent");
+        let mut s = settings(&["openai"]);
+        for back in [Key::Escape, Key::Left] {
+            s.key(&Key::End, nowhere).unwrap();
+            s.key(&Key::Enter, nowhere).unwrap();
+            assert_eq!(s.window(), Some("Stats"));
+            for key in [Key::Enter, Key::Down, Key::Char('D'), Key::Char('e')] {
+                assert_eq!(s.key(&key, nowhere), Ok(Pressed::Other));
+                assert!(matches!(s.doing, Doing::Rows));
+            }
+            assert_eq!(s.key(&back, nowhere), Ok(Pressed::Here));
+            assert!(!s.open && s.window == WINDOWS.len() - 1);
+        }
     }
 
     #[test]

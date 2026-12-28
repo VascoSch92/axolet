@@ -610,6 +610,7 @@ mod tests {
             calls: 0,
             tokens: 0,
             did: Default::default(),
+            days: Default::default(),
             live: false,
             size: 0,
         };

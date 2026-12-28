@@ -969,6 +969,7 @@ mod tests {
                 calls: 5,
                 tokens: 360,
                 did: Default::default(),
+                days: Default::default(),
                 live: false,
                 size: 0,
             };

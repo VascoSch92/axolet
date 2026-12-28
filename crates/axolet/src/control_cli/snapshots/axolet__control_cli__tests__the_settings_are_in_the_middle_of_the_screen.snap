@@ -11,8 +11,8 @@ expression: "all.join(\"\\n\")"
               │  Skills            off                                               │              ┊
               │  MCP servers       docs                                              │              ┊
               │  Secrets           openai                                            │              ┊
+              │  Stats             0 tokens · 0 days worked                          │              ┊
               ╰──────────────────────────────────────────────────────────────────────╯              ┊
-                                                                                                    ┊
                                  ↑↓ choose   enter open   esc back                                  ┊
 0 #d65480+1|a
 0 #db698e+1|x
@@ -44,7 +44,11 @@ expression: "all.join(\"\\n\")"
 8 you|│
 8 dim|Secrets
 8 you|│
-9 you|╰──────────────────────────────────────────────────────────────────────╯
+9 you|│
+9 dim|Stats
+9 dim| · 0 days worked
+9 you|│
+10 you|╰──────────────────────────────────────────────────────────────────────╯
 11 1|↑↓
 11 dim| choose
 11 1|enter
@@ -60,9 +64,9 @@ expression: "all.join(\"\\n\")"
     │  Permissions       ask · before each call a policy asks about        │    ┊
     │  Skills            off                                               │    ┊
     │  MCP servers       docs · a key is not set                           │    ┊
-    │▌ Secrets           none                                              │    ┊
+    │  Secrets           none                                              │    ┊
+    │▌ Stats             0 tokens · 0 days worked                          │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                        ↑↓ choose   enter open   esc back                        ┊
 
      axolet › Settings › Model                                                  ┊
@@ -74,8 +78,8 @@ expression: "all.join(\"\\n\")"
     │  Longest reply     16,000 tokens                                     │    ┊
     │  Context           64,000 tokens                                     │    ┊
     │                                                                      │    ┊
+    │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                       ↑↓ choose   enter change   esc back                       ┊
 
      axolet › Settings › Limits                                                 ┊
@@ -87,8 +91,8 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     │                                                                      │    ┊
     │                                                                      │    ┊
+    │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                       ↑↓ choose   enter change   esc back                       ┊
 
      axolet › Settings › Model                                                  ┊
@@ -100,8 +104,8 @@ expression: "all.join(\"\\n\")"
     │▌ Longest reply     9                                                 │    ┊
     │  Context           64,000 tokens                                     │    ┊
     │                                                                      │    ┊
+    │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                             enter save   esc cancel                             ┊
 
  axolet › Settings › Model                        ┊
@@ -120,8 +124,8 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     │                                                                      │    ┊
     │                                                                      │    ┊
+    │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                       ←→ choose   enter save   esc cancel                       ┊
 
      axolet › Settings › Skills                                                 ┊
@@ -133,13 +137,14 @@ expression: "all.join(\"\\n\")"
     │  skill-3           Use it for the task 3                             │    ┊
     │                                                                      │    ┊
     │                                                                      │    ┊
+    │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                       ←→ choose   enter save   esc cancel                       ┊
 
      axolet › Settings › Skills                                                 ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
+    │  skill-3           Use it for the task 3                             │    ┊
     │  skill-4           Use it for the task 4                             │    ┊
     │  skill-5           Use it for the task 5                             │    ┊
     │  skill-6           Use it for the task 6                             │    ┊
@@ -147,7 +152,6 @@ expression: "all.join(\"\\n\")"
     │  skill-8           Use it for the task 8                             │    ┊
     │▌ skill-9           Use it for the task 9                             │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                        ↑↓ choose   enter read   esc back                        ┊
 
      axolet › Settings                                                          ┊
@@ -159,8 +163,8 @@ expression: "all.join(\"\\n\")"
     │▌ Skills            off · 8 found                                     │    ┊
     │  MCP servers       docs · a key is not set                           │    ┊
     │  Secrets           none                                              │    ┊
+    │  Stats             0 tokens · 0 days worked                          │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                                                                                ┊
                        ↑↓ choose   enter open   esc back                        ┊
 
      axolet › Settings › Skills › skill-1                                       ┊
@@ -292,3 +296,308 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                     enter save what it is for   esc leave it                    ┊
+
+     axolet › Settings                                                          ┊
+                                                                                ┊
+    ╭──────────────────────────────────────────────────────────────────────╮    ┊
+    │  Model             small-model · its key is not set                  │    ┊
+    │  Limits            50 calls per turn                                 │    ┊
+    │  Permissions       ask · before each call a policy asks about        │    ┊
+    │  Skills            off                                               │    ┊
+    │  MCP servers       docs · a key is not set                           │    ┊
+    │  Secrets           none                                              │    ┊
+    │▌ Stats             91.9M tokens · 174 days worked                    │    ┊
+    ╰──────────────────────────────────────────────────────────────────────╯    ┊
+                       ↑↓ choose   enter open   esc back                        ┊
+
+                                                                                                    ┊
+               axolet › Settings › Stats                                                            ┊
+                                                                                                    ┊
+              ╭──────────────────────────────────────────────────────────────────────╮              ┊
+              │  91.9M tokens · 89.9M in · 2.0M out                                  │              ┊
+              │  55 conversations · 2247 messages · 174 days worked                  │              ┊
+              │                                                                      │              ┊
+              │            Jan Feb Mar  Apr May Jun  Jul Aug  Sep Oct Nov            │              ┊
+              │  Mon  ··▒▒·▒▒·▒▒·▒▒·▓▓·▒▓·▒▒·▓▒·▓█·▓█·▒▓·█▒·██·▓█·▒▓·█▒·██·          │              ┊
+              │       ·▒▒·▒▒·▒▒·▒▒·▒▒·▓▒·▓▓·▒▓·▒▓·█▒·██·▓█·▒▓·█▒·██·▓█·▒▓·█          │              ┊
+              │  Wed  ·▒·▒▒·▒▒·▒▒·▓▓·▒▓·▒▒·▓▒·▓█·▓▓·▒▓·█▒·██·▓█·▒▓·█▒·██·▓█          │              ┊
+              │       ··▒▒·▒▒·▒▒·▒▒·▓▒·▓▓·▒▓·▒▓·█▒·██·▓█·▒▓·█▒·██·▓█·▒▓·█▒·          │              ┊
+              │  Fri  ·▒▒·▒▒·▒▒·▒▒·▒▓·▒▒·▓▒·▓█·▓▓·▒▓·█▒·██·▓█·▒▓·█▒·██·▓█·▒          │              ┊
+              │       ····················································           │              ┊
+              │  Sun  ····················································           │              ┊
+              │                                                                      │              ┊
+              │  Messages you sent a day   less ·░▒▓█ more                           │              ┊
+              ╰──────────────────────────────────────────────────────────────────────╯              ┊
+                                                                                                    ┊
+                                              esc back                                              ┊
+1 #d65480+1|a
+1 #db698e+1|x
+1 #e07e9d+1|o
+1 #e790ab+1|l
+1 #f0a1ba+1|e
+1 #fab2c8+1|t
+1 dim| › 
+1 1|Settings › Stats
+3 you|╭──────────────────────────────────────────────────────────────────────╮
+4 you|│
+4 1|91.9M tokens
+4 dim| · 89.9M in · 2.0M out
+4 you|│
+5 you|│
+5 you|│
+6 you|│
+6 you|│
+7 you|│
+7 dim|          Jan Feb Mar  Apr May Jun  Jul Aug  Sep Oct Nov  
+7 you|│
+8 you|│
+8 dim|Mon  
+8 border|··
+8 math|▒▒
+8 border|·
+8 math|▒▒
+8 border|·
+8 math|▒▒
+8 border|·
+8 math|▒▒
+8 border|·
+8 math|▓▓
+8 border|·
+8 math|▒▓
+8 border|·
+8 math|▒▒
+8 border|·
+8 math|▓▒
+8 border|·
+8 math|▓█
+8 border|·
+8 math|▓█
+8 border|·
+8 math|▒▓
+8 border|·
+8 math|█▒
+8 border|·
+8 math|██
+8 border|·
+8 math|▓█
+8 border|·
+8 math|▒▓
+8 border|·
+8 math|█▒
+8 border|·
+8 math|██
+8 border|·
+8 you|│
+9 you|│
+9 border|·
+9 math|▒▒
+9 border|·
+9 math|▒▒
+9 border|·
+9 math|▒▒
+9 border|·
+9 math|▒▒
+9 border|·
+9 math|▒▒
+9 border|·
+9 math|▓▒
+9 border|·
+9 math|▓▓
+9 border|·
+9 math|▒▓
+9 border|·
+9 math|▒▓
+9 border|·
+9 math|█▒
+9 border|·
+9 math|██
+9 border|·
+9 math|▓█
+9 border|·
+9 math|▒▓
+9 border|·
+9 math|█▒
+9 border|·
+9 math|██
+9 border|·
+9 math|▓█
+9 border|·
+9 math|▒▓
+9 border|·
+9 math|█
+9 you|│
+10 you|│
+10 dim|Wed  
+10 border|·
+10 math|▒
+10 border|·
+10 math|▒▒
+10 border|·
+10 math|▒▒
+10 border|·
+10 math|▒▒
+10 border|·
+10 math|▓▓
+10 border|·
+10 math|▒▓
+10 border|·
+10 math|▒▒
+10 border|·
+10 math|▓▒
+10 border|·
+10 math|▓█
+10 border|·
+10 math|▓▓
+10 border|·
+10 math|▒▓
+10 border|·
+10 math|█▒
+10 border|·
+10 math|██
+10 border|·
+10 math|▓█
+10 border|·
+10 math|▒▓
+10 border|·
+10 math|█▒
+10 border|·
+10 math|██
+10 border|·
+10 math|▓█
+10 you|│
+11 you|│
+11 border|··
+11 math|▒▒
+11 border|·
+11 math|▒▒
+11 border|·
+11 math|▒▒
+11 border|·
+11 math|▒▒
+11 border|·
+11 math|▓▒
+11 border|·
+11 math|▓▓
+11 border|·
+11 math|▒▓
+11 border|·
+11 math|▒▓
+11 border|·
+11 math|█▒
+11 border|·
+11 math|██
+11 border|·
+11 math|▓█
+11 border|·
+11 math|▒▓
+11 border|·
+11 math|█▒
+11 border|·
+11 math|██
+11 border|·
+11 math|▓█
+11 border|·
+11 math|▒▓
+11 border|·
+11 math|█▒
+11 border|·
+11 you|│
+12 you|│
+12 dim|Fri  
+12 border|·
+12 math|▒▒
+12 border|·
+12 math|▒▒
+12 border|·
+12 math|▒▒
+12 border|·
+12 math|▒▒
+12 border|·
+12 math|▒▓
+12 border|·
+12 math|▒▒
+12 border|·
+12 math|▓▒
+12 border|·
+12 math|▓█
+12 border|·
+12 math|▓▓
+12 border|·
+12 math|▒▓
+12 border|·
+12 math|█▒
+12 border|·
+12 math|██
+12 border|·
+12 math|▓█
+12 border|·
+12 math|▒▓
+12 border|·
+12 math|█▒
+12 border|·
+12 math|██
+12 border|·
+12 math|▓█
+12 border|·
+12 math|▒
+12 you|│
+13 you|│
+13 border|····················································
+13 you|│
+14 you|│
+14 dim|Sun  
+14 border|····················································
+14 you|│
+15 you|│
+15 you|│
+16 you|│
+16 dim|Messages you sent a day   less 
+16 border|·
+16 math|░▒▓█
+16 dim| more
+16 you|│
+17 you|╰──────────────────────────────────────────────────────────────────────╯
+19 1|esc
+19 dim| back
+
+                                                                                ┊
+     axolet › Settings › Stats                                                  ┊
+                                                                                ┊
+    ╭──────────────────────────────────────────────────────────────────────╮    ┊
+    │  0 tokens · 0 in · 0 out                                             │    ┊
+    │  0 conversations · 0 messages · 0 days worked                        │    ┊
+    │                                                                      │    ┊
+    │                                                                      │    ┊
+    │  Mon  ·····················································          │    ┊
+    │       ·····················································          │    ┊
+    │  Wed  ·····················································          │    ┊
+    │       ·····················································          │    ┊
+    │  Fri  ····················································           │    ┊
+    │       ····················································           │    ┊
+    │  Sun  ····················································           │    ┊
+    │                                                                      │    ┊
+    │  Messages you sent a day   less ·░▒▓█ more                           │    ┊
+    ╰──────────────────────────────────────────────────────────────────────╯    ┊
+                                                                                ┊
+                                    esc back                                    ┊
+
+                                        ┊
+ axolet › Settings › Stats              ┊
+                                        ┊
+╭──────────────────────────────────────╮┊
+│  91.9M tokens · 89.9M in · 2.0M out  │┊
+│  55 conversations · 2247 messages · 1│┊
+│                                      │┊
+│           Jun  Jul Aug  Sep Oct Nov  │┊
+│  Mon  ·▓▒·▓▓·▒▓·▒▒·█▒·▓█·▒▓·▒▒·█▒·██·│┊
+│       ▒▒·▒▒·▓▒·▓█·▒▓·▒▒·█▒·▓█·▓█·▒▓·█│┊
+│  Wed  ▒·▓▓·▒▓·▒▒·█▒·▓█·▒▓·▒▒·█▒·██·▓█│┊
+│       ·▒▒·▓▒·▓█·▒▓·▒▒·█▒·▓█·▒▓·▒▓·█▒·│┊
+│  Fri  ▒▓·▒▓·▒▒·█▒·▓█·▒▓·▒▒·█▒·██·▓█·▒│┊
+│       ······························ │┊
+│  Sun  ······························ │┊
+│                                      │┊
+│  Messages you sent a day   less ·░▒▓█│┊
+╰──────────────────────────────────────╯┊
+                                        ┊
+                esc back                ┊

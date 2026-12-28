@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cand_cli::listed;
 use crate::names;
+use crate::stats;
 use agent_loop::is_model_call;
 use event_log::{BlobStore, Content, JsonlStore, LocalBlobStore, LogStore};
 use harness::env::Env;
@@ -97,6 +98,8 @@ pub struct Talk {
     pub calls: usize,
     /// In and out.
     pub tokens: u64,
+    /// What was done on each day, by [`stats::day`].
+    pub days: BTreeMap<i64, stats::Did>,
     /// What each plugin did in it, as far as the log says.
     pub did: BTreeMap<String, Did>,
     /// An axolet runs a turn of it now.
@@ -337,6 +340,7 @@ fn talk(id: &ConversationId, events: &[Event], blobs: &LocalBlobStore) -> Option
         denied: 0,
         calls: 0,
         tokens: 0,
+        days: BTreeMap::new(),
         did: BTreeMap::new(),
         live: false,
         size: 0,
@@ -360,6 +364,12 @@ fn talk(id: &ConversationId, events: &[Event], blobs: &LocalBlobStore) -> Option
         }
         if let Some(tokens) = e.body.tokens() {
             t.tokens += tokens.input + tokens.output;
+            let did = t.days.entry(stats::day(e.ts.as_ms())).or_default();
+            did.input += tokens.input;
+            did.output += tokens.output;
+        }
+        if let Body::InputUser(_) | Body::InputSteer(_) = &e.body {
+            t.days.entry(stats::day(e.ts.as_ms())).or_default().sent += 1;
         }
         match &e.body {
             Body::ConversationStarted(s) => {
@@ -544,6 +554,40 @@ mod tests {
         assert_eq!(did("http"), [1, 0, 0, 0, 0]);
         assert_eq!(did("p"), [0, 0, 1, 1, 2]);
         assert_eq!(did("fs"), [0, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn the_messages_and_the_tokens_are_on_their_day() {
+        let blob = serde_json::json!({"blob": "0".repeat(64), "size": 0});
+        let sent = serde_json::json!({ "message": blob });
+        let tokens = |i: u64, o: u64| serde_json::json!({"model": "m", "response": blob, "tokens": {"in": i, "out": o}});
+        let rows = [
+            (4, "input.user", sent.clone()),
+            (4, "model.response", tokens(100, 7)),
+            (4, "input.steer", sent.clone()),
+            // The turn goes on two days later, and you send nothing.
+            (6, "model.response", tokens(200, 1)),
+            (6, "model.answer", tokens(10, 1)),
+        ];
+        let events = rows.into_iter().enumerate().map(|(k, (day, kind, body))| {
+            let event = serde_json::json!({
+                "v": 1, "seq": k + 1, "ts": format!("2026-12-{day:02}T12:00:00.000Z"),
+                "conversation": "conv_1", "kind": kind, "by": {"kernel": true}, "body": body,
+            });
+            serde_json::from_value(event).unwrap()
+        });
+        let events: Vec<Event> = events.collect();
+        let tmp = tempfile::tempdir().unwrap();
+        let id = ConversationId("conv_1".into());
+        let t = talk(&id, &events, &LocalBlobStore::new(tmp.path())).unwrap();
+        let did = |sent, input, output| stats::Did {
+            sent,
+            input,
+            output,
+        };
+        let first = stats::day(events[0].ts.as_ms());
+        let days = [(first, did(2, 100, 7)), (first + 2, did(0, 210, 2))];
+        assert_eq!(t.days, days.into());
     }
 
     #[test]

@@ -68,6 +68,16 @@ pub(crate) fn blob(read: Result<Content, impl Display>) -> String {
     }
 }
 
+/// When `ms` was, where you are.
+pub(crate) fn local(ms: u64) -> Option<libc::tm> {
+    let time = (ms / 1000) as libc::time_t;
+    // SAFETY: a zeroed tm is valid, and localtime_r writes into it.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (!libc::localtime_r(&time, &mut tm).is_null()).then_some(tm)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
