@@ -53,6 +53,7 @@ fn talk(id: &str, day: u32, version: char, said: &[&str]) -> Talk {
         calls: 9,
         tokens: 1234,
         did: Default::default(),
+        days: Default::default(),
         live: false,
         size: 0,
     }
@@ -1215,7 +1216,13 @@ fn the_settings_are_in_the_middle_of_the_screen() {
         }
         c
     };
-    let (model, permissions, skills, servers, secrets) = (0, 2, 3, 4, 5);
+    let (model, permissions, skills, servers, secrets, stats) = (0, 2, 3, 4, 5, 6);
+    let counted = |mut c: Control| {
+        if let Some(Over::Settings(settings)) = &mut c.over {
+            settings.stats = crate::stats::tests::stats();
+        }
+        c
+    };
     let down = [Key::Down, Key::Down, Key::Down];
     let typed = [Key::Enter, Key::DeleteToStart, Key::Char('9')];
     let choose = [Key::Enter, Key::Right];
@@ -1263,6 +1270,11 @@ fn the_settings_are_in_the_middle_of_the_screen() {
         after(&mut open(servers, &["openai"]), &key, 80, 10),
         after(&mut open(secrets, &about), &[Key::End, Key::Up], 80, 10),
         after(&mut open(secrets, &about), &describe, 80, 10),
+        after(&mut counted(list(&[])), &[Key::End], 80, 12),
+        snapshot(&drawn(&mut counted(open(stats, &[])), &[], 100, 20), true),
+        // None yet, and with less room fewer weeks.
+        after(&mut open(stats, &[]), &[], 80, 20),
+        after(&mut counted(open(stats, &[])), &[], 40, 20),
     ];
     insta::assert_snapshot!(all.join("\n"));
 }
@@ -1440,10 +1452,12 @@ fn no_screen_is_too_small() {
         with_skills(&mut skills, 3);
         c.over = Some(Over::Settings(skills));
         let window = [Key::Down, Key::Down, Key::Down, Key::Enter];
+        let last = [Key::Escape, Key::Escape, Key::End, Key::Enter, Key::Down];
         for keys in [
             &window[..],
             &[Key::End, Key::Enter],
             &[Key::End, Key::PageUp],
+            &last,
         ] {
             after(&mut c, keys, width, height);
         }

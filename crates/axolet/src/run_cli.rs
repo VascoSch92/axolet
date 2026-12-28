@@ -60,7 +60,7 @@ use crate::ctrl_c;
 use crate::lines::{self, Lines, say};
 use crate::names;
 use crate::stream::{Stream, end_stream, print_stream};
-use crate::text::{self, clean, cut, home_short, took};
+use crate::text::{self, clean, cut, home_short, local, took};
 use crate::view::{Boxed, Kind, View};
 
 mod commands;
@@ -1526,14 +1526,6 @@ fn worked(reason: EndReason, lasted: Duration, at_ms: u64) -> String {
 /// When `ms` was, where you are, as `9:05 AM`, with the day before it if
 /// that is another than the day of `now`.
 fn clock(ms: u64, now: u64) -> String {
-    let local = |ms: u64| {
-        let time = (ms / 1000) as libc::time_t;
-        // SAFETY: a zeroed tm is valid, and localtime_r writes into it.
-        unsafe {
-            let mut tm: libc::tm = std::mem::zeroed();
-            (!libc::localtime_r(&time, &mut tm).is_null()).then_some(tm)
-        }
-    };
     let (Some(at), Some(now)) = (local(ms), local(now)) else {
         return String::new();
     };

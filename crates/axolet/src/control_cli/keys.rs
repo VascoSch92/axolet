@@ -15,6 +15,7 @@ use crate::names;
 use crate::rename::{Named, Rename};
 use crate::settings::{Pressed, Settings};
 use crate::start::Asked;
+use crate::stats::Stats;
 use crate::text::clean_line;
 
 const PAGE: usize = 10;
@@ -84,7 +85,10 @@ impl Control {
     pub(super) fn open_settings(&mut self) {
         let source = self.source.as_deref().ok_or("HOME is not set".to_string());
         match source.and_then(Settings::open) {
-            Ok(settings) => self.over = Some(Over::Settings(settings)),
+            Ok(mut settings) => {
+                settings.stats = Stats::of(&self.seen.conversations, self.now);
+                self.over = Some(Over::Settings(settings));
+            }
             Err(e) => self.failed = Some(e),
         }
     }

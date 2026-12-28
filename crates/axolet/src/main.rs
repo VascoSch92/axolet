@@ -56,6 +56,8 @@ mod skill;
 #[cfg(unix)]
 mod start;
 #[cfg(unix)]
+mod stats;
+#[cfg(unix)]
 mod story;
 #[cfg(unix)]
 mod stream;

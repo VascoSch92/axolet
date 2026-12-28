@@ -59,6 +59,15 @@ is for, and `D` deletes it.
 They are in `~/.axolet/secrets.toml`, not in git, so you can't go back. A chat that is
 open has the change once you open it again.
 
+## Stats
+
+How much you did with axolet: the tokens, the conversations, your messages, and
+a calendar of the last year with a column for each week. The more messages you
+sent on a day, the darker it is.
+
+The tokens are those in and out. Each request to the model counts all it sends
+again, so most are in. A conversation that you delete is gone from here too.
+
 ## Only in the file
 
 Some things are changed only by hand, in `~/.axolet/source/axolet.toml`:
