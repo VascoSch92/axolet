@@ -25,7 +25,7 @@ expression: "all.join(\"\\n\")"
            ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
                                                                                                               ┊
                                                                                                               ┊
-                               ←→↑↓ choose   esc home   r read again   q leave                                ┊
+                                    ←→↑↓ choose   esc home   r read again                                     ┊
 1 #d65480+1|a
 1 #db698e+1|x
 1 #e07e9d+1|o
@@ -95,8 +95,6 @@ expression: "all.join(\"\\n\")"
 23 dim| home
 23 1|r
 23 dim| read again
-23 1|q
-23 dim| leave
 
  axolet › Plugins                                 ┊
                                                   ┊
@@ -115,7 +113,7 @@ expression: "all.join(\"\\n\")"
 │                                                │┊
 │                                                │┊
 ╰────────────────────────────────────────────────╯┊
- ←→↑↓ choose   esc home   r read again   q leave  ┊
+      ←→↑↓ choose   esc home   r read again       ┊
 
                                                                                 ┊
                                                                                 ┊
@@ -140,4 +138,4 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                                                                                 ┊
                                                                                 ┊
-                ←→↑↓ choose   esc home   r read again   q leave                 ┊
+                     ←→↑↓ choose   esc home   r read again                      ┊

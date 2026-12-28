@@ -25,7 +25,7 @@ expression: "all.join(\"\\n\")"
                                                                               Write a parser for da…  1d                ┊
                                                                               Fix the \x1b[2J build   3d                ┊
                                                                                                                         ┊
-                      n new chat   ←→↑↓ choose   enter open   s settings   r read again   q leave                       ┊
+                     n new chat   ←→↑↓ choose   enter open   s settings   r read again   esc leave                      ┊
 1 #d65480+1|a
 1 #db698e+1|x
 1 #e07e9d+1|o
@@ -116,7 +116,7 @@ expression: "all.join(\"\\n\")"
 23 dim| settings
 23 1|r
 23 dim| read again
-23 1|q
+23 1|esc
 23 dim| leave
 
  axolet                                                              [docs] [⚙] ┊
@@ -131,7 +131,7 @@ expression: "all.join(\"\\n\")"
 ╭ New conversation ────────────────────────────────────────────────────────────╮┊
 │ ❯ What should axolet do?                                                     │┊
 ╰ /w/app ──────────────────────────────────────────────────────────────────────╯┊
-  n new chat   ←→↑↓ choose   enter open   s settings   r read again   q leave   ┊
+ n new chat   ←→↑↓ choose   enter open   s settings   r read again   esc leave  ┊
 
  axolet                          [docs] [⚙] ┊
 ╭ Archive ─────────────────────────────────╮┊
@@ -184,7 +184,7 @@ n new chat   ←→↑↓ choose   enter open   s se┊
 ╭ New conversation ────────────────────────────────────────────────────────────────────╮┊
 │ ❯ What should axolet do?                                                             │┊
 ╰ /w/app ──────────────────────────────────────────────────────────────────────────────╯┊
-      n new chat   ←→↑↓ choose   enter open   s settings   r read again   q leave       ┊
+     n new chat   ←→↑↓ choose   enter open   s settings   r read again   esc leave      ┊
 
  axolet                                                                      [docs] [⚙] ┊
 ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮┊
@@ -201,4 +201,4 @@ n new chat   ←→↑↓ choose   enter open   s se┊
 ╭ New conversation ────────────────────────────────────────────────────────────────────╮┊
 │ ❯ What should axolet do?                                                             │┊
 ╰ /w/app ──────────────────────────────────────────────────────────────────────────────╯┊
-      n new chat   ←→↑↓ choose   enter open   s settings   r read again   q leave       ┊
+     n new chat   ←→↑↓ choose   enter open   s settings   r read again   esc leave      ┊

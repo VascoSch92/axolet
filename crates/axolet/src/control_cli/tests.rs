@@ -1033,15 +1033,43 @@ fn the_conversations_under_the_box_are_chosen_opened_and_pinned() {
     assert!(!c.home() && c.inside() && c.chosen[0] == 1);
     all.push(after(&mut c, &[Key::Escape], 90, 26));
     insta::assert_snapshot!(all.join("\n"));
-    // Up from the first is the box, and so is Escape.
-    for keys in [
-        &[Key::Down, Key::Up][..],
-        &[Key::Down, Key::Down, Key::Escape],
-    ] {
+    // Up from the first is the box.
+    c.go_home();
+    after(&mut c, &[Key::Down, Key::Up], 90, 26);
+    assert!(c.focus == Focus::Start);
+}
+
+#[test]
+fn escape_goes_back_and_on_the_first_page_it_leaves() {
+    // From the box, the cards and the lists under it.
+    for keys in [&[][..], &[Key::Up], &[Key::Down]] {
+        let mut c = home();
         c.go_home();
         after(&mut c, keys, 90, 26);
-        assert!(c.focus == Focus::Start);
+        assert_eq!(c.key(Key::Escape), Then::Leave, "{keys:?}");
     }
+    // From a page it takes as many as there are steps.
+    let mut c = open_env(0);
+    for _ in 0..2 {
+        assert_eq!(c.key(Key::Escape), Then::Stay);
+    }
+    assert!(c.home());
+    assert_eq!(c.key(Key::Escape), Then::Leave);
+    // The settings close first.
+    c = home();
+    c.go_home();
+    c.over = Some(Over::Settings(settings(&[])));
+    assert_eq!(c.key(Key::Escape), Then::Stay);
+    assert_eq!(c.key(Key::Escape), Then::Leave);
+    // What you typed is not lost by one key.
+    c = home();
+    c.go_home();
+    c.key(Key::Char('q'));
+    let shown = after(&mut c, &[], 90, 26);
+    assert!(shown.contains("esc cards") && !shown.contains("esc leave"));
+    assert_eq!(c.key(Key::Escape), Then::Stay);
+    assert!(c.home() && c.start.typed());
+    assert_eq!(c.key(Key::Escape), Then::Leave);
 }
 
 #[test]

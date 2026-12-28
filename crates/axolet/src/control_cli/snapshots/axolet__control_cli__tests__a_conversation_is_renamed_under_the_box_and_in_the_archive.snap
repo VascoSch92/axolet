@@ -81,7 +81,7 @@ expression: "all.join(\"\\n\")"
                                                                Fix the \x1b[2J build   3d ┊
                                                                                           ┊
                                                                                           ┊
-            ←→↑↓ choose   enter open   p pin   R rename   n new chat   q leave            ┊
+           ←→↑↓ choose   enter open   p pin   R rename   n new chat   esc leave           ┊
 
  axolet › Archive                                                                         ┊
 ╭ 4 conversations ───────────────╮╭ Date parser q ───────────────────────────────────────╮┊
