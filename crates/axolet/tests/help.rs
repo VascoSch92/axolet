@@ -5,7 +5,7 @@ use std::process::Command;
 
 #[test]
 fn the_help_of_each_command() {
-    let commands: [&[&str]; 27] = [
+    let commands: [&[&str]; 31] = [
         &[],
         &["bump"],
         &["cand"],
@@ -16,6 +16,10 @@ fn the_help_of_each_command() {
         &["cand", "gate"],
         &["cand", "review"],
         &["cand", "drop"],
+        &["env"],
+        &["env", "make"],
+        &["env", "run"],
+        &["env", "list"],
         &["init"],
         &["list"],
         &["log"],

@@ -126,6 +126,17 @@ the turn, Ctrl-C stops it too, and it starts no other. Its log is next to that
 of its conversation, as `<conversation>.agent-<call>-1`: `axolet log show`
 shows it, the lists leave it out, and it is deleted with the conversation.
 
+## Environments
+
+`axolet env make <conversation>` makes an environment of a conversation: the
+files that it started from, in a container with no network, and its first message
+as the task. It asks for the image, the limits, a known fix and your tests, and
+shows what each test prints before and after the fix. `axolet env run <id>` lets
+the agent do the task again, and says first what that may take. The agent sees
+neither the tests nor the fix. All of it is deleted with the conversation. It
+needs Docker or Podman, and a source from before `axolet env` needs `axolet bump`
+once.
+
 ## Build
 
 The toolchain is pinned in `rust-toolchain.toml`; rustup installs it on first use.
