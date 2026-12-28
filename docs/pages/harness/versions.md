@@ -49,3 +49,9 @@ repository is yours: you can also commit to `main` yourself, and the
 
 `axolet bump` brings what a new axolet ships into your agent, as one commit. If a
 plugin of yours no longer works with it, it is turned off, and axolet says which.
+
+It replaces axolet's own plugins, `wit/` and `rust-toolchain.toml`. If one of
+their files was edited, axolet names it and asks first; without a terminal it
+stops, unless you give `--yes`. Your edit stays in the history. To go on using a
+plugin as you edited it, copy its directory in `plugins/` to a name of its own,
+and put that name in place of the old one in `axolet.toml` or `train.toml`.

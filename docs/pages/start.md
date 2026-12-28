@@ -71,6 +71,8 @@ Install the new axolet as above, then bring its plugins into your agent:
 axolet bump
 ```
 
+If you edited one of them, it [asks first](harness/versions.md#a-new-axolet).
+
 A plugin that is new in axolet comes along but is not turned on. Add it to its list
 in `~/.axolet/source/axolet.toml`, for example `"tool-fetch"` to `tools` or
 `"context-agents-md"` to `context`, and commit.

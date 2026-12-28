@@ -18,7 +18,7 @@ use host::Host;
 use toml_edit::{Array, DocumentMut, RawString, Value};
 use types::Commit;
 
-use crate::gate::{MAIN, brief, plain, said};
+use crate::gate::{MAIN, brief, plain, said, wrote};
 use crate::{Error, Files, MANIFEST, OLD_MANIFEST, Shipped, Versions, git};
 
 /// What an axolet ships for the source: what `axolet init` writes, but for
@@ -43,6 +43,21 @@ pub struct Bumped {
     /// The plugins that are bound no more, each with why, in one line.
     pub unbound: Vec<(String, String)>,
 }
+
+/// The files of yours that a bump would replace.
+#[derive(Debug, Default, PartialEq)]
+pub struct Edits {
+    /// Those that are not as the last bump, or `axolet init`, wrote them.
+    pub edited: Vec<String>,
+    /// Those that no such commit in the history wrote. They may be yours, or
+    /// an older axolet's.
+    pub unknown: Vec<String>,
+}
+
+/// What a commit that writes what axolet ships says first, and who makes it.
+/// Both under the name that axolet had before, too.
+const INITS: [&str; 2] = ["axolet init", "eft init"];
+const OWN: [&str; 2] = ["axolet@localhost", "eft@localhost"];
 
 /// Whether a build failed because the compiler refused a crate, and not
 /// because it could not run. Cargo ends then with a line as
@@ -195,6 +210,9 @@ impl Versions {
     /// with them is bound no more. An `eft.toml` becomes `axolet.toml`.
     /// `None` if the source has it all.
     ///
+    /// Where that replaces files of yours, `agrees` is asked first. If it says
+    /// no, nothing moves, and this is `None` too.
+    ///
     /// Fails, and moves nothing, if the model's adapter is such a plugin:
     /// `[model]` is yours. And if what would be left does not load.
     pub fn bump(
@@ -203,6 +221,7 @@ impl Versions {
         host: &Host,
         kept: &Path,
         shipped: &[Shipped<'_>],
+        agrees: &mut dyn FnMut(&Edits) -> bool,
     ) -> Result<Option<Bumped>, Error> {
         let base = self.resolve(MAIN)?;
         let index = Index::new(self, "bump");
@@ -233,6 +252,10 @@ impl Versions {
         let mut had = git(&self.git_dir);
         had.args(["rev-parse", &format!("{}^{{tree}}", base.0)]);
         if said(had, "rev-parse")? == tree {
+            return Ok(None);
+        }
+        let edits = self.edits(&base, &tree, &gone)?;
+        if edits != Edits::default() && !agrees(&edits) {
             return Ok(None);
         }
         let took = format!("Take what {} ships", upstream.by);
@@ -317,6 +340,69 @@ impl Versions {
             return Err(Error::Source(why.into()));
         }
         Ok(Some(Bumped { commit, unbound }))
+    }
+
+    /// What of yours at `main` is lost when `tree` takes the place of `paths`.
+    /// A path is compared with the last commit that wrote what axolet ships
+    /// there, so one that is only old is not yours, nor is an edit that was
+    /// taken back.
+    fn edits(&self, main: &Commit, tree: &str, paths: &[String]) -> Result<Edits, Error> {
+        let mut edits = Edits::default();
+        for path in paths {
+            let lost = self.differ(&main.0, tree, path, &[])?;
+            // What you removed as a whole comes back, and nothing is lost.
+            if lost.is_empty() || self.at(main, path)?.is_none() {
+                continue;
+            }
+            if let Some(wrote) = self.wrote(main, path)? {
+                let yours = self.differ(&wrote, &main.0, path, &[])?;
+                let both = lost.into_iter().filter(|file| yours.contains(file));
+                edits.edited.extend(both);
+            } else {
+                // Not those that are only new.
+                let had = self.differ(&main.0, tree, path, &["--diff-filter=a"])?;
+                edits.unknown.extend(had);
+            }
+        }
+        Ok(edits)
+    }
+
+    /// The files at `path` that differ between two commits or trees.
+    fn differ(&self, a: &str, b: &str, path: &str, more: &[&str]) -> Result<Vec<String>, Error> {
+        let mut diff = git(&self.git_dir);
+        diff.args(["diff", "--name-only", "-z", "--no-renames"])
+            .args(more)
+            .args([a, b, "--", path]);
+        let files = String::from_utf8_lossy(&wrote(diff, "diff")?).into_owned();
+        let files = files.split('\0').filter(|file| !file.is_empty());
+        Ok(files.map(str::to_string).collect())
+    }
+
+    /// The last commit up to `main` in which axolet wrote what it ships at
+    /// `path`: a bump, or `axolet init`. What it says does not make it one, as
+    /// anyone can say that: axolet made it too, and nobody changed it since.
+    /// `None` if there is none, or if one that says so is not axolet's: what
+    /// that one wrote is not known.
+    fn wrote(&self, main: &Commit, path: &str) -> Result<Option<String>, Error> {
+        let mut log = git(&self.git_dir);
+        log.args(["log", "--topo-order", "--full-history", "--no-follow"])
+            .args([
+                "--no-show-signature",
+                "--format=%H%x1f%P%x1f%ae%x1f%ce%x1f%s",
+            ])
+            .args([&main.0, "--", path]);
+        for line in said(log, "log")?.lines() {
+            let parts: Vec<&str> = line.splitn(5, '\x1f').collect();
+            let [hash, parents, author, committer, says] = parts[..] else {
+                continue;
+            };
+            let bump = says.starts_with("Take what ") && says.ends_with(" ships");
+            if bump || parents.is_empty() && INITS.contains(&says) {
+                let own = OWN.contains(&author) && OWN.contains(&committer);
+                return Ok(own.then(|| hash.to_string()));
+            }
+        }
+        Ok(None)
     }
 
     /// A commit of `tree` after `parent`, by axolet.

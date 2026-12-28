@@ -38,7 +38,7 @@ mod plugin;
 mod settings;
 
 pub use build::{Files, Shipped, component};
-pub use bump::{Bumped, Upstream};
+pub use bump::{Bumped, Edits, Upstream};
 pub use gate::{Candidate, Passed, Rejected, Review, Rules, SUPERSEDED, brief};
 pub use ledger::{Entry, Ledger};
 pub use plugin::PluginFile;
