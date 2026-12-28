@@ -32,6 +32,10 @@ pub(super) const LISTED: usize = 5;
 /// the box and the lists, each with an empty row before the next.
 pub(super) const HIGH: u16 = 2 + 2 * CARD + 1 + 3 + 2 + LISTED as u16;
 
+/// From this width on the halves of a page are side by side, and else one is
+/// under the other.
+const BESIDE: u16 = 72;
+
 /// What opens the settings, above the card of the data.
 pub(super) const GEAR: &str = "[⚙]";
 
@@ -44,6 +48,40 @@ const VERSION: &str = if cfg!(test) {
 };
 
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// A page in the middle of the screen, as wide and high as the home page is at
+/// most, so that nothing moves from one to the next: where its name, the rest
+/// of it and the keys are.
+pub(super) fn middle(all: Rect) -> [Rect; 3] {
+    let width = all.width.min(HOME);
+    let x = all.x + (all.width - width) / 2;
+    let [body, keys] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)])
+        .areas(Rect::new(x, all.y, width, all.height));
+    let high = body.height.min(HIGH);
+    let above = (body.height - high) / 2;
+    let [_, name, _, rest, _] = Layout::vertical([
+        Constraint::Length(above),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(high.saturating_sub(2)),
+        Constraint::Min(0),
+    ])
+    .areas(body);
+    let keys = Rect::new(all.x, keys.y, all.width, keys.height);
+    [name, rest, keys]
+}
+
+/// The same of two halves, a list and a window on the chosen one: where the
+/// name, the halves and the keys are.
+pub(super) fn halves(all: Rect) -> [Rect; 4] {
+    let [name, rest, keys] = middle(all);
+    let half = [Constraint::Fill(1); 2];
+    let [list, pane] = match rest.width >= BESIDE {
+        true => Layout::horizontal(half).areas(rest),
+        false => Layout::vertical(half).areas(rest),
+    };
+    [name, list, pane, keys]
+}
 
 impl Control {
     /// The conversations under the box.
@@ -233,7 +271,14 @@ impl Control {
                     1 => "1 trajectory".into(),
                     n => format!("{n} trajectories"),
                 }),
-                dim(count(self.column(ENVS).len(), "env")),
+                dim({
+                    let envs = self.column(ENVS);
+                    let made = envs.iter().filter(|d| d.is().is_some()).count();
+                    match count(envs.len(), "env") {
+                        all if envs.is_empty() || seen.envs.is_err() => all,
+                        all => format!("{all} · {made} ready to run"),
+                    }
+                }),
                 dim(count(self.column(RL_ENVS).len(), "RL env")),
             ],
             Page::Versions => {
