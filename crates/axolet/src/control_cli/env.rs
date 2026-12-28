@@ -223,10 +223,16 @@ impl Control {
         for run in runs {
             let how = match run.ended.as_ref().map(|ended| ended.end) {
                 Some(RunEnd::Finished) => "done",
+                Some(RunEnd::Ungraded) => "broke off",
                 Some(_) => "stopped at a limit",
                 None => "not done",
             };
             let mut about = vec![format!("version {}", self::short(&run.version))];
+            about.extend(
+                run.provider
+                    .as_ref()
+                    .map(|own| format!("on {}", clean_line(own))),
+            );
             if let Some(ended) = &run.ended {
                 about.push(format!("{} tokens", thousands(ended.tokens)));
                 about.push(took(Duration::from_millis(ended.wall_ms)));

@@ -23,8 +23,8 @@ use std::{fs, io};
 use agent_loop::{AgentLoop, Inbox, InboxItem};
 use event_log::{BlobStore, EventDraft, JsonlStore, LogStore, line_digest};
 use gateway::{
-    Command, Container, Engine, ExecReport, File, Fixture, Gateway, Out, Provider, SandboxBackend,
-    Secret, Secrets, Stop, Workspace, WorkspaceSpec,
+    Command, Container, Engine, ExecReport, External, File, Fixture, Gateway, Out, Provider,
+    SandboxBackend, Secret, Secrets, Stop, Workspace, WorkspaceSpec,
 };
 use host::{Artifact, ProviderOffer, Resolver, RuntimeOffer, TaskVerifier};
 use kernel::Grade;
@@ -277,6 +277,9 @@ pub struct Limits {
 pub struct ProviderVersion {
     pub name: String,
     pub version: String,
+    /// The hash of its program, if you installed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<Digest>,
 }
 
 /// Where and how a run of an environment goes. The host writes it, and it
@@ -383,7 +386,7 @@ pub(crate) fn runs(store: PathBuf) -> PathBuf {
 }
 
 /// Where each of them has a store of its own, by its id.
-fn logs(store: PathBuf) -> PathBuf {
+pub(crate) fn logs(store: PathBuf) -> PathBuf {
     train::run_stores(&store)
 }
 
@@ -395,6 +398,7 @@ pub(crate) fn provider(name: ProviderName, root: &Path, source: &Path) -> Box<dy
         ProviderName::Container => Box::new(Container::new(Engine::Docker, workspaces)),
         ProviderName::Podman => Box::new(Container::new(Engine::Podman, workspaces)),
         ProviderName::Fixture => Box::new(Fixture::new(workspaces, source)),
+        ProviderName::Installed => unreachable!("no recipe names one"),
     }
 }
 
@@ -507,11 +511,14 @@ pub(crate) fn sweep(
 }
 
 /// Removes the workspaces that a run left when its axolet was stopped, whatever
-/// it was of. [`Error::Left`] names those that can't be.
-pub(crate) fn clean(store: &Path) -> Result<(), Error> {
+/// it was of. [`Error::Left`] names those that can't be. Of the providers that you
+/// installed only those that `asks` names are started for it: the files here need
+/// none.
+pub(crate) fn clean(store: &Path, asks: &dyn Fn(&str) -> bool) -> Result<(), Error> {
     let of = |name| provider(name, &runs(store.into()), store).clean().err();
     let left: Vec<_> = ProviderName::ALL.into_iter().filter_map(of).collect();
-    let left: Vec<_> = left.iter().map(ToString::to_string).collect();
+    let left = left.iter().map(ToString::to_string);
+    let left: Vec<_> = left.chain(crate::providers::clean(store, asks)).collect();
     match left.is_empty() {
         true => Ok(()),
         false => Err(Error::Left(left.join("; "))),
@@ -575,16 +582,18 @@ impl Runs {
         let plugins = recipe.plugins.ok_or_else(lacks)?;
         let name = plugins.resolver.ok_or_else(lacks)?;
         let repeats = recipe.gate.reproduce.get();
-        Runs::with(source, fresh, name, plugins.task_verifier, repeats)
+        Runs::with(source, fresh, name, plugins.task_verifier, repeats, None)
     }
 
-    /// The same with what `train.toml` would say.
+    /// The same with what `train.toml` would say, and with the provider that you
+    /// `installed` in the place of the one there.
     pub(crate) fn with(
         source: &Path,
         fresh: train::Fresh,
         name: String,
         grader: Option<String>,
         reproduce: u32,
+        installed: Option<External>,
     ) -> Result<Runs, Error> {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
@@ -605,7 +614,10 @@ impl Runs {
         };
         let store = store(source, versions.manifest(&main)?.store)?;
         let registry = Registry::open(&store);
-        let provider = provider(fresh.provider, &runs(store.clone()), source);
+        let provider = match installed {
+            Some(own) => Box::new(own),
+            None => provider(fresh.provider, &runs(store.clone()), source),
+        };
         Ok(Runs {
             source: source.into(),
             registry,
@@ -702,7 +714,7 @@ impl Runs {
         let version = self.provider.version()?;
         let runtimes = self.runtimes();
         let offer = ProviderOffer {
-            name: self.recipe.provider.name().into(),
+            name: self.provider_version(String::new()).name,
             version: version.clone(),
             runs_programs: self.provider.capabilities().runs_programs,
             runtimes: runtimes
@@ -722,6 +734,18 @@ impl Runs {
             .map_err(|e| Error::Trainer(name.clone(), e.to_string()))?
             .map_err(Error::Refused)?;
         self.planned(environment, version, &picked)
+    }
+
+    fn provider_version(&self, version: String) -> ProviderVersion {
+        let (name, digest) = match self.provider.installed() {
+            Some((name, digest)) => (name, Some(Digest(digest.into()))),
+            None => (self.recipe.provider.name(), None),
+        };
+        ProviderVersion {
+            name: name.into(),
+            version,
+            digest,
+        }
     }
 
     /// The version of the provider. An error says that it can't be reached.
@@ -752,10 +776,7 @@ impl Runs {
         let hosts = kernel::admit(&body.requires, &offer, runtime).map_err(Error::Refused)?;
         Ok(ExecutionPlan {
             environment: environment.digest.clone(),
-            provider: ProviderVersion {
-                name: self.recipe.provider.name().into(),
-                version,
-            },
+            provider: self.provider_version(version),
             runtime: runtime.into(),
             hosts,
             limits: body.limits,
@@ -828,6 +849,7 @@ impl Runs {
             under: &[],
             runtime: &plan.runtime,
             memory_mb: plan.limits.memory_mb.get(),
+            seconds: plan.limits.seconds.get(),
         };
         let workspace: Arc<dyn Workspace> = match self.provider.open(&spec) {
             Ok(workspace) => workspace.into(),
@@ -882,8 +904,9 @@ impl Runs {
         drop(hold);
 
         let time = Duration::from_secs(plan.limits.seconds.get().into());
+        let inbox = Inbox::default();
         let gateway = Gateway::new(
-            Box::new(In(workspace.clone())),
+            Box::new(In(workspace.clone(), inbox.clone())),
             Box::new(shared.secrets.clone()),
         )?
         .with_bounds(workspace.dir(), &plan.hosts)
@@ -911,7 +934,6 @@ impl Runs {
             return Err(gone);
         }
         recovered?;
-        let inbox = Inbox::default();
         inbox.send(InboxItem::Allow(self.recipe.allow));
         inbox.send(InboxItem::Message(prompt.into()));
         let began = Instant::now();
@@ -938,8 +960,12 @@ impl Runs {
         let tokens = events.iter().filter_map(|e| e.body.tokens());
         let answered = tokens.clone().next().is_some();
         let tokens = tokens.map(|t| t.input + t.output);
+        let over = workspace.over();
         let ended = RunEnded {
-            end: kernel::run_end(reason, took >= time),
+            end: match over {
+                Some(_) => RunEnd::Ungraded,
+                None => kernel::run_end(reason, took >= time),
+            },
             tokens: tokens.sum(),
             wall_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
         };
@@ -947,7 +973,7 @@ impl Runs {
         Ok(Report {
             end: kernel::cut_short(ended.end, cut, ended.tokens, left, own),
             outage,
-            why: None,
+            why: over,
             grade: None,
             trajectory: Some(id.clone()),
             plan: plan.digest(),
@@ -963,8 +989,8 @@ impl Runs {
 }
 
 /// The workspace of a run, as its gateway has it. The run keeps it too, for
-/// what comes after the turn.
-struct In(Arc<dyn Workspace>);
+/// what comes after the turn. Once it is over no model is asked any more.
+struct In(Arc<dyn Workspace>, Inbox);
 
 impl SandboxBackend for In {
     fn exec(
@@ -975,6 +1001,10 @@ impl SandboxBackend for In {
         stop: Stop,
         out: Out,
     ) -> gateway::Result<ExecReport> {
-        self.0.exec(cmd, claims, env, stop, out)
+        let ran = self.0.exec(cmd, claims, env, stop, out);
+        if ran.is_err() && self.0.over().is_some() {
+            self.1.send(InboxItem::Stop);
+        }
+        ran
     }
 }

@@ -54,6 +54,8 @@ pub mod confine;
 #[cfg(unix)]
 mod container;
 #[cfg(unix)]
+mod external;
+#[cfg(unix)]
 mod fixture;
 #[cfg(unix)]
 mod ignore;
@@ -64,6 +66,8 @@ mod walk;
 
 #[cfg(unix)]
 pub use container::{Container, Engine};
+#[cfg(unix)]
+pub use external::{External, clear_left, digest, workspaces};
 #[cfg(unix)]
 pub use fixture::Fixture;
 #[cfg(unix)]
@@ -1064,13 +1068,8 @@ impl Gateway {
         };
         let mut report = self.sandbox.exec(cmd, g.claims(), &env, &stop, &out)?;
         let values: Vec<&str> = env.iter().map(|(_, s)| s.expose()).collect();
-        // A secret the cut split leaves its start just before `CUT`.
-        let masked = |out: &[u8]| match out.strip_suffix(CUT.as_bytes()) {
-            Some(kept) => [mask(kept, &values, true), CUT.into()].concat(),
-            None => mask(out, &values, false),
-        };
-        report.stdout = masked(&report.stdout);
-        report.stderr = masked(&report.stderr);
+        report.stdout = mask_output(&report.stdout, &values);
+        report.stderr = mask_output(&report.stderr, &values);
         Ok(report)
     }
 
@@ -1474,6 +1473,12 @@ fn file_key(path: &str) -> Result<String> {
     if !p.is_absolute() {
         return Err(not());
     }
+    // Where the providers are that you installed. Whatever the policy says: one
+    // of them is the wall around a run.
+    let names: Vec<_> = p.iter().map(|n| n.to_ascii_lowercase()).collect();
+    if names.windows(2).any(|two| two == [".axolet", "providers"]) {
+        return Err(GatewayError::NotGranted(format!("{path} is axolet's own")));
+    }
     let real = match fs::canonicalize(p) {
         Ok(real) => real,
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -1581,6 +1586,15 @@ fn mask_response(mut resp: HttpResponse, secrets: &[Secret]) -> HttpResponse {
         *v = String::from_utf8_lossy(&mask(v.as_bytes(), &values, false)).into_owned();
     }
     resp
+}
+
+/// [`mask`] for what a command printed.
+fn mask_output(out: &[u8], values: &[&str]) -> Vec<u8> {
+    // A secret the cut split leaves its start just before `CUT`.
+    match out.strip_suffix(CUT.as_bytes()) {
+        Some(kept) => [mask(kept, values, true), CUT.into()].concat(),
+        None => mask(out, values, false),
+    }
 }
 
 /// `bytes` with each secret value replaced by `***`, in one pass. Where

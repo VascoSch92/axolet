@@ -132,6 +132,17 @@ fn a_recipe_says_what_runs_a_task_again_and_what_a_run_may_do() {
     let trains = "\n[plugins]\nattributor = \"plugins/a\"\nsearch = \"plugins/s\"\n";
     let resolver = "resolver = \"plugins/r\"\n";
     let fresh = "\n[fresh]\nprovider = \"container\"\n";
+    // One that you installed is not for training, nor by the name it has inside.
+    for other in ["mine", "installed"] {
+        let named = fresh.replace("container", other);
+        let e = Recipe::parse(&format!("{RECIPE}{named}"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("neither the gate nor a search uses it yet"),
+            "{e}"
+        );
+    }
     let runtimes = "\n[fresh.runtimes]\n\"oci:py\" = [\"python-3.13\"]\n";
     let least = format!("{RECIPE}{trains}{resolver}{fresh}{runtimes}");
     let r = Recipe::parse(&least).unwrap();

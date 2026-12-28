@@ -13,7 +13,7 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gateway::{CUT, Command, File, WorkspaceSpec, left_in};
+use gateway::{CUT, Command, File, Fixture, Workspace, WorkspaceSpec, left_in};
 use host::{Artifact, CommandReport, GradingCommand, TaskVerifier};
 use kernel::{Exclusion, Grade};
 use serde::Deserialize;
@@ -109,6 +109,7 @@ impl<'a> On<'a> {
             under: &[],
             runtime: self.runtime,
             memory_mb: self.limits.memory_mb.get(),
+            seconds: self.limits.seconds.get(),
         }
     }
 }
@@ -287,7 +288,7 @@ impl Runs {
         self.readable(&[&case.verifier])?;
         let mut run = self.run_as(id, agent, &case.plan, &case.task, &case.environment)?;
         if let (Some(workspace), true) = (&run.workspace, run.report.end != RunEnd::CutShort) {
-            let left = left_in(Path::new(workspace.dir())).map_err(|e| e.to_string());
+            let left = workspace.left().map_err(|e| e.to_string());
             match left.and_then(|left| {
                 let grade = self.grade(case, left.as_deref());
                 let grade = grade.map_err(|e| match e {
@@ -299,6 +300,10 @@ impl Runs {
                 Ok((all, grade)) => {
                     run.report.grade = Some(grade);
                     run.report.why = (!all).then(|| TOO_MUCH.into());
+                    if run.report.end == RunEnd::Ungraded {
+                        // It left too much in the middle, and has a grade.
+                        run.report.end = RunEnd::Limit;
+                    }
                 }
                 Err(why) => (run.report.end, run.report.why) = (RunEnd::Ungraded, Some(why)),
             }
@@ -422,10 +427,16 @@ impl Runs {
         Ok(reports)
     }
 
+    /// A workspace on this machine, where git runs and nothing else.
+    pub(crate) fn here(&self, spec: &WorkspaceSpec) -> gateway::Result<Box<dyn Workspace>> {
+        let root = super::runs(self.root.clone()).join("workspaces/fixture");
+        Fixture::new(root, "").plain(spec)
+    }
+
     /// `files` with a patch applied to them, by git.
     pub(crate) fn patched(&self, on: On, files: &[File], patch: &[u8]) -> Patched {
         let none = Exclusion::NoGrade;
-        let workspace = self.provider.open(&WorkspaceSpec { files, ..on.spec() });
+        let workspace = self.here(&WorkspaceSpec { files, ..on.spec() });
         let workspace = workspace.map_err(|e| Exclusion::NotSetUp(e.to_string()))?;
         let dir = Path::new(workspace.dir());
         let (stdin, mut to) = io::pipe().map_err(|e| none(format!("git: {e}")))?;

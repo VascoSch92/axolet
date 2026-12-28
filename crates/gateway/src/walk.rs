@@ -399,8 +399,8 @@ fn usable(dir: BorrowedFd<'_>, name: &OsStr) -> io::Result<()> {
 }
 
 /// How much of a workspace is copied, in bytes and in files.
-const COPY_LIMIT: u64 = 256 << 20;
-const COPY_FILES: usize = 100_000;
+pub(crate) const COPY_LIMIT: u64 = 256 << 20;
+pub(crate) const COPY_FILES: usize = 100_000;
 
 /// What a run left in the workspace at `root`: every regular file, to be
 /// copied into another one. A link is left out, wherever it leads, and so is

@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use event_log::{BlobStore, Content, JsonlStore, LocalBlobStore, LogStore};
-use gateway::{Engine, File, Secrets};
+use gateway::{Engine, External, File, Provider, Secrets};
 use host::{CommandReport, GradingCommand};
 use kernel::{Exclusion, Grade, Window};
 use serde_json::{Value, json};
@@ -68,6 +68,8 @@ pub struct Envs {
     secrets: Arc<dyn Secrets>,
     contents: Arc<Contents>,
     registry: Registry,
+    /// The provider that you chose, in the place of Docker.
+    installed: Option<External>,
 }
 
 /// A conversation that can become one.
@@ -95,6 +97,7 @@ pub struct Draft {
     limits: Limits,
     runs: Runs,
     fix: Option<Fix>,
+    contents: Arc<Contents>,
 }
 
 struct Fix {
@@ -188,20 +191,32 @@ fn runtime(body: &Value) -> Option<String> {
 }
 
 impl Envs {
-    /// Those of the agent at `source`. What an axolet left that was stopped
-    /// goes first, with the known fix that may be in it.
-    pub fn open(source: &Path, secrets: Arc<dyn Secrets>) -> Result<Envs, Error> {
+    /// Those of the agent at `source`. `provider` is the name of one that you
+    /// installed.
+    pub fn open(
+        source: &Path,
+        secrets: Arc<dyn Secrets>,
+        provider: Option<&str>,
+    ) -> Result<Envs, Error> {
         let root = agent_store(source)?;
-        // An engine that is down keeps no file. What else stays, the next
-        // workspace that is opened tries again.
-        let _ = clean(&root);
+        let installed = provider.map(|name| crate::providers::find(name, &root, &*secrets));
         Ok(Envs {
+            installed: installed.transpose()?,
             source: source.into(),
             registry: Registry::open(&root),
             root,
             contents: Arc::new(Contents::open(source, secrets.clone())?),
             secrets,
         })
+    }
+
+    /// Removes what an axolet left that was stopped, with the known fix that may
+    /// be in it, and what this one could not. The error says what stays: the next
+    /// workspace that is opened tries again. Of the providers that you installed
+    /// only the one of these is asked.
+    pub fn clean(&self) -> Result<(), Error> {
+        let own = self.installed.as_ref().and_then(Provider::installed);
+        clean(&self.root, &|name| own.is_some_and(|(own, _)| own == name))
     }
 
     /// The recipe as `main` has it now: you may commit one while axolet waits
@@ -295,6 +310,10 @@ impl Envs {
     /// What runs the containers: what the recipe says, or the first that
     /// answers.
     fn provider(&self) -> Result<ProviderName, Error> {
+        if let Some(own) = &self.installed {
+            own.version()?;
+            return Ok(ProviderName::Installed);
+        }
         let version = |name| provider(name, &runs(self.root.clone()), &self.source).version();
         if let Some(fresh) = self.recipe()?.and_then(|r| r.fresh) {
             version(fresh.provider)?;
@@ -335,6 +354,7 @@ impl Envs {
             resolver.unwrap_or_else(|| "resolve-first".into()),
             Some(grader.unwrap_or_else(|| "grade-tests".into())),
             recipe.map_or(1, |r| r.gate.reproduce.get()),
+            self.installed.clone(),
         )
     }
 
@@ -426,14 +446,24 @@ impl Envs {
             return no(format!("{why}. Leave it out"));
         }
         start.files.retain(|f| !out.leaves(&f.path));
-        let engine = match start.provider {
-            ProviderName::Container => Engine::Docker,
-            ProviderName::Podman => Engine::Podman,
+        let runtime = match start.provider {
+            ProviderName::Container => Engine::Docker.pin(image)?,
+            ProviderName::Podman => Engine::Podman.pin(image)?,
             ProviderName::Fixture => {
                 return no("train.toml has the provider `fixture`, which runs no program");
             }
+            ProviderName::Installed => format!("oci:{image}"),
         };
-        let runtime = engine.pin(image)?;
+        if self
+            .installed
+            .as_ref()
+            .is_some_and(|own| !own.takes(&runtime))
+        {
+            return no(format!(
+                "the image `{image}` has no digest, which a provider that you installed needs: \
+                 name it as `<image>@sha256:<digest>`"
+            ));
+        }
         Ok(Draft {
             runs: self.runs(start.provider, &runtime)?,
             start,
@@ -441,6 +471,7 @@ impl Envs {
             runtime,
             limits: Limits { seconds, memory_mb },
             fix: None,
+            contents: self.contents.clone(),
         })
     }
 
@@ -785,7 +816,7 @@ impl Draft {
     /// The patch between the files below `a/` and those below `b/`.
     fn diff(&self, sides: &[File]) -> Result<String, Error> {
         let failed = |why: String| Error::Environment(format!("the fix: {why}"));
-        let workspace = self.runs.provider.open(&gateway::WorkspaceSpec {
+        let workspace = self.runs.here(&gateway::WorkspaceSpec {
             files: sides,
             ..self.on().spec()
         })?;
@@ -811,6 +842,10 @@ impl Draft {
         let Some(fix) = &self.fix else {
             return no("tests need a known fix, to show that they can pass");
         };
+        // Before they are sent anywhere.
+        if let Some(what) = commands.iter().find_map(|c| self.contents.text(c)) {
+            return no(format!("{what} is in a test, so nothing was made"));
+        }
         let ran = |files: &[File]| {
             let ran = self.reports(files, &fix.tests, commands);
             ran.map_err(|e| Error::Environment(e.to_string()))

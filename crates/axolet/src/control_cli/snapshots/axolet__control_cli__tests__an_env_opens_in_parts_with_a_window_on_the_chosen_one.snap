@@ -118,14 +118,14 @@ expression: "all.join(\"\\n\")"
       │                                          ││ version bbbbbbbb                         │      ┊
       │   Spec   python:3.13-slim                ││                                          │      ┊
       │                                          ││ 2026-12-04 10:15 · done                  │      ┊
-      │   Files  can't be read                   ││ version bbbbbbbb · 12.3k tokens · 1m 5s  │      ┊
+      │   Files  can't be read                   ││ version bbbbbbbb · on mine · 12.3k       │      ┊
+      │                                          ││ tokens · 1m 5s                           │      ┊
+      │   Tests  2                               ││                                          │      ┊
+      │                                          ││ Whether one passed is said when it ends, │      ┊
+      │ ◉ Runs   2                               ││ and not kept.                            │      ┊
       │                                          ││                                          │      ┊
-      │   Tests  2                               ││ Whether one passed is said when it ends, │      ┊
-      │                                          ││ and not kept.                            │      ┊
-      │ ◉ Runs   2                               ││                                          │      ┊
       │                                          ││ To run it                                │      ┊
       │                                          ││ axolet env run env_3f9a1c2e5b70          │      ┊
-      │                                          ││                                          │      ┊
       │                                          ││                                          │      ┊
       │                                          ││                                          │      ┊
       │                                          ││                                          │      ┊

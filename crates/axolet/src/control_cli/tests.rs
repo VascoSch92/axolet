@@ -239,9 +239,10 @@ fn envs() -> Vec<Env> {
         tokens: 12_345,
         wall_ms: 65_000,
     };
-    let run = |day, ended| RanIn {
+    let run = |day, provider: Option<&str>, ended| RanIn {
         began: at(day),
         version: commit('b'),
+        provider: provider.map(Into::into),
         ended,
     };
     let is = Is {
@@ -257,7 +258,7 @@ fn envs() -> Vec<Env> {
             test("python3 leap.py", "366\n\x1b[2J365\n"),
             test("python3 empty.py", "none\n"),
         ],
-        runs: vec![run(5, None), run(4, Some(ended))],
+        runs: vec![run(5, None, None), run(4, Some("mine"), Some(ended))],
     };
     let env = |id: &str, is| Env {
         id: id.into(),

@@ -276,6 +276,35 @@ fn a_pattern_matches_files_in_the_workspace_and_only_skills_at_home() {
     }
 }
 
+/// Whatever a call declared and you allowed: a provider that you installed is
+/// what holds a run.
+#[test]
+fn the_providers_are_nobodys_to_read_or_write() {
+    let gw = gateway();
+    let (_d, dir) = dir();
+    let own = dir.join(".axolet/providers/p");
+    fs::create_dir_all(&own).unwrap();
+    let program = own.join("program");
+    fs::write(&program, "x").unwrap();
+    let new = own.join("new");
+    let (turn, g) = grant(claims(&[], &["workspace:*", &file(&program), &file(&new)]));
+    assert!(not_granted(gw.read_file(&turn, &g, s(&program))));
+    assert!(not_granted(gw.write_file(
+        &turn,
+        &g,
+        s(&program),
+        b"y",
+        None
+    )));
+    assert!(not_granted(gw.write_file(&turn, &g, s(&new), b"y", None)));
+    assert_eq!(fs::read(&program).unwrap(), b"x");
+    assert!(!new.exists());
+    // Not by such a name alone.
+    let (turn, g) = grant(claims(&[], &["workspace:*"]));
+    let other = dir.join("providers");
+    assert!(gw.write_file(&turn, &g, s(&other), b"y", None).is_ok());
+}
+
 #[test]
 fn writes_outside_the_claims_are_refused() {
     let gw = gateway();

@@ -13,11 +13,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gateway::{
-    Command, Container, Engine, ExecReport, File, Fixture, GatewayError, Provider, Workspace,
-    WorkspaceSpec, left_in,
+    Command, Container, Engine, ExecReport, External, File, Fixture, GatewayError, Provider,
+    Workspace, WorkspaceSpec, digest, left_in,
 };
 use sha2::{Digest, Sha256};
 use types::{Claims, Risk};
@@ -126,6 +126,7 @@ fn lifecycle(provider: &dyn Provider, runtime: &str, root: &Path) {
         under: &[],
         runtime,
         memory_mb: 64,
+        seconds: 60,
     };
     let left = || {
         let entries = fs::read_dir(root).unwrap().map(|e| e.unwrap().file_name());
@@ -258,6 +259,7 @@ fn the_fixture_starts_and_ends_a_workspace_as_the_others_do() {
         under: &[],
         runtime: &runtime,
         memory_mb: 64,
+        seconds: 60,
     };
     let ws = provider.open(&spec).unwrap();
     let e = exec_for(&*ws, &["python3", "-V"], Duration::ZERO).unwrap_err();
@@ -280,6 +282,7 @@ fn a_deep_tree_is_removed_as_any_other() {
         under: &[],
         runtime: &runtime,
         memory_mb: 64,
+        seconds: 60,
     };
     let ws = provider.open(&spec).unwrap();
     let dir = PathBuf::from(ws.dir());
@@ -363,6 +366,7 @@ fn what_is_in_the_way_of_a_file_is_left_out() {
             under: &under,
             runtime: &runtime,
             memory_mb: 64,
+            seconds: 60,
         })
         .unwrap();
     let dir = Path::new(ws.dir());
@@ -394,6 +398,7 @@ fn a_workspace_that_others_remove_files_from_is_not_forgotten() {
         under: &[],
         runtime: &runtime,
         memory_mb: 64,
+        seconds: 60,
     };
     let ws = provider.open(&spec).unwrap();
     let dir = PathBuf::from(ws.dir());
@@ -428,6 +433,7 @@ fn a_workspace_that_can_not_be_removed_is_in_nobodys_way() {
         under: &[],
         runtime: &runtime,
         memory_mb: 64,
+        seconds: 60,
     };
     fs::create_dir(&root).unwrap();
     let (dead, lock) = (root.join("run-dead"), root.join("run-dead.lock"));
@@ -477,6 +483,7 @@ fn a_container_that_was_not_removed_is_not_forgotten() {
                 under: &[],
                 runtime,
                 memory_mb: 64,
+                seconds: 60,
             })
         };
         let left = || fs::read_dir(&root).unwrap().count();
@@ -668,11 +675,51 @@ fn name(ws: &dyn Workspace) -> String {
     name.to_str().unwrap().into()
 }
 
+/// `provider.py` with its files below `tmp` and the workspaces in `root`.
+fn program(tmp: &Path, root: &Path) -> External {
+    let found = |args: &[&str]| {
+        let out = process::Command::new(args[0]).args(&args[1..]).output();
+        text(&out.unwrap().stdout)
+    };
+    let store = tmp.join("service");
+    let host = [
+        "docker",
+        "context",
+        "inspect",
+        "--format={{.Endpoints.docker.Host}}",
+    ];
+    let python = found(&["sh", "-c", "command -v python3"]);
+    let program = include_str!("provider.py")
+        .replace("/usr/bin/env python3", &python)
+        .replace("@STORE@", store.to_str().unwrap())
+        .replace("@DOCKER@", &found(&["sh", "-c", "command -v docker"]))
+        .replace("@HOST@", &found(&host));
+    let (text, at) = (tmp.join("text"), tmp.join("program"));
+    fs::write(&text, &program).unwrap();
+    // By another process: one that a test starts right now may still have the
+    // file open to write, and then it can't be run.
+    let (from, to) = (text.to_str().unwrap(), at.to_str().unwrap());
+    let done = process::Command::new("install")
+        .args(["-m", "755", from, to])
+        .status();
+    assert!(done.unwrap().success());
+    External::new("test", at, digest(program.as_bytes()), vec![], root.into())
+}
+
+impl Drop for Real {
+    fn drop(&mut self) {
+        // Where the workspaces of a program are.
+        if let Ok(away) = fs::read_link(&self.root) {
+            fs::remove_dir_all(away).unwrap();
+        }
+    }
+}
+
 struct Real {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     engine: &'static str,
-    provider: Container,
+    provider: Box<dyn Provider>,
 }
 
 impl Real {
@@ -680,12 +727,23 @@ impl Real {
         let (_tmp, root) = root();
         Real {
             _tmp,
-            provider: Container::new(engine, &root),
+            provider: Box::new(Container::new(engine, &root)),
             root,
             engine: match engine {
                 Engine::Docker => "docker",
                 Engine::Podman => "podman",
             },
+        }
+    }
+
+    /// `provider.py`, installed as a provider. It has containers of Docker.
+    fn program() -> Real {
+        let (_tmp, root) = root();
+        Real {
+            provider: Box::new(program(_tmp.path(), &root)),
+            _tmp,
+            root,
+            engine: "docker",
         }
     }
 
@@ -696,12 +754,13 @@ impl Real {
             under: &[],
             runtime: &runtime,
             memory_mb,
+            seconds: 60,
         };
         self.provider.open(&spec).unwrap()
     }
 
     fn starts_and_ends(&self) {
-        lifecycle(&self.provider, &format!("oci:{PYTHON}"), &self.root);
+        lifecycle(&*self.provider, &format!("oci:{PYTHON}"), &self.root);
     }
 
     /// The same check, by the same names, after each way that a run can end.
@@ -817,7 +876,9 @@ impl Real {
     /// it. The next one to open removes both.
     fn cleans_up_after_an_axolet_that_was_killed(&self) {
         drop(self.open(&[], 64));
-        let name = format!("run-dead-{}", process::id());
+        // Another test does the same at the same time, with the same engine.
+        let own = self.root.parent().unwrap().file_name().unwrap();
+        let name = format!("run-dead-{}", own.to_str().unwrap().trim_start_matches('.'));
         fs::write(self.root.join(format!("{name}.lock")), "").unwrap();
         fs::create_dir(self.root.join(&name)).unwrap();
         fs::write(self.root.join(&name).join("f"), "x").unwrap();
@@ -847,6 +908,7 @@ impl Real {
                 under: &[],
                 runtime,
                 memory_mb: 64,
+                seconds: 60,
             };
             let e = self.provider.open(&spec).err().unwrap();
             assert!(e.to_string().contains(why), "{e}");
@@ -865,7 +927,7 @@ impl Real {
 
 /// Every test of a provider that runs programs, for each one.
 macro_rules! runs_programs {
-    ($($(#[$on:meta])* $name:ident => $engine:expr, $needs:literal;)*) => {$(
+    ($($(#[$on:meta])* $name:ident => $real:expr, $needs:literal;)*) => {$(
         $(#[$on])*
         mod $name {
             use super::*;
@@ -873,60 +935,61 @@ macro_rules! runs_programs {
             #[test]
             #[ignore = $needs]
             fn starts_and_ends_a_workspace_as_the_others_do() {
-                Real::new($engine).starts_and_ends();
+                $real.starts_and_ends();
             }
 
             #[test]
             #[ignore = $needs]
             fn gives_the_same_checks_after_each_way_that_a_run_can_end() {
-                Real::new($engine).checks_the_same();
+                $real.checks_the_same();
             }
 
             #[test]
             #[ignore = $needs]
             fn stops_what_takes_too_long() {
-                Real::new($engine).stops_what_takes_too_long();
+                $real.stops_what_takes_too_long();
             }
 
             #[test]
             #[ignore = $needs]
             fn stops_what_takes_too_much_memory() {
-                Real::new($engine).stops_what_takes_too_much_memory();
+                $real.stops_what_takes_too_much_memory();
             }
 
             #[test]
             #[ignore = $needs]
             fn reaches_no_host() {
-                Real::new($engine).reaches_no_host();
+                $real.reaches_no_host();
             }
 
             #[test]
             #[ignore = $needs]
             fn sees_nothing_of_this_machine_but_the_workspace() {
-                Real::new($engine).sees_nothing_of_this_machine();
+                $real.sees_nothing_of_this_machine();
             }
 
             #[test]
             #[ignore = $needs]
             fn cleans_up_after_an_axolet_that_was_killed() {
-                Real::new($engine).cleans_up_after_an_axolet_that_was_killed();
+                $real.cleans_up_after_an_axolet_that_was_killed();
             }
 
             #[test]
             #[ignore = $needs]
             fn says_what_it_could_not_set_up() {
-                Real::new($engine).says_what_it_could_not_set_up();
+                $real.says_what_it_could_not_set_up();
             }
         }
     )*};
 }
 
 runs_programs! {
-    docker => Engine::Docker, "needs Docker";
+    docker => Real::new(Engine::Docker), "needs Docker";
+    program => Real::program(), "needs Docker and Python";
     // On a Mac it runs in a virtual machine that few have. The runners of
     // CI have it.
     #[cfg(target_os = "linux")]
-    podman => Engine::Podman, "needs Podman";
+    podman => Real::new(Engine::Podman), "needs Podman";
 }
 
 /// A name is pinned to what it is now, and what has a digest stays as it is.
@@ -985,4 +1048,117 @@ fn the_proxies_of_docker_stay_out_of_a_container() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(text(&out.stdout).contains("1 passed"), "{out:?}");
+}
+
+/// Of the program, whose files are somewhere else: what each side does is there
+/// on the other, a link stays where it is, and `make` can go by the times.
+#[test]
+#[ignore = "needs Docker and Python"]
+fn the_files_of_a_program_are_the_same_on_both_sides() {
+    let real = Real::program();
+    let ago = |s| Some(SystemTime::now() - Duration::from_secs(s));
+    let files = [
+        File {
+            modified: ago(100),
+            ..file("source", "1")
+        },
+        File {
+            modified: ago(50),
+            ..file("built", "1")
+        },
+        file("gone/there", "x"),
+        file("run.sh", "#!/bin/sh\necho ran\n"),
+    ];
+    let ws = real.open(&files, 64);
+    let dir = PathBuf::from(ws.dir());
+    // Its path tells nothing of you.
+    let away = fs::canonicalize("/tmp").unwrap();
+    assert!(dir.starts_with(&away), "{dir:?}");
+    let name = dir.strip_prefix(&away).unwrap().to_str().unwrap();
+    assert!(
+        name.starts_with("axolet-") && name.contains("/run-"),
+        "{name}"
+    );
+    let mode = fs::metadata(dir.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+
+    let new = "test source -nt built && echo build; ./run.sh";
+    assert_eq!(text(&sh(&*ws, new).stdout), "ran");
+    // The file tools write as here: a new file in the place of the old one.
+    fs::write(dir.join("next"), "2").unwrap();
+    fs::rename(dir.join("next"), dir.join("source")).unwrap();
+    fs::remove_dir_all(dir.join("gone")).unwrap();
+    fs::create_dir_all(dir.join("new/empty")).unwrap();
+    let there = "cat source; ls; ls new; test source -nt built && echo build";
+    let said = sh(&*ws, there);
+    assert_eq!(
+        text(&said.stdout),
+        "2built\nnew\nrun.sh\nsource\nempty\nbuild"
+    );
+
+    let builds = "sleep 0.1; cp source built; ln -s built link; ln built hard; chmod 600 run.sh; \
+                  rm -r new; mkdir -p a/b; echo $(cat link); \
+                  mkfifo pipe; touch old; python3 -c 'import os; os.utime(\"old\", (-5, -5)); \
+                  open(b\"\\xff\", \"w\")'";
+    assert_eq!(text(&sh(&*ws, builds).stdout), "2");
+    let now = holds(&dir);
+    let names: Vec<_> = now.keys().map(String::as_str).collect();
+    assert_eq!(names, ["built", "hard", "old", "run.sh", "source"]);
+    assert!(dir.join("a/b").is_dir() && !dir.join("new").exists());
+    assert_eq!(now["built"], (b"2".to_vec(), false));
+    assert!(!now["run.sh"].1);
+    // The link, the pipe, and the name that is no text where one can be there.
+    let odd = ws.says().concat();
+    let n = if cfg!(target_os = "macos") {
+        "2 "
+    } else {
+        "3 "
+    };
+    assert!(odd.starts_with(n), "{odd}");
+    // It is still there for the commands, and `built` is newer now.
+    let said = text(&sh(&*ws, &format!("cat link; {new} || echo $?")).stdout);
+    assert_eq!(said, "2126");
+
+    // So it is where the work goes on: a grading has a workspace of its own.
+    let left = ws.left().unwrap().unwrap();
+    let next = real.open(&left, 64);
+    // `test -nt` of the shell there knows whole seconds alone.
+    let newer = "import os; at = lambda f: os.stat(f).st_mtime_ns; \
+                 print(at('built') > at('source'))";
+    assert_eq!(
+        text(&exec(&*next, &["python3", "-c", newer]).stdout),
+        "True"
+    );
+}
+
+/// Two axolets, or two runs of one, with the same provider.
+#[test]
+#[ignore = "needs Docker and Python"]
+fn two_that_have_one_provider_leave_each_other_alone() {
+    let real = Real::program();
+    let ws = real.open(&initial(), 64);
+    // As another process has it: it knows nothing of the first.
+    let other = program(real._tmp.path(), &real.root);
+    let spec = WorkspaceSpec {
+        files: &[],
+        under: &[],
+        runtime: &format!("oci:{PYTHON}"),
+        memory_mb: 64,
+        seconds: 60,
+    };
+    std::thread::scope(|s| {
+        let long = s.spawn(|| text(&sh(&*ws, "sleep 3; cat run.sh; echo x > made").stdout));
+        std::thread::sleep(Duration::from_millis(500));
+        for _ in 0..2 {
+            other.clean().unwrap();
+            let next = other.open(&spec).unwrap();
+            assert_eq!(text(&sh(&*next, "ls").stdout), "");
+            next.close().unwrap();
+        }
+        assert_eq!(long.join().unwrap(), "#!/bin/sh\necho ran");
+    });
+    assert_eq!(text(&sh(&*ws, "cat made").stdout), "x");
 }

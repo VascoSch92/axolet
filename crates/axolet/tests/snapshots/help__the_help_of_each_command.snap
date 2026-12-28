@@ -16,6 +16,7 @@ Commands:
   list      List the conversations
   log       Show, verify and tail conversation logs
   mcp       Add, list and remove MCP servers, whose tools the agent uses
+  provider  Install, list and remove the programs that run environments elsewhere
   rollback  Run an earlier version of the agent, or the latest again
   run       Chat with the agent in the terminal
   secret    Set, list and delete secrets
@@ -204,7 +205,8 @@ Examples:
 
 An environment starts from the files that the conversation started from, in a
 container with no network. The agent gets the first message again. Tests are
-yours to give: with them a run is graded. It needs Docker or Podman.
+yours to give: with them a run is graded. It needs Docker or Podman, or a provider
+that you installed: see `axolet provider`.
 
 ── axolet env make --help ──
 Make an environment of a conversation. It asks for what you don't say here, and no model
@@ -224,6 +226,8 @@ Options:
       --test <COMMAND>    A test: a command for `sh`
       --test-file <PATH>  A file of the tests, as it is with the fix: the agent's changes to it
                           don't count
+      --provider <NAME>   Try the tests with this provider, which you installed. The image needs its
+                          digest. The files are sent there: that is always asked
       --yes               Ask nothing: take the defaults, and say yes. Without --test there are no
                           tests
   -h, --help              Print help
@@ -247,8 +251,10 @@ Arguments:
   <ID>  The environment, or the start of its id
 
 Options:
-      --yes   Run it without asking
-  -h, --help  Print help
+      --yes              Run it without asking
+      --provider <NAME>  Run it with this provider, which you installed. Its files are sent there:
+                         that is always asked
+  -h, --help             Print help
 
 ── axolet env list --help ──
 List the environments: id, conversation, image, tests, runs and task
@@ -422,6 +428,62 @@ Usage: axolet mcp rm <NAME>
 
 Arguments:
   <NAME>  The server's name
+
+Options:
+  -h, --help  Print help
+
+── axolet provider --help ──
+Install, list and remove the programs that run environments elsewhere
+
+Usage: axolet provider <COMMAND>
+
+Commands:
+  install  Install a program as a provider. It shows what it is, and asks you at the terminal. A
+           program that changed has to be installed again
+  list     List the providers that you installed: name, digest and secrets
+  rm       Remove one
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  axolet provider install mine ./my-provider --secret my-service
+  axolet provider list
+  axolet provider rm mine
+
+A provider is a program that runs `axolet env` somewhere else than in Docker, as
+at a service. Name it there with --provider. Training uses none yet.
+
+── axolet provider install --help ──
+Install a program as a provider. It shows what it is, and asks you at the terminal. A program that
+changed has to be installed again
+
+Usage: axolet provider install [OPTIONS] <NAME> <PROGRAM>
+
+Arguments:
+  <NAME>     What you call it
+  <PROGRAM>  The program: one file, which is copied
+
+Options:
+      --secret <NAME>  A secret that it gets, by its name: see `axolet secret`
+  -h, --help           Print help
+
+── axolet provider list --help ──
+List the providers that you installed: name, digest and secrets
+
+Usage: axolet provider list
+
+Options:
+  -h, --help  Print help
+
+── axolet provider rm --help ──
+Remove one
+
+Usage: axolet provider rm <NAME>
+
+Arguments:
+  <NAME>  The provider's name
 
 Options:
   -h, --help  Print help
