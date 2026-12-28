@@ -15,7 +15,7 @@ expression: "all.join(\"\\n\")"
            │                                                                                      │           ┊
            │ 9 calls · 4 answers · 1.2k tokens                                                    │           ┊
            ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
-                    ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊
+                         ←→ column   ↑↓ choose   enter open   esc home   r read again                         ┊
 0 #d65480+1|a
 0 #db698e+1|x
 0 #e07e9d+1|o
@@ -88,8 +88,6 @@ expression: "all.join(\"\\n\")"
 13 dim| home
 13 1|r
 13 dim| read again
-13 1|q
-13 dim| leave
 
  axolet › Data                                                                  ┊
                                                                                 ┊
@@ -106,4 +104,4 @@ expression: "all.join(\"\\n\")"
 │ 9 calls · 4 answers · 1.2k tokens                                            │┊
 │ 2026-12-03 10:15 · /w/app                                                    │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
-     ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave     ┊
+          ←→ column   ↑↓ choose   enter open   esc home   r read again          ┊

@@ -21,7 +21,7 @@ expression: "all.join(\"\\n\")"
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
-                 ↑↓ choose   enter scroll   esc data   q leave                  ┊
+                      ↑↓ choose   enter scroll   esc data                       ┊
 
  axolet › Versions                                                              ┊
                                                                                 ┊
@@ -42,7 +42,7 @@ expression: "all.join(\"\\n\")"
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
-                         ↑↓ scroll   esc list   q leave                         ┊
+                              ↑↓ scroll   esc list                              ┊
 
  axolet › Versions                                                              ┊
                                                                                 ┊
@@ -63,7 +63,7 @@ expression: "all.join(\"\\n\")"
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
-                         ↑↓ scroll   esc list   q leave                         ┊
+                              ↑↓ scroll   esc list                              ┊
 
  axolet › Versions                                                              ┊
                                                                                 ┊
@@ -84,7 +84,7 @@ expression: "all.join(\"\\n\")"
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
-                         ↑↓ scroll   esc list   q leave                         ┊
+                              ↑↓ scroll   esc list                              ┊
 
  axolet › Plugins                                                               ┊
                                                                                 ┊
@@ -105,7 +105,7 @@ expression: "all.join(\"\\n\")"
 │                                                                              │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
                                                                                 ┊
-                ←→↑↓ choose   esc home   r read again   q leave                 ┊
+                     ←→↑↓ choose   esc home   r read again                      ┊
 
  axolet › Plugins                                                               ┊
                                                                                 ┊
@@ -126,7 +126,7 @@ expression: "all.join(\"\\n\")"
 │                                                                              │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
                                                                                 ┊
-                ←→↑↓ choose   esc home   r read again   q leave                 ┊
+                     ←→↑↓ choose   esc home   r read again                      ┊
 
  axolet › Plugins                                                               ┊
                                                                                 ┊
@@ -147,7 +147,7 @@ expression: "all.join(\"\\n\")"
 │                                                                              │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
                                                                                 ┊
-                ←→↑↓ choose   esc home   r read again   q leave                 ┊
+                     ←→↑↓ choose   esc home   r read again                      ┊
 
  axolet › Plugins                                                               ┊
                                                                                 ┊
@@ -168,7 +168,7 @@ expression: "all.join(\"\\n\")"
 │                                                                              │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
                                                                                 ┊
-                ←→↑↓ choose   esc home   r read again   q leave                 ┊
+                     ←→↑↓ choose   esc home   r read again                      ┊
 
  axolet › Plugins                                                               ┊
                                                                                 ┊
@@ -189,4 +189,4 @@ expression: "all.join(\"\\n\")"
 │                                                                              │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
                                                                                 ┊
-                ←→↑↓ choose   esc home   r read again   q leave                 ┊
+                     ←→↑↓ choose   esc home   r read again                      ┊
