@@ -36,7 +36,7 @@ impl Control {
                 .map(|t| t.id.clone())
         };
         let to = match key {
-            Key::Escape => None,
+            Key::Escape => return Some(Then::Leave),
             Key::Up if row == 0 => None,
             Key::Up => Some(all[list][row - 1].id.clone()),
             Key::Down => all[list].get(row + 1).map(|t| t.id.clone()).or(Some(here)),
@@ -186,6 +186,8 @@ impl Control {
         match key {
             Key::Mouse(m) => return self.mouse(m),
             Key::Char('q') | Key::CtrlD => return Then::Leave,
+            // Elsewhere it goes back.
+            Key::Escape if self.home() => return Then::Leave,
             Key::Char('r') => return Then::Read,
             Key::Char('s') => self.open_settings(),
             Key::Char('n') if !self.inside() => self.go_home(),
@@ -366,12 +368,19 @@ impl Control {
                 ("tab", "go in"),
                 ("esc", "back"),
             ],
+            // It stays in the box, and the next one leaves.
+            Focus::Start if self.start.typed() => &[
+                ("enter", "start"),
+                ("tab", "folder"),
+                ("esc", "cards"),
+                ("↓", "conversations"),
+            ],
             Focus::Start => &[
                 ("enter", "start"),
                 ("tab", "folder"),
                 ("↑", "cards"),
                 ("↓", "conversations"),
-                ("/exit", "leave"),
+                ("esc", "leave"),
             ],
             Focus::Listed(_) => &[
                 ("←→↑↓", "choose"),
@@ -379,7 +388,7 @@ impl Control {
                 ("p", "pin"),
                 ("R", "rename"),
                 ("n", "new chat"),
-                ("q", "leave"),
+                ("esc", "leave"),
             ],
             Focus::Cards => &[
                 ("n", "new chat"),
@@ -387,7 +396,7 @@ impl Control {
                 ("enter", "open"),
                 ("s", "settings"),
                 ("r", "read again"),
-                ("q", "leave"),
+                ("esc", "leave"),
             ],
             Focus::Page => match self.page {
                 Page::Data => &[
@@ -396,14 +405,8 @@ impl Control {
                     ("enter", "open"),
                     ("esc", "home"),
                     ("r", "read again"),
-                    ("q", "leave"),
                 ],
-                Page::Plugins => &[
-                    ("←→↑↓", "choose"),
-                    ("esc", "home"),
-                    ("r", "read again"),
-                    ("q", "leave"),
-                ],
+                Page::Plugins => &[("←→↑↓", "choose"), ("esc", "home"), ("r", "read again")],
                 Page::Archive if story => &[
                     ("↑↓", "choose"),
                     ("enter", "continue"),
@@ -412,37 +415,30 @@ impl Control {
                     ("R", "rename"),
                     ("D", "delete"),
                     ("esc", "home"),
-                    ("q", "leave"),
                 ],
                 Page::Versions => &[
                     ("↑↓", "choose"),
                     ("enter", "scroll"),
                     ("esc", "home"),
                     ("r", "read again"),
-                    ("q", "leave"),
                 ],
                 Page::Archive => &[
                     ("↑↓", "choose"),
                     ("enter", "open"),
                     ("esc", "home"),
                     ("r", "read again"),
-                    ("q", "leave"),
                 ],
             },
-            Focus::Inside if self.parts().is_some_and(|p| !p.reading) => &[
-                ("↑↓", "choose"),
-                ("enter", "scroll"),
-                ("esc", "data"),
-                ("q", "leave"),
-            ],
-            Focus::Inside if !story => &[("↑↓", "scroll"), ("esc", "list"), ("q", "leave")],
+            Focus::Inside if self.parts().is_some_and(|p| !p.reading) => {
+                &[("↑↓", "choose"), ("enter", "scroll"), ("esc", "data")]
+            }
+            Focus::Inside if !story => &[("↑↓", "scroll"), ("esc", "list")],
             Focus::Inside if self.page == Page::Data => &[
                 ("↑↓", "part"),
                 ("space", "open or close"),
                 ("a", "all"),
                 ("n p", "turn"),
                 ("esc", "data"),
-                ("q", "leave"),
             ],
             Focus::Inside => &[
                 ("↑↓", "part"),
@@ -451,7 +447,6 @@ impl Control {
                 ("n p", "turn"),
                 ("enter", "continue"),
                 ("esc", "list"),
-                ("q", "leave"),
             ],
         }
     }

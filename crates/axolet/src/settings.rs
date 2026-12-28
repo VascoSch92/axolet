@@ -431,41 +431,24 @@ impl Settings {
                 &[("←→", "choose"), ("enter", "save"), ("esc", "cancel")]
             }
             Doing::Deleting => &[("y", "delete"), ("esc", "keep")],
-            Doing::Reading(_) => &[("↑↓", "scroll"), ("esc", "back"), ("q", "leave")],
-            Doing::Rows if !self.open => &[
-                ("↑↓", "choose"),
-                ("enter", "open"),
-                ("esc", "back"),
-                ("q", "leave"),
-            ],
+            Doing::Reading(_) => &[("↑↓", "scroll"), ("esc", "back")],
+            Doing::Rows if !self.open => &[("↑↓", "choose"), ("enter", "open"), ("esc", "back")],
             Doing::Rows => match self.on() {
-                What::Skill => &[
-                    ("↑↓", "choose"),
-                    ("enter", "read"),
-                    ("esc", "back"),
-                    ("q", "leave"),
-                ],
+                What::Skill => &[("↑↓", "choose"), ("enter", "read"), ("esc", "back")],
                 What::Secret => &[
                     ("↑↓", "choose"),
                     ("enter", "change"),
                     ("e", "describe"),
                     ("D", "delete"),
                     ("esc", "back"),
-                    ("q", "leave"),
                 ],
                 What::Mcp => &[
                     ("↑↓", "choose"),
                     ("enter", "change"),
                     ("D", "delete"),
                     ("esc", "back"),
-                    ("q", "leave"),
                 ],
-                _ => &[
-                    ("↑↓", "choose"),
-                    ("enter", "change"),
-                    ("esc", "back"),
-                    ("q", "leave"),
-                ],
+                _ => &[("↑↓", "choose"), ("enter", "change"), ("esc", "back")],
             },
         }
     }

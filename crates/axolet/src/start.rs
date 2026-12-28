@@ -98,6 +98,8 @@ impl Start {
         }
         match key {
             // The cards are above.
+            // What you typed is not lost by one key.
+            Key::Escape if !self.typed() => return Asked::Leave,
             Key::Escape | Key::Up => return Asked::Up,
             Key::Down => return Asked::Down,
             Key::Tab => self.open_picker(),
@@ -368,6 +370,11 @@ impl Start {
     /// The row under it.
     pub fn bottom(&self) -> u16 {
         self.area.bottom()
+    }
+
+    /// Whether there is something in the box.
+    pub fn typed(&self) -> bool {
+        !self.message.text().trim().is_empty()
     }
 
     /// Whether the list of folders is open.
