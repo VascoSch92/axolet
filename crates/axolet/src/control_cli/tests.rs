@@ -3,7 +3,7 @@ use tui::buffer::snapshot;
 use tui::keys::{Key, Mouse, MouseDid};
 use types::{Commit, ConversationId, ConversationState, Snapshot, Timestamp};
 
-use super::home::GEAR;
+use super::home::{DOCS, GEAR};
 use super::plugins::OFF;
 use super::versions::changed;
 use super::*;
@@ -1143,6 +1143,30 @@ fn the_settings_go_back_to_the_page_they_were_opened_on() {
     // In the box it is a letter.
     c.key(Key::Char('s'));
     assert!(c.over.is_none() && c.failed.is_none());
+}
+
+#[test]
+fn the_docs_are_opened_by_a_click_and_a_key_and_the_last_row_says_where_they_are() {
+    let mut c = control();
+    c.key(Key::Char('n'));
+    let shown = after(&mut c, &[], 100, 20);
+    let on = |l: &str| l.find(DOCS).map(|at| l[..at].chars().count() as u16);
+    let mut rows = shown.lines().enumerate();
+    let (row, col) = rows.find_map(|(y, l)| Some((y as u16, on(l)?))).unwrap();
+    let last = |c: &mut Control| {
+        let shown = after(c, &[], 100, 20);
+        shown.lines().take(20).last().unwrap().to_string()
+    };
+    assert_eq!(c.key(press(col, row)), Then::Docs);
+    assert!(last(&mut c).contains(super::DOCS));
+    // The next key has the keys back, and goes where it always does. In the
+    // box a `?` is a letter.
+    assert_eq!(c.key(Key::Char('?')), Then::Stay);
+    assert!(!last(&mut c).contains(super::DOCS));
+    c.key(Key::Backspace);
+    c.key(Key::Up);
+    assert_eq!(c.key(Key::Char('?')), Then::Docs);
+    assert!(last(&mut c).contains(super::DOCS));
 }
 
 #[test]
