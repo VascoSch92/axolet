@@ -876,7 +876,9 @@ impl Real {
     /// it. The next one to open removes both.
     fn cleans_up_after_an_axolet_that_was_killed(&self) {
         drop(self.open(&[], 64));
-        let name = format!("run-dead-{}", process::id());
+        // Another test does the same at the same time, with the same engine.
+        let own = self.root.parent().unwrap().file_name().unwrap();
+        let name = format!("run-dead-{}", own.to_str().unwrap().trim_start_matches('.'));
         fs::write(self.root.join(format!("{name}.lock")), "").unwrap();
         fs::create_dir(self.root.join(&name)).unwrap();
         fs::write(self.root.join(&name).join("f"), "x").unwrap();

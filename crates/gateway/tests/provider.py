@@ -64,7 +64,8 @@ def wipe(path):
 
 
 class Workspace:
-    def __init__(self, name, dir, image, network, memory_mb, life_s, secrets):
+    def __init__(self, name, dir, image, network, memory_mb, life_s, now_ns, secrets):
+        self.ahead = time.time_ns() - now_ns
         self.name, self.dir, self.image, self.memory = name, dir, image, memory_mb
         self.root = os.path.join(STORE, name)
         if network != "none":
@@ -79,7 +80,6 @@ class Workspace:
 
     def take(self):
         """Puts the entries that come in where they belong."""
-        now = time.time_ns()
         while True:
             what, fields, data = inbox.get()
             if what == "end":
@@ -100,7 +100,7 @@ class Workspace:
                 with open(path, "wb") as f:
                     f.write(data)
                 os.chmod(path, fields["mode"])
-                then = now - fields["age_ns"]
+                then = fields["mtime_ns"] + self.ahead
                 os.utime(path, ns=(then, then))
         self.had = self.stamps()
 
@@ -185,7 +185,7 @@ class Workspace:
         say("ended", exit_code=code, links=links)
         for path in dirs:
             say("dir", path=path)
-        now, same = time.time_ns(), 0
+        same = 0
         for path, s in files:
             if self.had.get(path) == self.stamp(s):
                 same += 1
@@ -195,9 +195,9 @@ class Workspace:
                     continue
             with open(os.path.join(self.root, path), "rb") as f:
                 data = f.read()
-            age = max(0, now - s.st_mtime_ns)
+            changed = s.st_mtime_ns - self.ahead
             mode = stat.S_IMODE(s.st_mode)
-            say("file", data, path=path, mode=mode, age_ns=age, size=len(data))
+            say("file", data, path=path, mode=mode, mtime_ns=changed, size=len(data))
         say("end")
         self.had = self.stamps()
 

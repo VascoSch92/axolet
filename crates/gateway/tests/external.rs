@@ -143,9 +143,12 @@ fn exec(ws: &dyn Workspace, time: Duration) -> Result<ExecReport, GatewayError> 
 
 const LONG: Duration = Duration::from_secs(60);
 
+/// When what a program gives back was changed.
+const CHANGED: u64 = 1_700_000_000_123_456_789;
+
 fn entry(path: &str, data: &str) -> String {
     let size = data.len();
-    let file = json!({"path": path, "mode": 0o4755, "age_ns": 5_000_000_000_u64, "size": size});
+    let file = json!({"path": path, "mode": 0o4755, "mtime_ns": CHANGED, "size": size});
     format!("{}\n{data}", json!({ "file": file }))
 }
 
@@ -246,7 +249,7 @@ fn what_does_not_answer_or_talks_rubbish_opens_nothing() {
 fn what_a_program_gives_back_stays_in_the_workspace() {
     let ended = |entries: &str| json!([format!("{STARTED}\n{ENDED}\n"), entries]);
     let one = |path: &str| ended(&format!("{}{END}\n", entry(path, "x")));
-    let huge = json!({"file": {"path": "b", "mode": 0, "age_ns": 0, "size": 300 << 20}});
+    let huge = json!({"file": {"path": "b", "mode": 0, "mtime_ns": 0, "size": 300 << 20}});
     let same = |path: &str| ended(&format!("{}\n{END}\n", json!({"same": {"path": path}})));
     let deep = format!("{}\n", json!({"dir": {"path": "x/y"}}));
     let twice = format!("{}{}", entry("b", "1"), entry("b", "2"));
@@ -274,7 +277,7 @@ fn what_a_program_gives_back_stays_in_the_workspace() {
             "more than 256 MiB or 100,000 files",
         ),
         (
-            ended(&json!({"file": {"path": "b", "mode": 0, "age_ns": 0, "size": 9}}).to_string()),
+            ended(&json!({"file": {"path": "b", "mode": 0, "mtime_ns": 0, "size": 9}}).to_string()),
             "in time",
         ),
         (lines(&[STARTED, ENDED, "die"]), "it died"),
@@ -347,7 +350,11 @@ fn what_is_right_is_taken() {
         entries
     ]);
     let played = Played::new(&[("exec", says)]);
-    let ws = played.open(&[file("a", "1"), file("c", "2")]).unwrap();
+    let a = File {
+        modified: Some(SystemTime::UNIX_EPOCH + Duration::from_nanos(CHANGED - 1)),
+        ..file("a", "1")
+    };
+    let ws = played.open(&[a, file("c", "2")]).unwrap();
     let ran = exec(&*ws, LONG).unwrap();
     assert_eq!(
         (ran.exit_code, &ran.stdout[..], &ran.stderr[..]),
@@ -355,10 +362,15 @@ fn what_is_right_is_taken() {
     );
     let mut left = ws.left().unwrap().unwrap();
     left.sort_by(|a, b| a.path.cmp(&b.path));
-    let age = SystemTime::now()
-        .duration_since(left[1].modified.unwrap())
-        .unwrap();
-    assert!((5..60).contains(&age.as_secs()), "{age:?}");
+    // Each side has the time that the other said, however long it took.
+    let at = |ns| Some(SystemTime::UNIX_EPOCH + Duration::from_nanos(ns));
+    assert_eq!(left[1].modified, at(CHANGED));
+    let told = played.told();
+    let of = |what: &str| told.iter().find_map(|t| t.get(what)).unwrap().clone();
+    let sent = of("file")["mtime_ns"].as_u64();
+    assert_eq!(left[0].modified, at(sent.unwrap()));
+    assert_eq!(sent, Some(CHANGED - 1));
+    assert!(of("open")["now_ns"].as_u64() > sent);
     left.iter_mut().for_each(|f| f.modified = None);
     let b = File {
         executable: true,
@@ -382,10 +394,8 @@ fn what_is_right_is_taken() {
     assert_eq!(told[0], json!({"put": {"data": ""}}));
     assert_eq!(told[1], json!({"gone": {"path": "d", "data": ""}}));
     let a = &told[2]["file"];
-    assert_eq!(
-        (&a["path"], &a["data"], &a["age_ns"]),
-        (&json!("a"), &json!("new"), &json!(0))
-    );
+    assert_eq!((&a["path"], &a["data"]), (&json!("a"), &json!("new")));
+    assert!(a["mtime_ns"].as_u64() > of("open")["now_ns"].as_u64());
     assert!(told[3].get("end").is_some() && told[4].get("exec").is_some());
 }
 

@@ -13,7 +13,7 @@
 //! | axolet says | the program answers |
 //! |---|---|
 //! | `hello {protocol}` | `hello {protocol, version, platform, no_network, memory, life}`: what it can enforce. It needs no secret and no connection for that |
-//! | `open {name, dir, image, network: "none", memory_mb, life_s, secrets}` and entries | `opened {memory_mb, life_s}`: what it holds the workspace to |
+//! | `open {name, dir, image, network: "none", memory_mb, life_s, now_ns, secrets}` and entries | `opened {memory_mb, life_s}`: what it holds the workspace to |
 //! | `put {}` and entries | `done {}` |
 //! | `exec {argv, cwd, size}` and its stdin | `started {}`, any `out {stream, size}`, `ended {exit_code, links}`, and entries |
 //! | `stop {}`, while a command runs | the same `ended` and entries, soon |
@@ -21,12 +21,13 @@
 //!
 //! Instead of any answer it may give `error {text}`, and is then done.
 //!
-//! The entries are `dir {path}`, `file {path, mode, age_ns, size}` and
+//! The entries are `dir {path}`, `file {path, mode, mtime_ns, size}` and
 //! `gone {path}`, which is a file or a directory with all in it, and then
 //! `end {}`. A path is relative to the workspace, and a directory comes before
-//! what is in it. An age is how long before now
-//! the file was changed, so that the two clocks need not agree, and `make` can
-//! go by the times. Those after `ended` are all that is in the workspace, not
+//! what is in it. A time is by the clock of axolet, which was at `now_ns` when it
+//! said `open`: the program adds to each what its own clock was ahead then, and
+//! takes it off again. So the two need not agree, the files keep their order,
+//! and `make` can go by it. Those after `ended` are all that is in the workspace, not
 //! what changed. There a `same {path}` is a file as both sides last had it, and
 //! none is `gone`. A link is no entry: it stays with the program, which only
 //! says how many `links` there are. A hard link is a file.
@@ -43,6 +44,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
@@ -126,7 +128,7 @@ enum Said {
     File {
         path: String,
         mode: u32,
-        age_ns: u64,
+        mtime_ns: u64,
         size: u64,
     },
     Same {
@@ -464,7 +466,7 @@ impl Talk {
 
     /// Sends what is in `now` and not in `known`, and what is gone. A file that
     /// was changed since counts as changed now, which is after all that the
-    /// commands wrote. Those of the start have their own ages.
+    /// commands wrote. Those of the start have their own times.
     fn send(&self, dir: &Path, known: &Known, now: &Known, start: bool) -> Result<()> {
         for (path, was) in known {
             let is = now.get(path).map(Option::is_some);
@@ -475,6 +477,7 @@ impl Talk {
                 self.ask(json!({"gone": {"path": path}}));
             }
         }
+        let sent = SystemTime::now();
         for (path, is) in now.iter().filter(|(path, is)| known.get(*path) != Some(is)) {
             let Some(is) = is else {
                 self.ask(json!({"dir": {"path": path}}));
@@ -483,10 +486,10 @@ impl Talk {
             let at = |e: io::Error| failed(format!("the file `{path}`: {e}"));
             let data = fs::read(dir.join(path)).map_err(at)?;
             let modified = fs::metadata(dir.join(path)).and_then(|m| m.modified());
-            let age = modified.map_err(at)?.elapsed().unwrap_or_default();
-            let age = if start { age.as_nanos() as u64 } else { 0 };
+            let changed = if start { modified.map_err(at)? } else { sent };
             let (mode, size) = (is.mode, data.len());
-            let file = json!({"path": path, "mode": mode, "age_ns": age, "size": size});
+            let file =
+                json!({"path": path, "mode": mode, "mtime_ns": nanos(changed), "size": size});
             self.ask(json!({"file": file}));
             let _ = self.to.send(data);
         }
@@ -502,6 +505,13 @@ impl Drop for Talk {
         kill_group(&self.child);
         let _ = self.child.wait();
     }
+}
+
+/// Since 1970. A time before that is none.
+fn nanos(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos() as u64
 }
 
 /// What both sides have, by path: a directory is `None`.
@@ -563,8 +573,8 @@ fn away(link: &Path) -> Result<()> {
     let at = |e: io::Error| failed(format!("{}: {e}", link.display()));
     if fs::symlink_metadata(link).is_err() {
         fs::create_dir_all(link.parent().unwrap_or(link)).map_err(at)?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let to = format!("/tmp/axolet-{:x}", now.unwrap_or_default().as_nanos());
+        // Random: two at the same moment must not get the same one.
+        let to = format!("/tmp/axolet-{:x}", RandomState::new().hash_one(0));
         match symlink(to, link) {
             // Another axolet was first.
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -625,7 +635,8 @@ impl Provider for External {
             locked(&self.running).insert(dir.name.clone(), talk.child.id() as i32);
             talk.ask(json!({"open": {
                 "name": dir.name, "dir": dir.path, "image": image, "network": "none",
-                "memory_mb": spec.memory_mb, "life_s": life_s, "secrets": self.told(),
+                "memory_mb": spec.memory_mb, "life_s": life_s, "now_ns": nanos(SystemTime::now()),
+                "secrets": self.told(),
             }}));
         }
         talk.send(Path::new(&dir.path), &Known::new(), &now, true)?;
@@ -764,7 +775,7 @@ impl Opened {
     /// Puts what the program has in the place of what is here, once all of it is
     /// there and right.
     fn take(&self, talk: &mut Talk, known: &mut Known) -> std::result::Result<(), Over> {
-        let (now, until) = (SystemTime::now(), talk.until(COPIES));
+        let until = talk.until(COPIES);
         let dir = Path::new(&self.dir.path);
         let [new, old] = [".new", ".old"].map(|half| format!("{}{half}", self.dir.path));
         let [new, old] = [Path::new(&new), Path::new(&old)];
@@ -799,7 +810,7 @@ impl Opened {
             match said {
                 Said::Dir { .. } => fs::create_dir(&to).map_err(at)?,
                 Said::Same { path } => fs::hard_link(dir.join(path), &to).map_err(at)?,
-                Said::File { mode, age_ns, .. } => {
+                Said::File { mode, mtime_ns, .. } => {
                     let file = OpenOptions::new().write(true).create_new(true).open(&to);
                     let mut file = file.map_err(at)?;
                     talk.bytes(bytes, until, &mut |some| {
@@ -807,9 +818,8 @@ impl Opened {
                     })?;
                     let mode = Permissions::from_mode(mode & 0o777 | 0o600);
                     file.set_permissions(mode).map_err(failed)?;
-                    let then = now.checked_sub(Duration::from_nanos(age_ns));
-                    file.set_modified(then.unwrap_or(UNIX_EPOCH))
-                        .map_err(failed)?;
+                    let changed = UNIX_EPOCH + Duration::from_nanos(mtime_ns);
+                    file.set_modified(changed).map_err(failed)?;
                 }
                 _ => unreachable!("it is an entry"),
             }
