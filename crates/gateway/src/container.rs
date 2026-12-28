@@ -14,12 +14,15 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::process;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kernel::Capabilities;
 use types::Claims;
 
-use crate::provider::{Dir, Provider, Reaped, Stuck, Workspace, WorkspaceSpec, clean, starts_in};
+use crate::provider::{
+    Dir, Provider, Reaped, Stuck, Workspace, WorkspaceSpec, clean, open, starts_in,
+};
 use crate::{
     Command, ExecReport, GatewayError, Out, Result, SandboxBackend, Secret, Stop, failed, run,
 };
@@ -218,7 +221,7 @@ impl Provider for Container {
             dir: Dir::new(
                 &self.root,
                 spec,
-                Box::new(move |name, hung| engine.reap(name, hung)),
+                Arc::new(move |name, hung| engine.reap(name, hung)),
             )?,
         });
         opened.check()?;
@@ -329,7 +332,11 @@ impl Opened {
         let cwd = starts_in(&self.dir.path, &cmd.cwd)?;
         let args = self.create(cmd, &cwd);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let made = self.engine.ask(&args, ANSWERS)?;
+        let made = {
+            // Not once all are removed.
+            let _open = open();
+            self.engine.ask(&args, ANSWERS)?
+        };
         // The engine may warn before it says the id.
         let id = made.lines().last().unwrap_or_default();
         let mut c = process::Command::new(self.engine.program());
