@@ -33,8 +33,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a version tag"; exit 1; }
+          gh release view "$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install && rustup target add "$TARGET" && rustc --version
@@ -90,7 +92,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check "$NAME.tar.gz.sha256"
-          exit 0
           have="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
           if grep -qxF "$NAME.tar.gz.sha256" <<< "$have"; then
             echo "the release has it already"

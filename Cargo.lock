@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "agent-loop"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "event-log",
  "gateway",
@@ -148,7 +148,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "axolet"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "agent-loop",
  "clap",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "event-log"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "loom",
  "proptest",
@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "gateway"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "event-log",
  "kernel",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "harness"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "agent-loop",
  "event-log",
@@ -1119,7 +1119,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "host"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "event-log",
  "gateway",
@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "kernel"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "types",
@@ -2841,7 +2841,7 @@ dependencies = [
 
 [[package]]
 name = "train"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "agent-loop",
  "event-log",
@@ -2862,7 +2862,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "tui"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "insta",
  "libc",
@@ -2878,7 +2878,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "types"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "jsonschema",
  "proptest",
@@ -3000,7 +3000,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "versions"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "agent-loop",
  "event-log",
