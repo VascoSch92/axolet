@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use train::{Access, Placed, Record, Registry};
 use types::{
     ArtifactKind, Body, By, CallDeclared, CallId, CallState, CallStateChange, Claims,
-    ConversationId, ConversationStarted, Decision, Risk, Timestamp,
+    ConversationId, ConversationStarted, Decision, Risk, RunEnd, Timestamp,
 };
 
 /// Python 3.13 on Alpine, for each processor.
@@ -517,6 +517,25 @@ fn a_conversation_is_run_again_and_its_answers_stay_private() {
         assert!(listed.contains(has), "{has}: {listed}");
     }
 
+    // The screen has all of it, as it is yours.
+    let shown = harness::env::envs(&w.source()).unwrap();
+    let [env] = &shown[..] else {
+        panic!("{shown:?}");
+    };
+    assert_eq!((&env.id, &env.conversation.0), (&id, &c));
+    let is = env.is.as_ref().unwrap();
+    assert_eq!(is.prompt, "total() is wrong. Fix it.");
+    assert_eq!((&*is.image, is.seconds, is.memory_mb), (PYTHON, 300, 256));
+    let tests: Vec<_> = is.tests.iter().map(|t| (&*t.command, &*t.prints)).collect();
+    assert_eq!(tests, [(some, "zq-answer 3\n"), (&*none, "0\n")]);
+    let runs: Vec<_> = is.runs.iter().map(|r| r.ended.as_ref().unwrap()).collect();
+    assert_eq!(runs.len(), 2);
+    assert!(is.runs[0].began >= is.runs[1].began);
+    assert!(
+        runs.iter()
+            .all(|r| r.end == RunEnd::Finished && r.tokens == 30)
+    );
+
     // A run is no conversation, and no artifact. What there is is of `c`.
     assert_eq!(w.conversations(), BTreeSet::from([c.clone()]));
     let began = JsonlStore::new(w.store());
@@ -757,12 +776,16 @@ fn without_tests_there_is_no_grade_and_what_is_held_back_is_not_used() {
         !listed.contains(&c) && !listed.contains("total()"),
         "{listed}"
     );
+    let shown = harness::env::envs(&w.source()).unwrap();
+    assert!(shown.len() == 2 && shown.iter().all(|env| env.is.is_none()));
     assert_eq!((w.files("registry"), w.model.asked()), (there, asked));
 
     // While training is at work nothing is read.
     let record = Record::open(&w.store());
     let _held = record.hold().unwrap();
     assert!(w.fails(&["list"], "").contains("try again when it is done"));
+    let shown = harness::env::envs(&w.source()).unwrap_err().to_string();
+    assert!(shown.contains("training is at work"), "{shown}");
 }
 
 /// The source of an older axolet has a `verify-tests` that takes no settings.

@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use tui::buffer::spans;
 use tui::draw::one_row;
 use tui::ratatui::buffer::Buffer;
-use tui::ratatui::layout::{Constraint, Layout, Rect};
+use tui::ratatui::layout::Rect;
 use tui::ratatui::style::Modifier;
 use tui::ratatui::text::Line;
 use tui::{Spans, Style};
 use versions::{FileChange, Version, Versions};
 
-use super::home::{HIGH, HOME};
+use super::home::halves;
 use super::list::{
     Item, List, command, count, day, framed, in_sight, line, noted, scrollbar, short, title,
 };
@@ -20,10 +20,6 @@ use crate::graph;
 use crate::graph::{Node, ROWS};
 use crate::overview::{Agent, Candidate, Changes};
 use crate::text::{clean_line, home_short};
-
-/// From this width on the window with what the chosen one changed is beside the
-/// graph, and else under it.
-const BESIDE: u16 = 72;
 
 /// What is in the graph of the versions, from the top.
 pub(super) enum Shown<'a> {
@@ -122,33 +118,11 @@ impl Control {
         if self.open.is_none() {
             self.focus = Focus::Page;
         }
-        let all = buffer.area;
-        let width = all.width.min(HOME);
-        let x = all.x + (all.width - width) / 2;
-        let [body, keys] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)])
-            .areas(Rect::new(x, all.y, width, all.height));
-        // The name and an empty row, and the rest: as high as the home page, so
-        // that nothing moves from one version to the next.
-        let high = body.height.min(HIGH);
-        let above = (body.height - high) / 2;
-        let [_, name, _, rest, _] = Layout::vertical([
-            Constraint::Length(above),
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(high.saturating_sub(2)),
-            Constraint::Min(0),
-        ])
-        .areas(body);
-        let half = [Constraint::Fill(1); 2];
-        let [graph, pane] = match width >= BESIDE {
-            true => Layout::horizontal(half).areas(rest),
-            false => Layout::vertical(half).areas(rest),
-        };
-        let list = self.items();
+        let [name, graph, pane, keys] = halves(buffer.area);
         self.bar(name, buffer);
-        self.draw_graph(list, graph, buffer);
+        self.draw_graph(self.items(), graph, buffer);
         self.draw_pane(pane, buffer);
-        self.keys(Rect::new(all.x, keys.y, all.width, keys.height), buffer);
+        self.keys(keys, buffer);
     }
 
     /// The commits, each beside its place in the graph, with a circle around

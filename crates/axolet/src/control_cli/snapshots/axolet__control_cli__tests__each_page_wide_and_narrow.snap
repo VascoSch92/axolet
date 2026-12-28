@@ -34,17 +34,17 @@ expression: "all.join(\"\\n\")"
 
  axolet › Data                                                                                                ┊
 ╭ Trajectories 3 ─────────────────╮   ╭ Envs 1 ────────────────────────╮   ╭ RL envs 0 ──────────────────────╮┊
-│ What the agent did, step by     │   │ The files a conversation       │   │ An env with a task and a check. │┊
-│ step.                           │   │ started from.                  │   │                                 │┊
-│                                 │   │                                │   │ None yet: axolet can't add a    │┊
-│▌ Sort the photos                │   │  Write a parser for dates, wi… │   │ check.                          │┊
-│▌ 9 calls · 4 answers            │   │  /w/app                        │   │                                 │┊
+│ What the agent did, step by     │   │ The files a conversation       │   │ An env with tests: a run of it  │┊
+│ step.                           │   │ started from.                  │   │ is graded.                      │┊
 │                                 │   │                                │   │                                 │┊
-│  Write a parser for dates, wit… │ → │                                │ → │                                 │┊
-│  9 calls · 4 answers            │   │                                │   │                                 │┊
+│▌ Sort the photos                │   │ 2 have none:                   │   │ None yet: `axolet env make`     │┊
+│▌ 9 calls · 4 answers            │   │ 1: the workspace has more than │   │ takes tests.                    │┊
+│                                 │   │ 200 MB of files                │   │                                 │┊
+│  Write a parser for dates, wit… │ → │ 1: it started before axolet    │ → │                                 │┊
+│  9 calls · 4 answers            │   │ kept them                      │   │                                 │┊
 │                                 │   │                                │   │                                 │┊
-│  Fix the \x1b[2J build          │   │                                │   │                                 │┊
-│  9 calls · 4 answers            │   │                                │   │                                 │┊
+│  Fix the \x1b[2J build          │   │  Write a parser for dates, wi… │   │                                 │┊
+│  9 calls · 4 answers            │   │  not made yet · /w/app         │   │                                 │┊
 │                                 │   │                                │   │                                 │┊
 ╰─────────────────────────────────╯   ╰────────────────────────────────╯   ╰─────────────────────────────────╯┊
                     ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊
@@ -124,11 +124,11 @@ expression: "all.join(\"\\n\")"
 
  axolet › Data                                                                                      ┊
 ╭ Trajectories 3 ─────────────╮   ╭ Envs 1 ──────────────────────╮   ╭ RL envs 0 ──────────────────╮┊
-│ What the agent did, step by ┃   │ The files a conversation     │   │ An env with a task and a    │┊
-│ step.                       ┃   │ started from.                │   │ check.                      │┊
+│ What the agent did, step by ┃   │ The files a conversation     │   │ An env with tests: a run of │┊
+│ step.                       ┃   │ started from.                │   │ it is graded.               │┊
 │                             │ → │                              │ → │                             │┊
-│▌ Sort the photos            │   │  Write a parser for dates, … │   │ None yet: axolet can't add a│┊
-│▌ 9 calls · 4 answers        │   │  /w/app                      │   │ check.                      │┊
+│▌ Sort the photos            │   │ 2 have none:                 │   │ None yet: `axolet env make` │┊
+│▌ 9 calls · 4 answers        │   │ 1: the workspace has more    │   │ takes tests.                │┊
 ╰─────────────────────────────╯   ╰──────────────────────────────╯   ╰─────────────────────────────╯┊
                ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave               ┊
 0 #d65480+1|a
@@ -155,7 +155,7 @@ expression: "all.join(\"\\n\")"
 2 dim|The files a conversation
 2 border|│
 2 border|│
-2 dim|An env with a task and a
+2 dim|An env with tests: a run of
 2 border|│
 3 you|│
 3 dim|step.
@@ -164,7 +164,7 @@ expression: "all.join(\"\\n\")"
 3 dim|started from.
 3 border|│
 3 border|│
-3 dim|check.
+3 dim|it is graded.
 3 border|│
 4 you|│
 4 you|│
@@ -179,19 +179,19 @@ expression: "all.join(\"\\n\")"
 5 1| Sort the photos            
 5 you|│
 5 border|│
-5 dim|…
+5 dim|2 have none:
 5 border|│
 5 border|│
-5 dim|None yet: axolet can't add a
+5 dim|None yet: `axolet env make`
 5 border|│
 6 you|│▌
 6 dim|9 calls · 4 answers
 6 you|│
 6 border|│
-6 dim|/w/app
+6 dim|1: the workspace has more
 6 border|│
 6 border|│
-6 dim|check.
+6 dim|takes tests.
 6 border|│
 7 you|╰─────────────────────────────╯
 7 border|╰──────────────────────────────╯

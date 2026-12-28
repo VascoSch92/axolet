@@ -4,6 +4,7 @@
 
 mod archive;
 mod data;
+mod env;
 mod home;
 mod keys;
 mod list;
@@ -40,7 +41,8 @@ use crate::start::{Start, folders};
 use crate::story::Story;
 use crate::text::clean_line;
 use archive::{delete, place, task};
-use data::{TRAJECTORIES, env};
+use data::TRAJECTORIES;
+use env::Parts;
 use list::{Item, List, count, framed};
 use plugins::{ROW, STEPS, about_plugin};
 use running::{Ended, Running};
@@ -346,6 +348,28 @@ enum Open {
     /// Lines, and how many of their rows are scrolled away.
     Lines(Vec<Spans>, usize),
     Story(Story),
+    /// An env, in parts.
+    Env(Parts),
+}
+
+impl Open {
+    /// Its lines, if they are what is shown of it, and how many of their rows
+    /// are scrolled away.
+    fn lines(&self) -> Option<(&[Spans], usize)> {
+        match self {
+            Open::Lines(lines, top) => Some((lines, *top)),
+            Open::Env(parts) => Some((&parts.part().lines, parts.top)),
+            Open::Story(_) => None,
+        }
+    }
+
+    fn top(&mut self) -> Option<&mut usize> {
+        match self {
+            Open::Lines(_, top) => Some(top),
+            Open::Env(parts) => Some(&mut parts.top),
+            Open::Story(_) => None,
+        }
+    }
 }
 
 impl Control {
@@ -419,7 +443,7 @@ impl Control {
             Page::Archive => self.ids().collect(),
             Page::Data => {
                 let column = self.column(self.column).into_iter();
-                column.map(|t| t.id.clone()).collect()
+                column.map(|d| d.id().to_string()).collect()
             }
             Page::Versions => {
                 let shown = self.seen.agent.as_ref().map(shown).unwrap_or_default();
@@ -442,6 +466,7 @@ impl Control {
         let mut seen = Overview {
             conversations: self.seen.conversations.clone(),
             unread: Vec::new(),
+            envs: std::mem::replace(&mut self.seen.envs, Ok(Vec::new())),
             agent,
         };
         seen.follow(&self.store);
@@ -628,10 +653,10 @@ impl Control {
                 Some(self.story(t))
             }
             Page::Data => {
-                let t = *self.column(self.column).get(k)?;
+                let datum = *self.column(self.column).get(k)?;
                 Some(match self.column {
-                    TRAJECTORIES => self.story(t),
-                    _ => Open::Lines(env(t, &self.store), 0),
+                    TRAJECTORIES => self.story(datum.talk),
+                    _ => Open::Env(self.parts_of(datum)),
                 })
             }
             Page::Versions => {
@@ -687,8 +712,14 @@ impl Control {
         if self.page == Page::Versions && self.seen.agent.is_ok() {
             return self.draw_versions(buffer);
         }
-        self.bar(bar, buffer);
         self.choose(|n| n);
+        if self.page == Page::Data && self.inside() {
+            self.load();
+            if self.parts().is_some() {
+                return self.draw_env(buffer);
+            }
+        }
+        self.bar(bar, buffer);
         if self.page == Page::Data && !self.inside() {
             self.draw_columns(body, buffer);
             return self.keys(keys, buffer);
@@ -761,6 +792,7 @@ impl Control {
                 None => Some("Settings".into()),
             },
             None if self.home() => None,
+            None if self.parts().is_some() => Some("Data › Env".into()),
             None => Some(PAGES[self.at()].1.into()),
         };
         if let Some(page) = page {

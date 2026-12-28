@@ -24,9 +24,10 @@ impl Control {
     pub(super) fn text(&self) -> (Cow<'_, [Line<'static>]>, usize) {
         let (rows, top): (Cow<[Line]>, usize) = match &self.open {
             Some((.., Open::Story(story))) => (story.text().into(), story.place().1),
-            Some((.., Open::Lines(lines, top))) => {
+            Some((.., open)) => {
+                let (lines, top) = open.lines().unwrap_or_default();
                 let rows = lines.iter().flat_map(|l| wrapped(l, self.inner.width));
-                (rows.collect::<Vec<_>>().into(), *top)
+                (rows.collect::<Vec<_>>().into(), top)
             }
             None => (Vec::new().into(), 0),
         };
@@ -44,8 +45,14 @@ impl Control {
     fn wheel(&mut self, down: bool) {
         match &mut self.open {
             Some((.., Open::Story(story))) => story.wheel(down),
-            Some((.., Open::Lines(_, top))) if down => *top = top.saturating_add(WHEEL),
-            Some((.., Open::Lines(_, top))) => *top = top.saturating_sub(WHEEL),
+            Some((.., open)) => {
+                if let Some(top) = open.top() {
+                    *top = match down {
+                        true => top.saturating_add(WHEEL),
+                        false => top.saturating_sub(WHEEL),
+                    };
+                }
+            }
             None => {}
         }
     }
@@ -88,6 +95,11 @@ impl Control {
                     self.go(page);
                 } else if self.name.contains(at) {
                     self.go_home();
+                } else if self.list.contains(at) && self.parts().is_some() {
+                    let k = usize::from(m.row - self.list.y) / ROWS;
+                    if let Some(parts) = self.parts_mut() {
+                        parts.choose(k);
+                    }
                 } else if self.list.contains(at) {
                     let versions = self.page == Page::Versions;
                     let tall = if versions { ROWS } else { TALL };
@@ -113,6 +125,9 @@ impl Control {
                     self.choose_in(k, top + usize::from(m.row - list.y));
                 } else if self.pane.contains(at) {
                     self.enter();
+                    if let Some(parts) = self.parts_mut() {
+                        parts.reading = true;
+                    }
                     // It is a click if it goes up where it went down.
                     if self.inner.contains(at) {
                         self.pressed = self.on_text(m);
@@ -123,6 +138,8 @@ impl Control {
             MouseDid::WheelUp | MouseDid::WheelDown => {
                 if self.pane.contains(at) {
                     self.wheel(down);
+                } else if let Some(parts) = self.parts_mut() {
+                    parts.step(down);
                 } else if down {
                     self.choose(|n| n + 1);
                 } else {
