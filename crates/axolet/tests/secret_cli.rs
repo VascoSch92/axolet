@@ -1,4 +1,4 @@
-//! `eft secret set`, `list` and `rm`, run as the real binary with its own
+//! `axolet secret set`, `list` and `rm`, run as the real binary with its own
 //! `HOME` in a temp dir, and `FileSecrets` over the file they write.
 
 #![cfg(unix)]
@@ -17,15 +17,15 @@ use kernel::{Action, Grant, Proposal, Turn, TurnInput};
 use tempfile::TempDir;
 use types::{BlobRef, CallId, Claims, ConversationId, Decision, Digest, Risk};
 
-fn eft(home: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+fn axolet(home: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.env("HOME", home).args(args);
     cmd
 }
 
-/// Runs `eft` with `input` on stdin.
+/// Runs `axolet` with `input` on stdin.
 fn run(home: &Path, args: &[&str], input: &str) -> Output {
-    let mut child = eft(home, args)
+    let mut child = axolet(home, args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -47,7 +47,7 @@ fn text(out: &Output) -> String {
 }
 
 fn dir(home: &Path) -> PathBuf {
-    home.join(".eft")
+    home.join(".axolet")
 }
 
 fn file(home: &Path) -> PathBuf {
@@ -266,7 +266,7 @@ fn sets_at_once_lose_no_secret() {
     let home = home.path();
     let children: Vec<_> = (0..16)
         .map(|i| {
-            let mut child = eft(home, &["secret", "set", &format!("k{i:02}")])
+            let mut child = axolet(home, &["secret", "set", &format!("k{i:02}")])
                 .stdin(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -297,7 +297,7 @@ fn list_ends_quietly_when_stdout_is_closed() {
     }
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let out = eft(home, &["secret", "list"])
+    let out = axolet(home, &["secret", "list"])
         .stdout(writer)
         .stderr(Stdio::piped())
         .output()
@@ -344,9 +344,9 @@ fn echoes(terminal: &File) -> bool {
     term.c_lflag & libc::ECHO != 0
 }
 
-/// `eft secret set NAME` on the terminal, once it shows its prompt.
+/// `axolet secret set NAME` on the terminal, once it shows its prompt.
 fn prompted(home: &Path, terminal: &File) -> std::process::Child {
-    let mut child = eft(home, &["secret", "set", "typed"])
+    let mut child = axolet(home, &["secret", "set", "typed"])
         .stdin(terminal.try_clone().unwrap())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

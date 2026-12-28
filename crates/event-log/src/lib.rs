@@ -37,7 +37,7 @@ pub const GATE: &str = "gate";
 pub const REGISTRY: &str = "registry";
 
 /// What is between the id of a conversation and the rest of the id of a
-/// sub-agent that it started. No id that eft makes has it otherwise.
+/// sub-agent that it started. No id that axolet makes has it otherwise.
 const AGENT: &str = ".agent-";
 
 /// The id of the `k`th sub-agent, from 1, that `call` of `parent` starts. It

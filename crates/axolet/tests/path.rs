@@ -231,8 +231,9 @@ impl Model {
                     tell.send(serde_json::from_str(last).unwrap()).ok()?;
                     Some(json!({"content": does.recv().ok()?.to_string()}))
                 });
-                // eft asks without a body whether the server is there. There is
-                // no answer either once the search of the test has failed.
+                // axolet asks without a body whether the server is there.
+                // There is no answer either once the search of the test has
+                // failed.
                 let (status, reply) = match message {
                     None => ("401 X", String::new()),
                     Some(message) => {
@@ -358,20 +359,20 @@ allow = "all"
 }
 
 impl World {
-    /// The agent that `eft init` makes, with the plugins of a recipe that makes
-    /// its tasks with `tasks`, and the conversations.
+    /// The agent that `axolet init` makes, with the plugins of a recipe that
+    /// makes its tasks with `tasks`, and the conversations.
     fn new(tasks: &str) -> World {
         let w = World {
             tmp: tempfile::tempdir().unwrap(),
             model: Model::new(),
         };
         let url = format!("http://127.0.0.1:{}/v1/chat/completions", w.model.port);
-        w.eft(&["init", "--model", "m", "--url", &url]);
+        w.axolet(&["init", "--model", "m", "--url", &url]);
         let source = w.source();
-        let manifest = fs::read_to_string(source.join("eft.toml")).unwrap();
+        let manifest = fs::read_to_string(source.join("axolet.toml")).unwrap();
         let manifest = manifest.replace("[model]\n", "[model]\nstream = false\n");
         fs::write(
-            source.join("eft.toml"),
+            source.join("axolet.toml"),
             format!("store = \"../store\"\n{manifest}"),
         )
         .unwrap();
@@ -406,27 +407,28 @@ impl World {
     }
 
     fn source(&self) -> PathBuf {
-        self.tmp.path().join(".eft/source")
+        self.tmp.path().join(".axolet/source")
     }
 
     fn store(&self) -> PathBuf {
-        self.tmp.path().join(".eft/store")
+        self.tmp.path().join(".axolet/store")
     }
 
     fn command(&self, args: &[&str]) -> Command {
         let own = PathBuf::from(std::env::var_os("HOME").unwrap());
         let or = |name: &str, dir: &str| std::env::var_os(name).unwrap_or(own.join(dir).into());
-        let mut eft = Command::new(env!("CARGO_BIN_EXE_eft"));
-        eft.args(args)
+        let mut axolet = Command::new(env!("CARGO_BIN_EXE_axolet"));
+        axolet
+            .args(args)
             .env("HOME", self.tmp.path())
             .env("CARGO_HOME", or("CARGO_HOME", ".cargo"))
             .env("RUSTUP_HOME", or("RUSTUP_HOME", ".rustup"))
             .stdin(Stdio::null());
-        eft
+        axolet
     }
 
-    /// What `eft` says without a terminal.
-    fn eft(&self, args: &[&str]) -> String {
+    /// What `axolet` says without a terminal.
+    fn axolet(&self, args: &[&str]) -> String {
         let out = self.command(args).output().unwrap();
         let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
         assert!(out.status.success(), "{args:?}: {said}");
@@ -499,8 +501,8 @@ impl World {
         let log = JsonlStore::new(self.store());
         let before = log.conversations().unwrap();
         let task = prompt("zq-you");
-        let mut eft = self.command(&["run", "-p", &task, "--allow", "all"]);
-        let out = eft.current_dir(work.path()).output().unwrap();
+        let mut axolet = self.command(&["run", "-p", &task, "--allow", "all"]);
+        let out = axolet.current_dir(work.path()).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         let mut new = log.conversations().unwrap();
         new.retain(|id| !before.contains(id));
@@ -845,7 +847,7 @@ fn path(w: &World, tasks: &str) {
     // It does what the runs showed, until you go back.
     let helped = (vec!["shell Refused".into(), "fs Done".into()], false);
     assert_eq!(w.runs(), helped);
-    w.eft(&["rollback", &format!("{tag}^")]);
+    w.axolet(&["rollback", &format!("{tag}^")]);
     assert_eq!(git(&source, &["rev-parse", "HEAD"]), better.main.0);
     assert_eq!(w.runs(), baseline);
 }
@@ -855,7 +857,7 @@ fn path(w: &World, tasks: &str) {
 fn a_conversation_becomes_a_better_version_and_a_rollback_undoes_it() {
     let w = World::new("task-original");
     path(&w, "task-original");
-    // Another generator of tasks in the recipe, and nothing else. eft keeps
+    // Another generator of tasks in the recipe, and nothing else. axolet keeps
     // what it built in the store, by what it was built from.
     let other = World::new("fixture-first");
     let built = |w: &World| w.store().join("artifacts");

@@ -121,7 +121,7 @@ impl Step {
     /// Keeps `why` for you. The search is told only that it failed.
     fn failed(&self, why: Error) -> RequestError {
         self.state().failed = Some(why);
-        RequestError::Failed("it failed: eft tells the owner why".into())
+        RequestError::Failed("it failed: axolet tells the owner why".into())
     }
 
     /// `e` of an artifact that the search named. Its text can name others, so

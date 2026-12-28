@@ -136,7 +136,7 @@ impl Runs {
         let [task, environment, verifier] = &read[..] else {
             unreachable!("there are three")
         };
-        // Another eft may have written another plan.
+        // Another axolet may have written another plan.
         let Ok(plan) = serde_json::from_value::<ExecutionPlan>(named.plan.clone()) else {
             return Ok(None);
         };

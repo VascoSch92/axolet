@@ -257,7 +257,7 @@ pub(super) fn short(commit: &Commit) -> String {
     commit.0.get(..8).unwrap_or(&commit.0).into()
 }
 
-/// As `2026-12-21 17:11`, in UTC, as `eft list` has it.
+/// As `2026-12-21 17:11`, in UTC, as `axolet list` has it.
 pub(crate) fn day(at: Timestamp) -> String {
     let at = at.to_string();
     at.get(..16).unwrap_or(&at).replace('T', " ")

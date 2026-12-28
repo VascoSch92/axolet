@@ -1,10 +1,10 @@
-//! The chats that `eft` alone started. Each is an `eft run` of its own, which
-//! has the screen until you leave it. In the middle of a turn it goes on
+//! The chats that `axolet` alone started. Each is an `axolet run` of its own,
+//! which has the screen until you leave it. In the middle of a turn it goes on
 //! without, and has the screen again when you open it.
 //!
 //! The two talk over a socket. The chat writes its conversation's id when it
-//! gives the screen up, and `eft` a byte to give it back, which the chat
-//! answers with an empty line. When `eft` ends, however it does, the socket
+//! gives the screen up, and `axolet` a byte to give it back, which the chat
+//! answers with an empty line. When `axolet` ends, however it does, the socket
 //! closes, and a chat without the screen stops its turn and ends.
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -33,13 +33,13 @@ pub(super) struct Running {
 }
 
 impl Running {
-    /// Runs `eft run` in this terminal.
+    /// Runs `axolet run` in this terminal.
     fn start(chat: &Chat) -> Result<Running, String> {
-        let said = |e: std::io::Error| format!("eft run: {e}");
-        let eft = std::env::current_exe().map_err(|e| e.to_string())?;
+        let said = |e: std::io::Error| format!("axolet run: {e}");
+        let axolet = std::env::current_exe().map_err(|e| e.to_string())?;
         let (ours, its) = UnixStream::pair().map_err(said)?;
         let fd = its.as_raw_fd();
-        let mut run = Command::new(eft);
+        let mut run = Command::new(axolet);
         run.args(["run", "--within", &fd.to_string()]);
         match chat {
             Chat::New { folder, message } => {
@@ -78,7 +78,7 @@ impl Running {
 
     /// Waits for its end. Fails with what it said if it could not run.
     fn end(&mut self) -> Result<Ended, String> {
-        let ended = self.child.wait().map_err(|e| format!("eft run: {e}"))?;
+        let ended = self.child.wait().map_err(|e| format!("axolet run: {e}"))?;
         match ended.code() {
             Some(0) => return Ok(Ended::Back),
             Some(code) if code == i32::from(LEAVE_ALL) => return Ok(Ended::Exit),
@@ -93,7 +93,7 @@ impl Running {
         }
         let said = String::from_utf8_lossy(&said);
         // Without a word it was a Ctrl-C.
-        match said.lines().find_map(|line| line.strip_prefix("eft: ")) {
+        match said.lines().find_map(|line| line.strip_prefix("axolet: ")) {
             Some(why) => Err(why.into()),
             None => Ok(Ended::Back),
         }

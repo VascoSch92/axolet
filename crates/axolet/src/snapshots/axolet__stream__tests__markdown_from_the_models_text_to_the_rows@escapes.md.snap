@@ -1,7 +1,7 @@
 ---
-source: crates/eft/src/stream.rs
+source: crates/axolet/src/stream.rs
 expression: "shown.join(\"\\n\")"
-input_file: crates/eft/tests/markdown/escapes.md
+input_file: crates/axolet/tests/markdown/escapes.md
 ---
 width 40:
  Text that tries \x1b[2Jto clear the        ┊

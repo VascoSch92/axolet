@@ -1,8 +1,8 @@
 ---
-source: crates/eft/src/control_cli/tests.rs
+source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
- eft › Archive                                                                                                ┊
+ axolet › Archive                                                                                             ┊
 ╭ 4 conversations ─────────────────╮╭ Sort the photos ───────────────────────────────────────────────────────╮┊
 │▌ Sort the photos                 ││ Workspace  /w/app                                                      │┊
 │▌ 2026-12-04 10:15 · 9 calls · /… ││                                                                        │┊
@@ -19,7 +19,7 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────╯┊
             ↑↓ choose   enter continue   → read   p pin   R rename   D delete   esc home   q leave            ┊
 
- eft › Archive                              ┊
+ axolet › Archive                           ┊
 ╭ 4 conversations ─────────────────────────╮┊
 │▌ Sort the photos                         ┃┊
 │▌ 2026-12-04 10:15 · 9 calls · /w/app     ┃┊
@@ -32,12 +32,12 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────────╯┊
 ↑↓ choose   enter continue   → read   p pin ┊
 
- eft › Data                                                                                                   ┊
+ axolet › Data                                                                                                ┊
 ╭ Trajectories 3 ─────────────────╮   ╭ Envs 1 ────────────────────────╮   ╭ RL envs 0 ──────────────────────╮┊
 │ What the agent did, step by     │   │ The files a conversation       │   │ An env with a task and a check. │┊
 │ step.                           │   │ started from.                  │   │                                 │┊
-│                                 │   │                                │   │ None yet: eft can't add a check.│┊
-│▌ Sort the photos                │   │  Write a parser for dates, wi… │   │                                 │┊
+│                                 │   │                                │   │ None yet: axolet can't add a    │┊
+│▌ Sort the photos                │   │  Write a parser for dates, wi… │   │ check.                          │┊
 │▌ 9 calls · 4 answers            │   │  /w/app                        │   │                                 │┊
 │                                 │   │                                │   │                                 │┊
 │  Write a parser for dates, wit… │ → │                                │ → │                                 │┊
@@ -49,7 +49,7 @@ expression: "all.join(\"\\n\")"
 ╰─────────────────────────────────╯   ╰────────────────────────────────╯   ╰─────────────────────────────────╯┊
                     ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊
 
- eft › Data                                 ┊
+ axolet › Data                              ┊
 ╭ Trajectories 3 ──────────────────────────╮┊
 │ What the agent did, step by step.        ┃┊
 │                                          ┃┊
@@ -62,16 +62,16 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────────╯┊
 ←→ column   ↑↓ choose   enter open   esc hom┊
 
-            eft › Versions                                                                                    ┊
+            axolet › Versions                                                                                 ┊
                                                                                                               ┊
            ╭ 2 versions on main, 1 fork ──────────────╮╭ Not committed in cand/3f9a1c2e ──────────╮           ┊
            │   ◎ Not committed in cand/3f9a1c2e       ││ on cccccccc · in /c/3f9a1c2e             │           ┊
            │   │                                      ││                                          │           ┊
-           │   ● Try another policy  rejected cand/3… ││ eft.toml                                 │           ┊
+           │   ● Try another policy  rejected cand/3… ││ axolet.toml                              │           ┊
            │   │                                      ││ new \x1b[2J.md                           │           ┊
            │ ● │ Add policy-no-rm  main               ││                                          │           ┊
            │ │ │                                      ││ To make a version of them                │           ┊
-           │ ●─╯ eft init  live                       ││ cd /c/3f9a1c2e && git add -A && git      │           ┊
+           │ ●─╯ axolet init  live                    ││ cd /c/3f9a1c2e && git add -A && git      │           ┊
            │                                          ││ commit                                   │           ┊
            │                                          ││                                          │           ┊
            │                                          ││                                          │           ┊
@@ -79,7 +79,7 @@ expression: "all.join(\"\\n\")"
            ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯           ┊
                          ↑↓ choose   enter scroll   esc home   r read again   q leave                         ┊
 
- eft › Versions                             ┊
+ axolet › Versions                          ┊
                                             ┊
 ╭ 2 versions on main, 1 fork ──────────────╮┊
 │   ◎ Not committed in cand/3f9a1c2e       ┃┊
@@ -92,7 +92,7 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────────╯┊
 ↑↓ choose   enter scroll   esc home   r read┊
 
-            eft › Plugins                                                                                     ┊
+            axolet › Plugins                                                                                  ┊
                                                                                                               ┊
            ╭ Chat ────────────────────────────────────────────────────────────────────────────────╮           ┊
            │  context            →  model             →  policies           →  tools              │           ┊
@@ -109,7 +109,7 @@ expression: "all.join(\"\\n\")"
            ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
                                ←→↑↓ choose   esc home   r read again   q leave                                ┊
 
- eft › Plugins                              ┊
+ axolet › Plugins                           ┊
                                             ┊
 ╭ Chat ────────────────────────────────────╮┊
 │  context →  model  →  policies→  tools   │┊
@@ -122,17 +122,20 @@ expression: "all.join(\"\\n\")"
 ╭ model-http ──────────────────────────────╮┊
 ←→↑↓ choose   esc home   r read again   q le┊
 
- eft › Data                                                                                         ┊
+ axolet › Data                                                                                      ┊
 ╭ Trajectories 3 ─────────────╮   ╭ Envs 1 ──────────────────────╮   ╭ RL envs 0 ──────────────────╮┊
 │ What the agent did, step by ┃   │ The files a conversation     │   │ An env with a task and a    │┊
 │ step.                       ┃   │ started from.                │   │ check.                      │┊
 │                             │ → │                              │ → │                             │┊
-│▌ Sort the photos            │   │  Write a parser for dates, … │   │ None yet: eft can't add a   │┊
+│▌ Sort the photos            │   │  Write a parser for dates, … │   │ None yet: axolet can't add a│┊
 │▌ 9 calls · 4 answers        │   │  /w/app                      │   │ check.                      │┊
 ╰─────────────────────────────╯   ╰──────────────────────────────╯   ╰─────────────────────────────╯┊
                ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave               ┊
-0 #d65480+1|e
-0 #e288a4+1|f
+0 #d65480+1|a
+0 #db698e+1|x
+0 #e07e9d+1|o
+0 #e790ab+1|l
+0 #f0a1ba+1|e
 0 #fab2c8+1|t
 0 dim| › 
 0 1|Data
@@ -179,7 +182,7 @@ expression: "all.join(\"\\n\")"
 5 dim|…
 5 border|│
 5 border|│
-5 dim|None yet: eft can't add a
+5 dim|None yet: axolet can't add a
 5 border|│
 6 you|│▌
 6 dim|9 calls · 4 answers

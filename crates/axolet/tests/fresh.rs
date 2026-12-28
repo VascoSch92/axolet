@@ -253,7 +253,7 @@ generators = ["plugins/task-original", "plugins/env-snapshot"]
 {fresh}
 "#
         );
-        fs::write(self.source.join("eft.toml"), manifest).unwrap();
+        fs::write(self.source.join("axolet.toml"), manifest).unwrap();
         fs::write(self.source.join("train.toml"), recipe).unwrap();
         git(&self.source, &["add", "."]);
         git(
@@ -671,7 +671,7 @@ fn an_ask_is_refused_at_once_unless_the_recipe_allows_it() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_run_gets_no_file_and_no_secret_of_yours() {
     let w = World::new();
-    let yours = w.source.join("eft.toml");
+    let yours = w.source.join("axolet.toml");
     let yours = yours.to_str().unwrap();
     let secret = json!({"command": LOOKS, "cwd": HERE, "secrets": {"KEY": "model"}});
     let outside = json!({"op": "write_file", "path": format!("{yours}.new"), "content": "x"});
@@ -1299,7 +1299,7 @@ impl World {
         c.id().clone()
     }
 
-    /// The conversation from its event `first` on, and what eft itself may
+    /// The conversation from its event `first` on, and what axolet itself may
     /// read when it is in the train window.
     fn record(&self, id: &ConversationId, first: u64) -> (ArtifactRef, Access) {
         let last = JsonlStore::new(&self.store).head(id).unwrap();
@@ -1691,7 +1691,7 @@ fn a_deletion_reaches_the_run_of_a_task_that_the_plugins_made() {
             .success()
     };
     assert!(kept());
-    // A deletion leaves what another eft may be keeping just now.
+    // A deletion leaves what another axolet may be keeping just now.
     let old = process::Command::new("find")
         .arg(snapshots.join("objects"))
         .args([
@@ -1883,7 +1883,7 @@ pub const CASES: &[Case] = &[Case { prompt: "Fix another bug.", wrong: &[], ..TO
 "#;
 
 /// The whole way of a check: you choose the tests, a generator of the recipe
-/// packages them, the registry keeps what it proposes, eft admits the case,
+/// packages them, the registry keeps what it proposes, axolet admits the case,
 /// and a run is graded with it.
 #[test]
 #[ignore = "needs the components from plugins/build.sh, and builds a plugin"]
@@ -1915,7 +1915,7 @@ fn the_tests_that_you_chose_grade_a_run() {
     ] {
         fs::write(own.join("src").join(path), text).unwrap();
     }
-    // As eft ships it.
+    // As axolet ships it.
     copy(
         repo.join("plugins/target/components/verify_tests.wasm"),
         w.source.join("plugins/none.wasm"),
@@ -2218,7 +2218,7 @@ fn a_deletion_reaches_the_runs_of_what_was_made_from_a_conversation() {
         // One of the two is enough.
         let mixed = [given[0].clone(), first[1].clone()];
         let ids = ran(&w, &[&first, &mixed, &second, &given]);
-        // A run whose eft was killed left its workspace.
+        // A run whose axolet was killed left its workspace.
         let left = w.store.join("runs/workspaces/fixture/run-dead");
         fs::create_dir_all(&left).unwrap();
         fs::write(left.join("notes.txt"), c).unwrap();
@@ -2307,7 +2307,7 @@ fn a_conversation_is_not_deleted_while_a_run_of_it_goes_on() {
     assert_eq!(w.hold("what c says"), 0);
 }
 
-/// An older eft wrote no line, and a deletion can be cut short at its end.
+/// An older axolet wrote no line, and a deletion can be cut short at its end.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn what_is_left_of_a_conversation_can_be_deleted_without_it() {

@@ -5,7 +5,7 @@
 //! a directory of its own to change the files in. For a candidate, only
 //! [`Versions::promote`] moves `main`, only to a commit that
 //! [`Versions::gate`] passed, and only by a fast-forward, so what lands is
-//! the tree that was checked (U4). What a new eft ships comes by
+//! the tree that was checked (U4). What a new axolet ships comes by
 //! [`Versions::bump`], without the gate (U3). The version that runs is `HEAD`: the
 //! last commit of `main`, until [`Versions::rollback`] puts it on an
 //! earlier one. `main` keeps every commit, so a conversation can always be
@@ -19,9 +19,9 @@
 //! land, not whether it is better. With a recipe, `train.toml`, that is
 //! the gate of training's to say, and `promote` takes its verdict:
 //!
-//! - It changes only what is the loop's: `eft.toml` and the crates of
-//!   plugins that eft does not ship (U1), each with a plain name.
-//! - In `eft.toml` it changes only `[plugins]` (T1). The rest is yours:
+//! - It changes only what is the loop's: `axolet.toml` and the crates of
+//!   plugins that axolet does not ship (U1), each with a plain name.
+//! - In `axolet.toml` it changes only `[plugins]` (T1). The rest is yours:
 //!   the model, its key, the budget.
 //! - It takes no policy out and changes the crate of none. A policy that
 //!   is added can only refuse more (I4); one that is taken out or changed
@@ -144,7 +144,7 @@ pub struct Rules<'a> {
     /// The commit of `main` that the recipe was read at. The gate checks
     /// against it: what passes lands only if `main` is still there.
     pub main: &'a Commit,
-    /// The plugins that eft ships, by name.
+    /// The plugins that axolet ships, by name.
     pub upstream: &'a [&'a str],
     /// `[params]` of the recipe of `main` (T1).
     pub params: Lists<'a>,
@@ -213,9 +213,9 @@ impl fmt::Display for Rejected {
             ),
             Rejected::Path(path) => write!(
                 f,
-                "it changes {path}: a candidate changes eft.toml and the crates of its own \
+                "it changes {path}: a candidate changes axolet.toml and the crates of its own \
                  plugins, plugins/<name>/ with a name in lowercase letters, digits, - and \
-                 _, not what eft ships"
+                 _, not what axolet ships"
             ),
             Rejected::Name(name, other) => write!(
                 f,
@@ -229,7 +229,7 @@ impl fmt::Display for Rejected {
             }
             Rejected::Unbound(name) => write!(
                 f,
-                "it changes the crate plugins/{name}/, which eft.toml binds to no slot"
+                "it changes the crate plugins/{name}/, which axolet.toml binds to no slot"
             ),
             Rejected::Build(name, why) => {
                 write!(f, "plugin `{name}` was not built: {}", plain(why))
@@ -247,7 +247,7 @@ impl fmt::Display for Rejected {
             Rejected::Gate => f.write_str("rejected"),
             Rejected::Review => f.write_str(
                 "it passed, and changes a tool or a gated plugin: it waits for your review. \
-                 Answer with `eft cand review` and its id, within a week of when it began to \
+                 Answer with `axolet cand review` and its id, within a week of when it began to \
                  wait",
             ),
             Rejected::Expired => {
@@ -569,7 +569,7 @@ impl Versions {
             });
         }
         // The gate takes it up. A run that ended is over (V4), and one
-        // that an eft left on its way to the gate is cancelled: this is
+        // that an axolet left on its way to the gate is cancelled: this is
         // another, of a draft. One that `main` moved under while it was
         // there is superseded, in the same run.
         if was != Some(CandState::Superseded) && (checked.is_none() || starts) {
@@ -665,7 +665,7 @@ impl Versions {
 
         // What it changes. A crate's code runs when it is built, so this
         // comes before any build. A submodule is a change like another,
-        // whatever a `.gitmodules` where eft was started says.
+        // whatever a `.gitmodules` where axolet was started says.
         let mut diff = git(&self.git_dir);
         diff.args(["diff", "--name-only", "-z", "--no-renames"])
             .arg("--ignore-submodules=none")
@@ -689,7 +689,7 @@ impl Versions {
                 Some((name, _)) if !path.contains(char::is_control) => {
                     crates.insert(name.to_string());
                 }
-                None if path == "eft.toml" => {}
+                None if path == "axolet.toml" => {}
                 _ => return Ok(Err(Rejected::Path(shown))),
             }
         }
@@ -727,7 +727,7 @@ impl Versions {
             Err(e) => return Ok(Err(Rejected::Load(e.to_string()))),
         };
         if self.settings(base)? != self.settings(tip)? {
-            let what = "eft.toml outside [plugins]";
+            let what = "axolet.toml outside [plugins]";
             return Ok(Err(Rejected::Frozen(what.into())));
         }
         let policies = &old.plugins.policies;
@@ -977,8 +977,8 @@ impl Versions {
     }
 
     /// Ends the run of every candidate whose time for your review is over:
-    /// it is rejected (V2). Nothing of eft runs while you are away, so this
-    /// is done when eft next looks at the candidates. One that landed, and
+    /// it is rejected (V2). Nothing of axolet runs while you are away, so this
+    /// is done when axolet next looks at the candidates. One that landed, and
     /// whose line the ledger lacks, gets that line.
     pub fn expire(&self, ledger: &Ledger) -> Result<(), Error> {
         let late = |r: &Record| r.last.as_ref().is_some_and(|e| too_late(&e.change));
@@ -1152,7 +1152,7 @@ impl Versions {
     }
 
     /// The commit that the ledger has at the gate, or waiting for your
-    /// review, if it is on `main` now: the candidate landed, and the eft
+    /// review, if it is on `main` now: the candidate landed, and the axolet
     /// that landed it was stopped before the ledger had it. With it, the
     /// step that the ledger lacks. A commit that git no longer has is not
     /// on `main`.
@@ -1195,7 +1195,7 @@ impl Versions {
         }
         match said(land, "merge") {
             Ok(_) => Ok(true),
-            // Another eft moved `main` just now. Any other failure is
+            // Another axolet moved `main` just now. Any other failure is
             // git's, as files in the source that are in the way.
             Err(_) if moved()? => Ok(false),
             Err(e) => Err(e),
@@ -1221,7 +1221,7 @@ impl Versions {
             name.args(["-c", "tag.gpgSign=false", "tag", &tag, &commit.0]);
             match said(name, "tag") {
                 Ok(_) => return Ok(tag),
-                // Another eft may have taken the name: then the next.
+                // Another axolet may have taken the name: then the next.
                 Err(_) if tries < 2 => tries += 1,
                 Err(e) => return Err(e),
             }

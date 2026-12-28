@@ -1,12 +1,12 @@
 //! `Versions` against a git repo made for each test: which commit a name
-//! is, and that `eft.toml` and the plugins are those of the commit asked
+//! is, and that `axolet.toml` and the plugins are those of the commit asked
 //! for, not those of `HEAD` or of the files in the source.
 //!
 //! The plugins are the default ones, built by `plugins/build.sh`, which
 //! the plugins CI job runs before the tests that need them. A plugin that
 //! is a crate is built here from a crate with no dependency, which takes a
 //! moment and makes a component that fills no slot. One that fills a slot
-//! is in `crates/eft/tests/conversation.rs`.
+//! is in `crates/axolet/tests/conversation.rs`.
 
 use std::fs;
 use std::io::Write;
@@ -35,7 +35,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
-/// An `eft.toml` with this model name and these tools.
+/// An `axolet.toml` with this model name and these tools.
 fn manifest(model: &str, tools: &str) -> String {
     format!(
         "[plugins]\nmessages = \"context-basic\"\ntools = [{tools}]\nmodels = [\"model-http\"]\n\n\
@@ -44,9 +44,9 @@ fn manifest(model: &str, tools: &str) -> String {
     )
 }
 
-/// Writes `eft.toml` in `source`, commits everything and returns the commit.
+/// Writes `axolet.toml` in `source`, commits everything and returns the commit.
 fn commit(source: &Path, manifest: &str) -> Commit {
-    fs::write(source.join("eft.toml"), manifest).unwrap();
+    fs::write(source.join("axolet.toml"), manifest).unwrap();
     git(source, &["add", "."]);
     git(source, &["commit", "-q", "-m", "source"]);
     Commit(git(source, &["rev-parse", "HEAD"]))
@@ -83,7 +83,7 @@ fn host(root: &Path) -> Host {
     Host::new(log, blobs, limits).unwrap()
 }
 
-/// An `eft.toml` whose messages come from the plugin `bare`, which is
+/// An `axolet.toml` whose messages come from the plugin `bare`, which is
 /// loaded before any other.
 const BARE: &str = "[plugins]\nmessages = \"bare\"\nmodels = [\"m\"]\n\n\
     [model]\nadapter = \"m\"\nname = \"x\"\nmax_tokens = 1\ncontext_tokens = 1000\n\n\
@@ -103,7 +103,7 @@ fn bare(source: &Path, body: &str) {
     fs::write(dir.join("src/lib.rs"), lib).unwrap();
 }
 
-/// Writes in `source` what a crate is built with, as eft's own repo has
+/// Writes in `source` what a crate is built with, as axolet's own repo has
 /// it: the interfaces and the compiler's version.
 fn interfaces(source: &Path) {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -185,8 +185,8 @@ fn a_commit_has_many_names_and_what_is_no_commit_has_none() {
     // these as one. Nor is a name with a line end two names, or a name
     // one that ends at a NUL.
     let option = "--show-object-format=storage";
-    let odd = ["HEAD\nHEAD~1", "HEAD\0", "HEAD:eft.toml\0"];
-    let plain = ["nope", "", "HEAD:eft.toml", "-h", "--all", option];
+    let odd = ["HEAD\nHEAD~1", "HEAD\0", "HEAD:axolet.toml\0"];
+    let plain = ["nope", "", "HEAD:axolet.toml", "-h", "--all", option];
     for name in plain.into_iter().chain(odd) {
         let e = versions.resolve(name).err().unwrap().to_string();
         assert_eq!(e, format!("the source: `{name}` names no commit"));
@@ -249,7 +249,7 @@ fn the_manifest_is_the_one_of_the_commit() {
     let one = commit(&source, &manifest("one", ""));
     let two = commit(&source, &manifest("two", "\"tool-fs\""));
     // Not committed, so no version has it.
-    fs::write(source.join("eft.toml"), manifest("three", "")).unwrap();
+    fs::write(source.join("axolet.toml"), manifest("three", "")).unwrap();
 
     let m = versions.manifest(&one).unwrap();
     assert_eq!((m.model.name.as_str(), m.plugins.tools.len()), ("one", 0));
@@ -257,20 +257,20 @@ fn the_manifest_is_the_one_of_the_commit() {
     assert_eq!((m.model.name.as_str(), m.plugins.tools.len()), ("two", 1));
 
     // A commit without the file, and a name that is no commit.
-    git(&source, &["rm", "-q", "-f", "eft.toml"]);
+    git(&source, &["rm", "-q", "-f", "axolet.toml"]);
     git(&source, &["commit", "-q", "-m", "none"]);
     let e = versions.manifest(&versions.head().unwrap()).err().unwrap();
     assert!(
-        matches!(&e, Error::Source(why) if why.contains("eft.toml")),
+        matches!(&e, Error::Source(why) if why.contains("axolet.toml")),
         "{e}"
     );
     // A commit where it is a directory.
-    fs::create_dir(source.join("eft.toml")).unwrap();
-    fs::write(source.join("eft.toml/file"), "x").unwrap();
+    fs::create_dir(source.join("axolet.toml")).unwrap();
+    fs::write(source.join("axolet.toml/file"), "x").unwrap();
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "a directory"]);
     let e = versions.manifest(&versions.head().unwrap()).err().unwrap();
-    assert_eq!(e.to_string(), "the source: eft.toml is not a file");
+    assert_eq!(e.to_string(), "the source: axolet.toml is not a file");
     // Only the whole hash of a commit is one: not a name, not the hash of
     // a directory, not a hash of nothing.
     let tree = git(&source, &["rev-parse", &format!("{}^{{tree}}", two.0)]);
@@ -313,7 +313,7 @@ fn the_recipe_is_the_one_of_main_with_the_times_it_changed() {
     let versions = Versions::open(&source).unwrap();
     let recipe = source.join("train.toml");
     // A commit with no recipe.
-    fs::write(source.join("eft.toml"), manifest("one", "")).unwrap();
+    fs::write(source.join("axolet.toml"), manifest("one", "")).unwrap();
     commit_at(&source, 1_000);
     let none = |versions: &Versions| {
         let e = versions
@@ -330,7 +330,7 @@ fn the_recipe_is_the_one_of_main_with_the_times_it_changed() {
     fs::write(&recipe, "one").unwrap();
     commit_at(&source, 2_000);
     // A commit that leaves it as it is.
-    fs::write(source.join("eft.toml"), manifest("two", "")).unwrap();
+    fs::write(source.join("axolet.toml"), manifest("two", "")).unwrap();
     commit_at(&source, 3_000);
     fs::write(&recipe, "two").unwrap();
     commit_at(&source, 4_000);
@@ -367,7 +367,7 @@ fn the_recipe_is_the_one_of_main_with_the_times_it_changed() {
     fs::write(&recipe, "five").unwrap();
     commit_at(&source, 7_000);
     git(&source, &["checkout", "-q", "main"]);
-    fs::write(source.join("eft.toml"), manifest("three", "")).unwrap();
+    fs::write(source.join("axolet.toml"), manifest("three", "")).unwrap();
     commit_at(&source, 8_000);
     git_at(
         &source,
@@ -509,7 +509,7 @@ fn the_plugins_are_those_of_the_commit() {
         matches!(&e, Error::Source(why) if why.ends_with(gone)),
         "{e}"
     );
-    for name in ["../eft", ".hidden", "a/b", "", "tool\\u0000", "tool\\n"] {
+    for name in ["../axolet", ".hidden", "a/b", "", "tool\\u0000", "tool\\n"] {
         let tools = format!("\"{name}\"");
         let e = versions.plugins(&commit(&source, &manifest("m", &tools)), &host, &kept, &[]);
         let e = e.err().unwrap();
@@ -911,7 +911,7 @@ fn a_build_copies_a_file_of_its_crate() {
     assert!(matches!(&e, Error::Plugin(..)), "{e}");
 }
 
-/// What a build may take is said by eft. Nothing of a build that was
+/// What a build may take is said by axolet. Nothing of a build that was
 /// stopped is kept, and what one leaves running does not go on.
 #[cfg(unix)]
 #[test]
@@ -940,7 +940,7 @@ fn a_build_that_takes_too_much_is_stopped() {
         "{e}"
     );
     assert_eq!(files(&kept), []);
-    // What eft can't add up, it can still remove.
+    // What axolet can't add up, it can still remove.
     let hides = "use std::os::unix::fs::PermissionsExt;\n    \
                  let dir = std::env::var(\"OUT_DIR\").unwrap() + \"/d\";\n    \
                  std::fs::create_dir(&dir).unwrap();\n    \
@@ -968,7 +968,7 @@ fn a_build_that_takes_too_much_is_stopped() {
     assert!(matches!(&e, Error::Plugin(..)), "{e}");
 }
 
-/// Yours is above the crate, for what eft keeps is below your home.
+/// Yours is above the crate, for what axolet keeps is below your home.
 #[test]
 fn a_build_does_not_read_how_your_cargo_is_set_up() {
     let (tmp, source) = source();
@@ -1021,7 +1021,7 @@ fn a_crate_has_no_cargo_configuration_of_its_own() {
     assert_eq!(refused(".Cargo"), tmp.path().join("name").exists());
 }
 
-/// A build gets none of the environment that eft runs in: a variable may
+/// A build gets none of the environment that axolet runs in: a variable may
 /// hold a secret, and may change what is built.
 #[test]
 fn a_build_gets_none_of_your_environment() {
@@ -1058,7 +1058,7 @@ fn a_build_gets_none_of_your_environment() {
     assert!(matches!(&e, Error::Plugin(..)), "{e}");
 }
 
-/// What a build leaves is read by eft, which is held to nothing. So a link
+/// What a build leaves is read by axolet, which is held to nothing. So a link
 /// that a build leaves in place of its module is not followed.
 #[cfg(unix)]
 #[test]
@@ -1306,16 +1306,16 @@ fn only_the_plain_files_of_a_crate_are_built() {
     let with = |bare: &str| {
         let plugins = tree(format!("040000 tree {bare}\tbare\0").as_bytes());
         let root = format!(
-            "100644 blob {}\teft.toml\0040000 tree {plugins}\tplugins\0\
+            "100644 blob {}\taxolet.toml\0040000 tree {plugins}\tplugins\0\
              100644 blob {}\trust-toolchain.toml\0040000 tree {}\twit\0",
-            id("eft.toml"),
+            id("axolet.toml"),
             id("rust-toolchain.toml"),
             id("wit"),
         );
         let root = tree(root.as_bytes());
         Commit(git(&source, &["commit-tree", &root, "-m", "odd"]))
     };
-    let file = id("eft.toml");
+    let file = id("axolet.toml");
     let above = tree(format!("100644 blob {file}\tescaped\0").as_bytes());
     let bare = tree(format!("040000 tree {above}\t..\0").as_bytes());
     refused(&with(&bare), "../escaped");
@@ -1370,7 +1370,7 @@ fn the_plugins_in_a_version_say_what_they_are() {
         "tool-a",
         "[package]\nname = \"a\"\ndescription = \"A tool.\"\n",
     );
-    // One that does not parse, and names that no `eft.toml` can use: git is
+    // One that does not parse, and names that no `axolet.toml` can use: git is
     // asked a line at a time, so a line's end in one would ask it twice.
     krate("odd", "not toml [");
     krate("two\nlines", "");
@@ -1429,7 +1429,7 @@ fn a_commit_says_which_files_it_changed_and_a_merge_what_it_brought() {
     let new = vec![("a \u{e9}\t.md".into(), 2, 0), ("b.wasm".into(), 0, 0)];
     assert_eq!(of(&fork), new);
     assert_eq!(of(&merge), new);
-    assert!(of(&first).contains(&("eft.toml".into(), 1, 0)));
+    assert!(of(&first).contains(&("axolet.toml".into(), 1, 0)));
 }
 
 #[test]
@@ -1460,9 +1460,12 @@ fn the_graph_has_every_branch_with_what_each_commit_was_made_from() {
 
     // What is not committed, new files too, and nothing after it is.
     assert!(versions.changed(&source).unwrap().is_empty());
-    fs::write(source.join("eft.toml"), "x").unwrap();
+    fs::write(source.join("axolet.toml"), "x").unwrap();
     fs::write(source.join("new.md"), "x").unwrap();
-    assert_eq!(versions.changed(&source).unwrap(), ["eft.toml", "new.md"]);
+    assert_eq!(
+        versions.changed(&source).unwrap(),
+        ["axolet.toml", "new.md"]
+    );
     commit(&source, &manifest("three", ""));
     assert!(versions.changed(&source).unwrap().is_empty());
 }
@@ -1487,9 +1490,9 @@ fn a_setting_is_one_commit_on_main_and_touches_nothing_else() {
     assert_eq!(latest.subject, "Set the model");
     assert_eq!(latest.parents, [first]);
     let files = git(&source, &["show", "--format=", "--name-only", "HEAD"]);
-    assert_eq!(files, "eft.toml");
+    assert_eq!(files, "axolet.toml");
     // The file moved with it, and the others are as they were.
-    let file = fs::read_to_string(source.join("eft.toml")).unwrap();
+    let file = fs::read_to_string(source.join("axolet.toml")).unwrap();
     assert_eq!(file, manifest("large", "").trim_end().to_string() + "\n");
     let left = git(&source, &["status", "--porcelain"]);
     assert_eq!(left, "A  new.md\n M notes.md");
@@ -1500,13 +1503,13 @@ fn a_setting_is_one_commit_on_main_and_touches_nothing_else() {
     // Nor one that can't be read, nor over what you have not committed.
     let wrong = versions.set(&["model", "max_tokens"], &name("many"), "Wrong");
     assert!(matches!(wrong, Err(Error::Manifest(_))));
-    fs::write(source.join("eft.toml"), manifest("mine", "")).unwrap();
+    fs::write(source.join("axolet.toml"), manifest("mine", "")).unwrap();
     let e = versions
         .set(&["model", "name"], &name("x"), "Over")
         .unwrap_err();
     assert!(e.to_string().contains("not committed"), "{e}");
     assert_eq!(versions.head().unwrap(), set);
-    let file = fs::read_to_string(source.join("eft.toml")).unwrap();
+    let file = fs::read_to_string(source.join("axolet.toml")).unwrap();
     assert_eq!(file, manifest("mine", ""));
 }
 
@@ -1520,7 +1523,7 @@ fn a_setting_is_not_changed_while_an_earlier_version_runs() {
     let e = versions
         .set(&["model", "name"], &Setting::Text("x".into()), "Set")
         .unwrap_err();
-    assert!(e.to_string().contains("`eft rollback main`"), "{e}");
+    assert!(e.to_string().contains("`axolet rollback main`"), "{e}");
     assert_eq!(versions.resolve("main").unwrap(), second);
     assert_eq!(versions.head().unwrap(), first);
 }

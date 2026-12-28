@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "agent.ended",
-  "description": "The sub-agent that this call started has ended, or eft crashed while it ran. What it spent counts in the turn.",
+  "description": "The sub-agent that this call started has ended, or axolet crashed while it ran. What it spent counts in the turn.",
   "$ref": "envelope.json",
   "required": [
     "kind",

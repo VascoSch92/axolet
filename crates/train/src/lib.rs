@@ -60,7 +60,7 @@ pub enum Error {
     /// The arguments of this call are no longer kept: they were redacted, or
     /// are missing. Without them no vote on it can be taken again.
     Args(CallId),
-    /// Another eft is at the gate of training.
+    /// Another axolet is at the gate of training.
     Busy,
     /// The gate of training can't read a conversation. It does not say
     /// which: whoever submits a candidate would learn what the gate window
@@ -74,10 +74,12 @@ impl fmt::Display for Error {
             Error::Store(e) => write!(f, "the store: {e}"),
             Error::Recipe(why) => write!(f, "train.toml: {why}"),
             Error::Args(call) => write!(f, "the arguments of call `{}` are gone", call.0),
-            Error::Busy => f.write_str("another eft is at the gate of training: submit it again"),
+            Error::Busy => {
+                f.write_str("another axolet is at the gate of training: submit it again")
+            }
             Error::Unread => f.write_str(
                 "a conversation of the store can't be read, and the gate of training needs \
-                 them all: `eft control` names the first log that it can't read",
+                 them all: `axolet control` names the first log that it can't read",
             ),
         }
     }

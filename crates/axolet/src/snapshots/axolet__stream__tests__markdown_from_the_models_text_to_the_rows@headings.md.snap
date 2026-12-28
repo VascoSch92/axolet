@@ -1,7 +1,7 @@
 ---
-source: crates/eft/src/stream.rs
+source: crates/axolet/src/stream.rs
 expression: "shown.join(\"\\n\")"
-input_file: crates/eft/tests/markdown/headings.md
+input_file: crates/axolet/tests/markdown/headings.md
 ---
 width 40:
  [b|Status]                                 ┊

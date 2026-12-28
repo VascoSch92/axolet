@@ -240,13 +240,16 @@ impl Control {
             Err(e) => out.push(vec![(Style::Error, clean_line(&e))]),
         }
         out.push(Vec::new());
-        out.push(command(&format!("eft run --version {}", short(&v.commit))));
+        out.push(command(&format!(
+            "axolet run --version {}",
+            short(&v.commit)
+        )));
         // Only a commit of main can be gone back to.
         if agent.versions.iter().any(|m| m.commit == v.commit) {
-            out.push(command(&format!("eft rollback {}", short(&v.commit))));
+            out.push(command(&format!("axolet rollback {}", short(&v.commit))));
         }
         for c in cands {
-            out.push(command(&format!("eft cand submit {}", c.id)));
+            out.push(command(&format!("axolet cand submit {}", c.id)));
         }
         out
     }

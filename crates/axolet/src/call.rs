@@ -17,8 +17,8 @@ const LINE_CHARS: usize = SUMMARY_CHARS * 2;
 
 pub(crate) type Calls = HashMap<CallId, Call>;
 
-/// One tool call. `eft run` doesn't show the votes, your answer or the
-/// times, and `eft` alone doesn't show the claims.
+/// One tool call. `axolet run` doesn't show the votes, your answer or the
+/// times, and `axolet` alone doesn't show the claims.
 #[derive(Default)]
 pub(crate) struct Call {
     pub tool: String,
@@ -70,7 +70,7 @@ impl Call {
             Body::CallVote(v) => {
                 let by = match &e.by {
                     By::Plugin { plugin, .. } => plugin.clone(),
-                    By::Kernel => "eft".into(),
+                    By::Kernel => "axolet".into(),
                 };
                 let vote = match v.vote {
                     Vote::Allow => "allow",

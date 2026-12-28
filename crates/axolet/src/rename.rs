@@ -1,4 +1,4 @@
-//! A conversation's new name, typed in its place in a list of `eft` alone,
+//! A conversation's new name, typed in its place in a list of `axolet` alone,
 //! or the new value of a setting or a secret, or what a secret is for.
 
 use tui::Style;

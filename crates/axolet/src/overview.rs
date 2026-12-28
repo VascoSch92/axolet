@@ -1,4 +1,4 @@
-//! What `eft` alone shows, read from the logs and the agent's source.
+//! What `axolet` alone shows, read from the logs and the agent's source.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -46,7 +46,7 @@ pub struct Agent {
 /// A plugin, and what its version uses it for: nothing if it is off.
 pub struct Plugin {
     pub name: String,
-    /// `None` if `eft.toml` names it and it is not there.
+    /// `None` if `axolet.toml` names it and it is not there.
     pub is: Option<Installed>,
     pub on: Vec<&'static str>,
 }
@@ -94,7 +94,7 @@ pub struct Talk {
     pub tokens: u64,
     /// What each plugin did in it, as far as the log says.
     pub did: BTreeMap<String, Did>,
-    /// An eft runs a turn of it now.
+    /// An axolet runs a turn of it now.
     pub live: bool,
     /// The last seq of its log, to tell whether there is more.
     pub size: u64,
@@ -117,7 +117,7 @@ impl Talk {
     /// The files it started from, or why they were not kept.
     pub fn files(&self) -> Result<&Commit, &str> {
         match &self.snapshot {
-            None => Err("it started before eft kept them"),
+            None => Err("it started before axolet kept them"),
             Some(s) => match &s.commit {
                 Some(commit) => Ok(commit),
                 None => Err(s.error.as_deref().unwrap_or("unknown")),
@@ -158,7 +158,7 @@ impl Overview {
 
 fn agent(source: &Path, shown: &Path) -> Result<Agent, versions::Error> {
     let versions = Versions::open(source)?;
-    // Of the agent's store, whichever store is shown. With an `eft.toml`
+    // Of the agent's store, whichever store is shown. With an `axolet.toml`
     // that does not say which that is, of the one that is shown.
     let ledger = harness::ledger(source).unwrap_or_else(|_| Ledger::open(shown));
     let candidates: Vec<Candidate> = versions
@@ -205,7 +205,7 @@ fn recipe(versions: &Versions, version: &Commit) -> Result<Option<Recipe>, Strin
         .transpose()
 }
 
-/// The plugins of `version`, in the order of its `eft.toml`, then those of
+/// The plugins of `version`, in the order of its `axolet.toml`, then those of
 /// `recipe`, then those that neither names.
 fn plugins(
     versions: &Versions,
@@ -397,19 +397,19 @@ mod tests {
         let manifest = "store = \"mine\"\n\n[plugins]\nmessages = \"bare\"\n\
             policies = [\"p\"]\nmodels = [\"m\"]\n\n[model]\nadapter = \"m\"\nname = \"x\"\n\
             max_tokens = 1\ncontext_tokens = 1000\n\n[budget]\nmodel_calls = 1\n";
-        fs::write(source.join("eft.toml"), manifest).unwrap();
-        git(&source, &["add", "eft.toml"]);
+        fs::write(source.join("axolet.toml"), manifest).unwrap();
+        git(&source, &["add", "axolet.toml"]);
         git(&source, &["commit", "-q", "-m", "first"]);
 
         // A candidate that changes what is yours: the gate says so, in
-        // the ledger of the store that `eft.toml` names.
+        // the ledger of the store that `axolet.toml` names.
         let versions = Versions::open(&source).unwrap();
         let ledger = harness::ledger(&source).unwrap();
         let cands = tmp.path().join("candidates");
         let cand = versions.new_candidate(Some(&cands), &ledger).unwrap();
         let dir = cand.dir.unwrap();
         let more = manifest.replace("model_calls = 1", "model_calls = 2");
-        fs::write(dir.join("eft.toml"), more).unwrap();
+        fs::write(dir.join("axolet.toml"), more).unwrap();
         git(&dir, &["commit", "-q", "-a", "-m", "change"]);
         let store = source.join("mine");
         let log = Arc::new(Log::new(Arc::new(JsonlStore::new(&store))));
@@ -444,7 +444,7 @@ mod tests {
         );
         assert_eq!(agent.candidates[0].state, "rejected");
         let why = agent.candidates.remove(0).rejected;
-        assert!(why.is_some_and(|why| why.contains("eft.toml")));
+        assert!(why.is_some_and(|why| why.contains("axolet.toml")));
     }
 
     #[test]
@@ -545,7 +545,7 @@ mod tests {
         }
         let toml = "[plugins]\nmessages = \"chat\"\nmodels = [\"m\"]\n[model]\nadapter = \"m\"\nname = \"m\"\n\
                     max_tokens = 1\ncontext_tokens = 1000\n[budget]\nmodel_calls = 1\n";
-        fs::write(source.join("eft.toml"), toml).unwrap();
+        fs::write(source.join("axolet.toml"), toml).unwrap();
         let recipe = "[objective]\noutcomes = [\"denied_not_allowed\"]\n\
                       [windows]\ndev = 1\ngate = 1\ntest = 1\n\
                       [gate]\nrule = \"net_gain >= 1\"\nregressions = 0\nreproduce = 1\n\
@@ -590,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn the_plugins_are_in_the_order_of_eft_toml_with_what_is_off_or_missing() {
+    fn the_plugins_are_in_the_order_of_axolet_toml_with_what_is_off_or_missing() {
         let tmp = tempfile::tempdir().unwrap();
         let source = tmp.path();
         git(source, &["init", "-q", "-b", "main"]);
@@ -602,7 +602,7 @@ mod tests {
                     tools = [\"both\"]\nmodels = [\"http\"]\n[model]\nadapter = \"http\"\n\
                     name = \"m\"\nmax_tokens = 1\ncontext_tokens = 1000\n\
                     [budget]\nmodel_calls = 1\n";
-        fs::write(source.join("eft.toml"), toml).unwrap();
+        fs::write(source.join("axolet.toml"), toml).unwrap();
         git(source, &["add", "."]);
         git(source, &["commit", "-q", "-m", "one"]);
         let versions = Versions::open(source).unwrap();

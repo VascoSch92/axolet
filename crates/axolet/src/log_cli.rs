@@ -1,4 +1,4 @@
-//! `eft log`: show, verify and tail a conversation log.
+//! `axolet log`: show, verify and tail a conversation log.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufWriter, Write};
@@ -29,12 +29,12 @@ const BROKEN: u8 = 4;
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft log show conv_01JE7Q --kind call.proposed,call.result\n",
-    "  eft log verify conv_01JE7Q\n",
-    "  eft log tail conv_01JE7Q",
+    "  axolet log show conv_01JE7Q --kind call.proposed,call.result\n",
+    "  axolet log verify conv_01JE7Q\n",
+    "  axolet log tail conv_01JE7Q",
 ))]
 pub struct LogArgs {
-    /// The store [default: ~/.eft/store].
+    /// The store [default: ~/.axolet/store].
     #[arg(long, global = true, value_name = "DIR")]
     store: Option<PathBuf>,
     #[command(subcommand)]
@@ -45,9 +45,9 @@ pub struct LogArgs {
 enum LogCommand {
     /// Print a conversation's events, one per line: seq, time, kind, call, body.
     #[command(after_help = "Examples:\n  \
-        eft log show conv_01JE7Q --kind input.user --kind call.result\n  \
-        eft log show conv_01JE7Q --inline-blobs\n  \
-        eft log show conv_01JE7Q --json | jq .body")]
+        axolet log show conv_01JE7Q --kind input.user --kind call.result\n  \
+        axolet log show conv_01JE7Q --inline-blobs\n  \
+        axolet log show conv_01JE7Q --json | jq .body")]
     Show {
         /// The conversation id, such as conv_01JE7Q.
         conversation: String,
@@ -67,7 +67,7 @@ enum LogCommand {
     /// Re-hash the chain, check the head file, and check each blob that the
     /// events refer to. Exits 4 if something was changed or is missing.
     #[command(after_help = concat!(
-        "Example:\n  eft log verify conv_01JE7Q --json",
+        "Example:\n  axolet log verify conv_01JE7Q --json",
     ))]
     Verify {
         /// The conversation id, such as conv_01JE7Q.
@@ -78,7 +78,7 @@ enum LogCommand {
     },
     /// Print the events, then each new one as it is appended. Ctrl-C stops it
     /// (exit status 130).
-    #[command(after_help = "Example:\n  eft log tail conv_01JE7Q")]
+    #[command(after_help = "Example:\n  axolet log tail conv_01JE7Q")]
     Tail {
         /// The conversation id, such as conv_01JE7Q.
         conversation: String,
@@ -110,7 +110,7 @@ impl From<event_log::Error> for Failure {
 
 pub fn run(args: LogArgs) -> ExitCode {
     let Some(root) = args.store.or_else(event_log::default_store) else {
-        eprintln!("eft: HOME is not set; pass --store DIR");
+        eprintln!("axolet: HOME is not set; pass --store DIR");
         return ExitCode::FAILURE;
     };
     let result = match args.command {
@@ -132,7 +132,7 @@ pub fn run(args: LogArgs) -> ExitCode {
         Ok(code) => code,
         Err(Failure::Pipe) => ExitCode::SUCCESS,
         Err(Failure::Message(m)) => {
-            eprintln!("eft: {m}");
+            eprintln!("axolet: {m}");
             ExitCode::FAILURE
         }
     }
@@ -170,7 +170,7 @@ fn show(
 ) -> Result<ExitCode, Failure> {
     for kind in kinds {
         if !Body::KINDS.contains(&kind.as_str()) {
-            eprintln!("eft: `{kind}` is not a kind this version of eft knows");
+            eprintln!("axolet: `{kind}` is not a kind this version of axolet knows");
         }
     }
     let output = match (json, inline_blobs) {
@@ -236,8 +236,8 @@ fn lost_blob(store: &JsonlStore, conv: &ConversationId) -> Result<Option<Lost>, 
     let (mut seen, mut lost) = (HashSet::new(), None);
     each_event(store, conv, 1, |event, line| {
         let mut blobs = Vec::new();
-        // The line, and not the event: a newer eft may have written fields that
-        // this one does not know.
+        // The line, and not the event: a newer axolet may have written fields
+        // that this one does not know.
         let line: Value = serde_json::from_slice(line).map_err(encode)?;
         blobs_in(&line["body"], &mut blobs);
         for blob in blobs {

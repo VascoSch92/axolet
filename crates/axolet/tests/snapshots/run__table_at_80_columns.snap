@@ -1,5 +1,5 @@
 ---
-source: crates/eft/tests/run.rs
+source: crates/axolet/tests/run.rs
 expression: screen
 ---
  Here is what is in it:                                                                                                         ┊

@@ -1,6 +1,6 @@
-//! `eft` alone: the conversations, the data they give and the versions of the
-//! agent on one screen. Of all that it only changes the conversations, which it
-//! names, pins and deletes, and the agent's settings.
+//! `axolet` alone: the conversations, the data they give and the versions of
+//! the agent on one screen. Of all that it only changes the conversations,
+//! which it names, pins and deletes, and the agent's settings.
 
 mod archive;
 mod data;
@@ -65,7 +65,7 @@ pub fn run(store: Option<PathBuf>) -> ExitCode {
     match control(store) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("eft: {}", clean_line(&e));
+            eprintln!("axolet: {}", clean_line(&e));
             ExitCode::FAILURE
         }
     }
@@ -78,7 +78,7 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
     {
         let source = source.display();
         return Err(format!(
-            "there is no agent at {source}; run `eft init` to make one"
+            "there is no agent at {source}; run `axolet init` to make one"
         ));
     }
     let store = store.or_else(event_log::default_store);
@@ -87,7 +87,7 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
         return Err(format!("there is no store at {}", store.display()));
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err("this needs a terminal; `eft list` does not".into());
+        return Err("this needs a terminal; `axolet list` does not".into());
     }
     let source = harness::default_source();
     let read = || Overview::read(&store, source.as_deref());
@@ -147,7 +147,7 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
                             control.busy = Some(match ms(began) {
                                 ..DELETES_MS => "Deleting…",
                                 _ => {
-                                    "Deleting… it may wait for turns that write (ctrl-c leaves eft)"
+                                    "Deleting… it may wait for turns that write (ctrl-c leaves axolet)"
                                 }
                             });
                             control.pose = axolotl::pose(ms(came)).0;
@@ -585,7 +585,7 @@ impl Control {
                     }
                 };
                 let forks = agent.forks().count();
-                let how = "No fork now: `eft cand new` makes one, to change the agent in.";
+                let how = "No fork now: `axolet cand new` makes one, to change the agent in.";
                 let none = (forks == 0).then(|| dim(how.into()));
                 List {
                     title: format!(
@@ -749,7 +749,7 @@ impl Control {
     /// The name of the program and the page, which go back to the cards.
     fn bar(&mut self, area: Rect, buffer: &mut Buffer) {
         let mut line = vec![Span::raw(" ")];
-        for (style, c) in tui::draw::gradient("eft") {
+        for (style, c) in tui::draw::gradient("axolet") {
             line.push(Span::styled(c, look(style).add_modifier(Modifier::BOLD)));
         }
         let page = match self.settings() {

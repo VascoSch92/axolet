@@ -1,8 +1,8 @@
 ---
-source: crates/eft/src/control_cli/tests.rs
+source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
- eft › Data                                                                     ┊
+ axolet › Data                                                                  ┊
 ╭ Write a parser for dates, with tests for leap years ─────────────────────────╮┊
 │ conversation    conv_full                                                    │┊
 │ workspace       /w/app                                                       │┊
@@ -23,16 +23,16 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
                          ↑↓ scroll   esc list   q leave                         ┊
 
- eft › Versions                                                                 ┊
+ axolet › Versions                                                              ┊
                                                                                 ┊
 ╭ 2 versions on main, 1 fork ──────────╮╭ Not committed in cand/3f9a1c2e ──────╮┊
 │   ◎ Not committed in cand/3f9a1c2e   ││ on cccccccc · in /c/3f9a1c2e         │┊
 │   │                                  ││                                      │┊
-│   ● Try another pol…  rejected cand… ││ eft.toml                             │┊
+│   ● Try another pol…  rejected cand… ││ axolet.toml                          │┊
 │   │                                  ││ new \x1b[2J.md                       │┊
 │ ● │ Add policy-no-rm  main           ││                                      │┊
 │ │ │                                  ││ To make a version of them            │┊
-│ ●─╯ eft init  live                   ││ cd /c/3f9a1c2e && git add -A && git  │┊
+│ ●─╯ axolet init  live                ││ cd /c/3f9a1c2e && git add -A && git  │┊
 │                                      ││ commit                               │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
@@ -44,7 +44,7 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
                          ↑↓ scroll   esc list   q leave                         ┊
 
- eft › Versions                                                                 ┊
+ axolet › Versions                                                              ┊
                                                                                 ┊
 ╭ 2 versions on main, 1 fork ──────────╮╭ Try another policy ──────────────────╮┊
 │   ○ Not committed in cand/3f9a1c2e   ││ cccccccc · 2026-12-03 10:15 ·        │┊
@@ -53,10 +53,10 @@ expression: "all.join(\"\\n\")"
 │   │                                  ││ rejected: it does not build          │┊
 │ ● │ Add policy-no-rm  main           ││                                      │┊
 │ │ │                                  ││ the source: /no/source is not a git  │┊
-│ ●─╯ eft init  live                   ││ repo                                 │┊
+│ ●─╯ axolet init  live                ││ repo                                 │┊
 │                                      ││                                      │┊
-│                                      ││ eft run --version cccccccc           │┊
-│                                      ││ eft cand submit 3f9a1c2e             │┊
+│                                      ││ axolet run --version cccccccc        │┊
+│                                      ││ axolet cand submit 3f9a1c2e          │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
@@ -65,7 +65,7 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
                          ↑↓ scroll   esc list   q leave                         ┊
 
- eft › Versions                                                                 ┊
+ axolet › Versions                                                              ┊
                                                                                 ┊
 ╭ 2 versions on main, 1 fork ──────────╮╭ Add policy-no-rm ────────────────────╮┊
 │   ○ Not committed in cand/3f9a1c2e   ││ bbbbbbbb · 2026-12-02 10:15 ·        │┊
@@ -74,8 +74,8 @@ expression: "all.join(\"\\n\")"
 │   │                                  ││ the source: /no/source is not a git  │┊
 │ ◉ │ Add policy-no-rm  main           ││ repo                                 │┊
 │ │ │                                  ││                                      │┊
-│ ●─╯ eft init  live                   ││ eft run --version bbbbbbbb           │┊
-│                                      ││ eft rollback bbbbbbbb                │┊
+│ ●─╯ axolet init  live                ││ axolet run --version bbbbbbbb        │┊
+│                                      ││ axolet rollback bbbbbbbb             │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
@@ -86,7 +86,7 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
                          ↑↓ scroll   esc list   q leave                         ┊
 
- eft › Plugins                                                                  ┊
+ axolet › Plugins                                                               ┊
                                                                                 ┊
 ╭ Chat ────────────────────────────────────────────────────────────────────────╮┊
 │  context          →  model           →  policies         →  tools            │┊
@@ -107,7 +107,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                 ←→↑↓ choose   esc home   r read again   q leave                 ┊
 
- eft › Plugins                                                                  ┊
+ axolet › Plugins                                                               ┊
                                                                                 ┊
 ╭ Chat ────────────────────────────────────────────────────────────────────────╮┊
 │  context          →  model           →  policies         →  tools            │┊
@@ -128,7 +128,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                 ←→↑↓ choose   esc home   r read again   q leave                 ┊
 
- eft › Plugins                                                                  ┊
+ axolet › Plugins                                                               ┊
                                                                                 ┊
 ╭ Chat ────────────────────────────────────────────────────────────────────────╮┊
 │  context          →  model           →  policies         →  tools            │┊
@@ -141,7 +141,7 @@ expression: "all.join(\"\\n\")"
 ╭ tool-typo ───────────────────────────────────────────────────────────────────╮┊
 │ Run the call. Then the model goes on.                                        │┊
 │                                                                              │┊
-│ eft.toml names it, but it is not in plugins/: eft can't start.               │┊
+│ axolet.toml names it, but it is not in plugins/: axolet can't start.         │┊
 │                                                                              │┊
 │                                                                              │┊
 │                                                                              │┊
@@ -149,7 +149,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                 ←→↑↓ choose   esc home   r read again   q leave                 ┊
 
- eft › Plugins                                                                  ┊
+ axolet › Plugins                                                               ┊
                                                                                 ┊
 ╭ Chat ────────────────────────────────────────────────────────────────────────╮┊
 │  context          →  model           →  policies         →  tools            │┊
@@ -160,7 +160,7 @@ expression: "all.join(\"\\n\")"
 │  none                none               none              ▌ tool-old         │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
 ╭ tool-old ────────────────────────────────────────────────────────────────────╮┊
-│ eft uses these for nothing now.                                              │┊
+│ axolet uses these for nothing now.                                           │┊
 │                                                                              │┊
 │ An old \x1b[2J tool.                                                         │┊
 │ /no/source/plugins/tool-old                                                  │┊
@@ -170,7 +170,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                 ←→↑↓ choose   esc home   r read again   q leave                 ┊
 
- eft › Plugins                                                                  ┊
+ axolet › Plugins                                                               ┊
                                                                                 ┊
 ╭ Chat ────────────────────────────────────────────────────────────────────────╮┊
 │  context          →  model           →  policies         →  tools            │┊

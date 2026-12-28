@@ -246,7 +246,10 @@ impl Control {
                 }
                 [
                     bold(count(agent.versions.len(), "version")),
-                    dim(format!("eft {} · yours {yours}", env!("CARGO_PKG_VERSION"))),
+                    dim(format!(
+                        "axolet {} · yours {yours}",
+                        env!("CARGO_PKG_VERSION")
+                    )),
                     if open.is_empty() {
                         Vec::new()
                     } else {

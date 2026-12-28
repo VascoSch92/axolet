@@ -2,9 +2,9 @@
 //! only through `Harness` and `Conversation`, with an ask that is answered
 //! and one that expires. Also: watching without the lease, taking it on
 //! send, stop, resuming a subscription from a seq, streaming a command's
-//! output, a model with no key, and secrets set with `eft secret`.
+//! output, a model with no key, and secrets set with `axolet secret`.
 //!
-//! The source is a git repo made for each test, holding `eft.toml` and the
+//! The source is a git repo made for each test, holding `axolet.toml` and the
 //! default plugins, built by `plugins/build.sh`, which the plugins CI job
 //! runs before these tests. The model is a local HTTP server that replays
 //! chat completions, which `model-http` decodes.
@@ -185,7 +185,7 @@ fn dirs() -> Dirs {
     }
 }
 
-/// Commits an `eft.toml` whose model is served on `port`, and loads it.
+/// Commits an `axolet.toml` whose model is served on `port`, and loads it.
 fn harness(d: &Dirs, port: u16) -> Harness {
     let key = r#"key = { secret = "model", header = "authorization", prefix = "Bearer " }"#;
     harness_with(d, port, key, Arc::new(Vault))
@@ -215,7 +215,7 @@ context_tokens = 32000
 model_calls = 10
 "#
     );
-    fs::write(d.source.join("eft.toml"), manifest).unwrap();
+    fs::write(d.source.join("axolet.toml"), manifest).unwrap();
     git(&d.source, &["add", "."]);
     git(&d.source, &["commit", "-q", "-m", "source"]);
     let h = Harness::load(&d.source, None, secrets).unwrap();
@@ -854,9 +854,9 @@ fn files(root: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Secrets set with `eft secret set`, in a `HOME` of the test's own: the
+/// Secrets set with `axolet secret set`, in a `HOME` of the test's own: the
 /// model's key reaches the model, a command that claims a secret gets it
-/// and one that doesn't, doesn't. No value is in the log, in `eft log show
+/// and one that doesn't, doesn't. No value is in the log, in `axolet log show
 /// --inline-blobs`, or in what a command printed.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
@@ -864,8 +864,8 @@ fn a_secret_set_with_the_cli_is_used_and_never_shown() {
     let d = dirs();
     let home = d.work.parent().unwrap().join("home");
     fs::create_dir(&home).unwrap();
-    let eft = |args: &[&str], input: &str| {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_eft"))
+    let axolet = |args: &[&str], input: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_axolet"))
             .env("HOME", &home)
             .args(args)
             .stdin(Stdio::piped())
@@ -882,12 +882,12 @@ fn a_secret_set_with_the_cli_is_used_and_never_shown() {
     };
     let values = ["s3cr3t-model-key", "s3cr3t-api-value"];
     let mut shown = vec![
-        eft(&["secret", "set", "model"], &format!("{}\n", values[0])),
-        eft(&["secret", "set", "api"], &format!("{}\n", values[1])),
-        eft(&["secret", "list"], ""),
+        axolet(&["secret", "set", "model"], &format!("{}\n", values[0])),
+        axolet(&["secret", "set", "api"], &format!("{}\n", values[1])),
+        axolet(&["secret", "list"], ""),
     ];
     assert_eq!(shown[2], "api\nmodel\n");
-    let secrets = harness::FileSecrets::open(&home.join(".eft/secrets.toml")).unwrap();
+    let secrets = harness::FileSecrets::open(&home.join(".axolet/secrets.toml")).unwrap();
 
     let cwd = d.work.to_str().unwrap();
     let with_secret =
@@ -915,10 +915,10 @@ fn a_secret_set_with_the_cli_is_used_and_never_shown() {
     let store = d.work.parent().unwrap().join("store");
     let root = store.to_str().unwrap();
     let id = c.id().0.as_str();
-    let log = eft(&["log", "show", id, "--store", root, "--inline-blobs"], "");
+    let log = axolet(&["log", "show", id, "--store", root, "--inline-blobs"], "");
     assert!(log.contains("one=***") && log.contains("two=none"), "{log}");
     shown.push(log);
-    shown.push(eft(
+    shown.push(axolet(
         &[
             "log",
             "show",
@@ -930,7 +930,7 @@ fn a_secret_set_with_the_cli_is_used_and_never_shown() {
         ],
         "",
     ));
-    shown.push(eft(&["secret", "rm", "api"], ""));
+    shown.push(axolet(&["secret", "rm", "api"], ""));
     for text in &shown {
         for value in values {
             assert!(!text.contains(value), "{value} in {text}");
@@ -958,16 +958,16 @@ fn a_git_source_loads_at_a_commit_by_any_name() {
     };
     assert!(matches!(load(None), Err(Error::Source(_))));
 
-    // The first commit has an `eft.toml` that is not one, the second none.
-    fs::write(source.join("eft.toml"), "nonsense = 1\n").unwrap();
+    // The first commit has an `axolet.toml` that is not one, the second none.
+    fs::write(source.join("axolet.toml"), "nonsense = 1\n").unwrap();
     git(&source, &["init", "-q"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "one"]);
     let first = git(&source, &["rev-parse", "HEAD"]);
     git(&source, &["branch", "old"]);
-    git(&source, &["rm", "-q", "eft.toml"]);
+    git(&source, &["rm", "-q", "axolet.toml"]);
     git(&source, &["commit", "-q", "-m", "two"]);
-    // The first commit, by any name, gets as far as reading its eft.toml.
+    // The first commit, by any name, gets as far as reading its axolet.toml.
     for name in [&first[..], &first[..7], "old", "HEAD~1"] {
         let e = load(Some(name)).err().unwrap();
         assert!(matches!(e, Error::Manifest(_)), "{name}: {e}");
@@ -976,12 +976,12 @@ fn a_git_source_loads_at_a_commit_by_any_name() {
     for name in [None, Some("HEAD")] {
         let e = load(name).err().unwrap();
         assert!(
-            matches!(&e, Error::Source(why) if why.contains("eft.toml")),
+            matches!(&e, Error::Source(why) if why.contains("axolet.toml")),
             "{e}"
         );
     }
     // What names no commit is refused, and never read as an option of git.
-    for name in ["nope", "-h", "", "old:eft.toml"] {
+    for name in ["nope", "-h", "", "old:axolet.toml"] {
         let e = load(Some(name)).err().unwrap().to_string();
         assert_eq!(e, format!("the source: `{name}` names no commit"));
     }
@@ -1075,10 +1075,10 @@ fn two_conversations_on_two_commits_replay_on_the_plugins_they_ran_with() {
         let bytes = fs::read(plugin(name)).unwrap();
         fs::write(plugin(name), rebuilt(&bytes)).unwrap();
     }
-    let manifest = fs::read_to_string(d.source.join("eft.toml")).unwrap();
+    let manifest = fs::read_to_string(d.source.join("axolet.toml")).unwrap();
     let fewer = manifest.replace(r#"["tool-fs", "tool-shell"]"#, r#"["tool-fs"]"#);
     assert_ne!(manifest, fewer);
-    fs::write(d.source.join("eft.toml"), fewer).unwrap();
+    fs::write(d.source.join("axolet.toml"), fewer).unwrap();
     git(&d.source, &["commit", "-q", "-a", "-m", "built again"]);
     let two = Harness::load(&d.source, None, Arc::new(Vault)).unwrap();
     let built_two = now();
@@ -1164,7 +1164,7 @@ fn a_crate_in_the_source_is_a_plugin_and_each_commit_has_its_build() {
         other => panic!("{other:?}"),
     };
 
-    // The source as `eft init` makes it, with the interfaces and the
+    // The source as `axolet init` makes it, with the interfaces and the
     // compiler's version, and a policy that is a crate. The default policy
     // allows the read, and the crate denies every call.
     drop(harness(&d, port));
@@ -1174,10 +1174,10 @@ fn a_crate_in_the_source_is_a_plugin_and_each_commit_has_its_build() {
     fs::copy(repo.join(pin), d.source.join(pin)).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/deny-all");
     copy(&fixture, &d.source.join("plugins/deny-all"));
-    let manifest = fs::read_to_string(d.source.join("eft.toml")).unwrap();
+    let manifest = fs::read_to_string(d.source.join("axolet.toml")).unwrap();
     let both = manifest.replace(r#"["policy-base"]"#, r#"["policy-base", "deny-all"]"#);
     assert_ne!(manifest, both);
-    fs::write(d.source.join("eft.toml"), both).unwrap();
+    fs::write(d.source.join("axolet.toml"), both).unwrap();
     git(&d.source, &["add", "."]);
     git(&d.source, &["commit", "-q", "-m", "A policy of mine"]);
     let one = Harness::load(&d.source, None, Arc::new(Vault)).unwrap();
@@ -1309,10 +1309,10 @@ fn a_version_decides_the_calls_in_a_log_again_and_is_scored_by_your_answers() {
     fs::copy(repo.join(pin), d.source.join(pin)).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/no-rm");
     copy(&fixture, &d.source.join("plugins/no-rm"));
-    let manifest = fs::read_to_string(d.source.join("eft.toml")).unwrap();
+    let manifest = fs::read_to_string(d.source.join("axolet.toml")).unwrap();
     let both = manifest.replace(r#"["policy-base"]"#, r#"["policy-base", "no-rm"]"#);
     assert_ne!(manifest, both);
-    fs::write(d.source.join("eft.toml"), both).unwrap();
+    fs::write(d.source.join("axolet.toml"), both).unwrap();
     git(&d.source, &["add", "."]);
     git(&d.source, &["commit", "-q", "-m", "No rm"]);
     let two = Harness::load(&d.source, None, Arc::new(Vault)).unwrap();
@@ -1420,7 +1420,7 @@ fn a_version_decides_the_calls_in_a_log_again_and_is_scored_by_your_answers() {
 
 #[test]
 fn git_variables_do_not_change_the_source() {
-    const SOURCE: &str = "EFT_TEST_SOURCE";
+    const SOURCE: &str = "AXOLET_TEST_SOURCE";
     // The test runs itself again with `GIT_DIR` set, as in a git hook.
     if let Some(source) = std::env::var_os(SOURCE) {
         let e = Harness::load(Path::new(&source), None, Arc::new(Vault));
@@ -1429,7 +1429,7 @@ fn git_variables_do_not_change_the_source() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
-    fs::write(tmp.path().join("eft.toml"), "nonsense = 1\n").unwrap();
+    fs::write(tmp.path().join("axolet.toml"), "nonsense = 1\n").unwrap();
     git(tmp.path(), &["init", "-q"]);
     git(tmp.path(), &["add", "."]);
     git(tmp.path(), &["commit", "-q", "-m", "one"]);
@@ -1442,13 +1442,13 @@ fn git_variables_do_not_change_the_source() {
     assert!(out.status.success(), "{out:?}");
 }
 
-/// Commits an `eft.toml` with this `[plugins]` table, and loads it.
+/// Commits an `axolet.toml` with this `[plugins]` table, and loads it.
 fn load_plugins(d: &Dirs, plugins: &str) -> Result<Harness, Error> {
     let manifest = format!(
         "store = \"../store\"\n\n[plugins]\n{plugins}\n\n[model]\nadapter = \"model-http\"\nname = \"m\"\n\
          max_tokens = 1\ncontext_tokens = 1000\n\n[budget]\nmodel_calls = 1\n"
     );
-    fs::write(d.source.join("eft.toml"), manifest).unwrap();
+    fs::write(d.source.join("axolet.toml"), manifest).unwrap();
     git(&d.source, &["add", "."]);
     git(&d.source, &["commit", "-q", "-m", "source"]);
     Harness::load(&d.source, None, Arc::new(Vault))
@@ -1456,10 +1456,10 @@ fn load_plugins(d: &Dirs, plugins: &str) -> Result<Harness, Error> {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
-fn a_source_from_before_eft_built_messages_says_what_to_do() {
+fn a_source_from_before_axolet_built_messages_says_what_to_do() {
     let d = dirs();
     let models = "models = [\"model-http\"]";
-    // The `eft.toml` of an older `eft init`.
+    // The `axolet.toml` of an older `axolet init`.
     let old = format!("context = [\"context-basic\"]\n{models}");
     let e = load_plugins(&d, &old).err().unwrap();
     assert!(matches!(e, Error::Manifest(_)), "{e}");
@@ -1468,7 +1468,7 @@ fn a_source_from_before_eft_built_messages_says_what_to_do() {
         "add `messages = \"context-basic\"`",
         "take \"context-basic\" out of `context`",
         "plugins/model-http.wasm",
-        "eft init",
+        "axolet init",
     ] {
         assert!(e.contains(what), "{what}: {e}");
     }
@@ -1483,7 +1483,7 @@ fn a_source_from_before_eft_built_messages_says_what_to_do() {
     let other = format!("messages = \"policy-base\"\n{models}");
     let e = load_plugins(&d, &other).err().unwrap().to_string();
     assert!(
-        e.contains("put this eft's plugins/policy-base/ in the source in its place"),
+        e.contains("put this axolet's plugins/policy-base/ in the source in its place"),
         "{e}"
     );
     let new = format!("messages = \"context-basic\"\n{models}");

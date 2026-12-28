@@ -1,7 +1,7 @@
 //! The versions of the agent: the commits of its source, a git repo.
 //!
 //! One commit holds everything that decides how the agent behaves (I6):
-//! `eft.toml`, which binds each slot to a plugin by name, and the plugins.
+//! `axolet.toml`, which binds each slot to a plugin by name, and the plugins.
 //! A plugin is a crate at `plugins/<name>/` that is built into a component,
 //! or a component at `plugins/<name>.wasm`. [`Versions`] reads all of it
 //! from a commit with the `git` command, never from the files in the
@@ -44,21 +44,21 @@ pub use ledger::{Entry, Ledger};
 pub use plugin::PluginFile;
 pub use settings::{MCP_TOOL, SKILLS, Setting, check_server};
 
-/// What to do with an `eft.toml` made before eft built messages.
+/// What to do with an `axolet.toml` made before axolet built messages.
 const UPGRADE: &str = "[plugins] has no `messages`, the plugin that builds what the model sees. \
-Since this eft, context-basic builds the messages and the plugins in `context` only add \
+Since this axolet, context-basic builds the messages and the plugins in `context` only add \
 to the system prompt. Under [plugins], add `messages = \"context-basic\"` and take \
-\"context-basic\" out of `context`; in the source, put this eft's plugins/context-basic/ \
+\"context-basic\" out of `context`; in the source, put this axolet's plugins/context-basic/ \
 and plugins/model-http/ in place of plugins/context-basic.wasm and plugins/model-http.wasm, \
-and add its wit/ and rust-toolchain.toml (`HOME=$(mktemp -d) eft init` writes them all \
-under that HOME's .eft/source); then commit";
+and add its wit/ and rust-toolchain.toml (`HOME=$(mktemp -d) axolet init` writes them all \
+under that HOME's .axolet/source); then commit";
 
 #[derive(Debug)]
 pub enum Error {
     /// The source can't be read: it is not a git repo, a name is no commit
     /// of it, or git failed.
     Source(String),
-    /// `eft.toml` is not valid.
+    /// `axolet.toml` is not valid.
     Manifest(String),
     /// The plugin with this name failed to load.
     Plugin(String, host::LoadError),
@@ -74,7 +74,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Source(why) => write!(f, "the source: {why}"),
-            Error::Manifest(why) => write!(f, "eft.toml: {why}"),
+            Error::Manifest(why) => write!(f, "axolet.toml: {why}"),
             Error::Plugin(name, e) => write!(f, "plugin `{name}`: {e}"),
             Error::Build(name, why) => write!(f, "plugin `{name}` was not built: {why}"),
             Error::Rejected(id, why) => write!(f, "candidate `{}`: {why}", id.0),
@@ -85,7 +85,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// `eft.toml` at one commit.
+/// `axolet.toml` at one commit.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -267,7 +267,7 @@ impl Versions {
     /// Opens the source at `path`, which must be a git repo itself, not a
     /// directory inside one.
     pub fn open(path: &Path) -> Result<Versions, Error> {
-        // Whole, as git runs in the source and not where eft was started.
+        // Whole, as git runs in the source and not where axolet was started.
         let whole = |e: std::io::Error| Error::Source(format!("{}: {e}", path.display()));
         let source = std::path::absolute(path).map_err(whole)?;
         let git_dir = source.join(".git");
@@ -410,9 +410,9 @@ impl Versions {
         Ok(out.split('\0').filter_map(file).collect())
     }
 
-    /// `eft.toml` at `commit`.
+    /// `axolet.toml` at `commit`.
     pub fn manifest(&self, commit: &Commit) -> Result<Manifest, Error> {
-        let text = self.read(commit, "eft.toml")?;
+        let text = self.read(commit, "axolet.toml")?;
         let text = String::from_utf8(text).map_err(|e| Error::Manifest(e.to_string()))?;
         let m: Manifest = toml::from_str(&text).map_err(|e| Error::Manifest(e.to_string()))?;
         if m.plugins.messages.is_empty() {
@@ -432,9 +432,9 @@ impl Versions {
         Ok(m)
     }
 
-    /// `eft.toml` of `commit` without `[plugins]`: no candidate changes it.
+    /// `axolet.toml` of `commit` without `[plugins]`: no candidate changes it.
     pub fn settings(&self, commit: &Commit) -> Result<toml::Table, Error> {
-        let text = self.read(commit, "eft.toml")?;
+        let text = self.read(commit, "axolet.toml")?;
         let text = String::from_utf8_lossy(&text);
         let mut all: toml::Table =
             toml::from_str(&text).map_err(|e| Error::Manifest(e.to_string()))?;
@@ -488,7 +488,7 @@ impl Versions {
         gate::said(list, "rev-list")
     }
 
-    /// Every plugin that is in `commit`, by name, whether its `eft.toml`
+    /// Every plugin that is in `commit`, by name, whether its `axolet.toml`
     /// names it or not.
     pub fn installed(&self, commit: &Commit) -> Result<Vec<Installed>, Error> {
         self.installed_in(commit, "plugins")
@@ -541,7 +541,7 @@ impl Versions {
     }
 
     /// The plugins that `commit` binds, loaded on `host`. Each name in its
-    /// `eft.toml` is the crate at `plugins/<name>/` of that commit, or the
+    /// `axolet.toml` is the crate at `plugins/<name>/` of that commit, or the
     /// built file `plugins/<name>.wasm`. A crate is built once and kept in
     /// `kept`; one of `shipped` is not built, its component is kept.
     pub fn plugins(
@@ -715,7 +715,7 @@ impl Versions {
 /// hook, `GIT_DIR` names another repo. It speaks English, so that what it
 /// says can be read.
 ///
-/// It runs in the repo, not where eft was started. Git reads the
+/// It runs in the repo, not where axolet was started. Git reads the
 /// directory it runs in, and that one may be gone: a candidate's is, once
 /// the candidate has landed.
 fn git(git_dir: &Path) -> Command {

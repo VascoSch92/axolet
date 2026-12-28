@@ -1,7 +1,7 @@
 //! Adds the `AGENTS.md` of the workspace to the system prompt: what the
 //! repo tells agents about how to work in it.
 //!
-//! eft reads the file once in a conversation and logs it, so a change to it
+//! axolet reads the file once in a conversation and logs it, so a change to it
 //! counts in the next conversation. To load another file, change `FILE`.
 
 wit_bindgen::generate!({ path: "../../wit", world: "harness:api/projection" });
@@ -52,7 +52,7 @@ fn section(text: &str, cut: bool) -> String {
         return String::new();
     }
     let more = if cut {
-        format!("\n[eft cut {FILE} here. Read the file for the rest.]")
+        format!("\n[axolet cut {FILE} here. Read the file for the rest.]")
     } else {
         String::new()
     };
@@ -74,7 +74,7 @@ impl Guest for ContextAgentsMd {
             return String::new();
         };
         if let Some(why) = file["error"].as_str() {
-            return format!("[eft did not load the workspace's {FILE}: {why}]");
+            return format!("[axolet did not load the workspace's {FILE}: {why}]");
         }
         let Some(digest) = file["content"]["blob"].as_str() else {
             return String::new();
@@ -99,14 +99,17 @@ mod tests {
         let whole = section("# Rules\nUse tabs.\n", false);
         assert!(whole.ends_with("<AGENTS.md>\n# Rules\nUse tabs.\n</AGENTS.md>"));
         let cut = section("# Rules\nUse ta", true);
-        assert!(cut.contains("# Rules\n[eft cut AGENTS.md here."), "{cut}");
+        assert!(
+            cut.contains("# Rules\n[axolet cut AGENTS.md here."),
+            "{cut}"
+        );
         assert!(!cut.contains("Use ta"), "{cut}");
         assert_eq!(section(" \n", false), "");
         // The cut is in a line too long to drop.
         let long = "x".repeat(LINE_BYTES + 1);
         for start in ["", "\n", "# Rules\n"] {
             let cut = section(&format!("{start}{long}"), true);
-            assert!(cut.contains(&format!("{long}\n[eft cut")), "{cut}");
+            assert!(cut.contains(&format!("{long}\n[axolet cut")), "{cut}");
         }
     }
 }

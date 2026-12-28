@@ -1,4 +1,4 @@
-//! The conversations under the box of `eft` alone: those you pinned, those
+//! The conversations under the box of `axolet` alone: those you pinned, those
 //! that need you, and the recent ones. Each is in one of the three.
 
 use std::fs;
@@ -41,7 +41,7 @@ impl Pins {
     }
 
     /// Pins `id`, or takes the pin off. The file is read again first:
-    /// another eft may have changed it.
+    /// another axolet may have changed it.
     pub fn toggle(&mut self, id: &str) -> io::Result<()> {
         let pin = !self.has(id);
         let mut all = ids(&self.path)?;
@@ -67,7 +67,7 @@ pub fn read_json(path: &Path, none: &str) -> io::Result<Vec<u8>> {
     }
 }
 
-/// Writes `json` to the file at `path`: whole or not at all, if eft ends
+/// Writes `json` to the file at `path`: whole or not at all, if axolet ends
 /// meanwhile.
 pub fn write_json(path: &Path, json: &str) -> io::Result<()> {
     let new = path.with_extension(format!("json.{}", std::process::id()));
@@ -82,7 +82,7 @@ pub fn needs(t: &Talk, now: u64) -> Option<(Style, &'static str)> {
     let late = now.saturating_sub(t.last.as_ms()) < DAY;
     match &t.state {
         AwaitingAnswer if t.live => Some((Style::Ask, "asks")),
-        // No eft runs it any more: it crashed, or was killed.
+        // No axolet runs it any more: it crashed, or was killed.
         AwaitingAnswer | Running { .. } | Recovering if !t.live && late => {
             Some((Style::Error, "cut off"))
         }
@@ -221,7 +221,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (mut one, mut two) = (Pins::read(tmp.path()), Pins::read(tmp.path()));
         one.toggle("a").unwrap();
-        // Another eft pins one more, and does not lose the first.
+        // Another axolet pins one more, and does not lose the first.
         two.toggle("b").unwrap();
         assert_eq!(Pins::read(tmp.path()).ids, ["a", "b"]);
         two.toggle("b").unwrap();

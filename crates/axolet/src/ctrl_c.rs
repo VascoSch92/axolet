@@ -1,4 +1,4 @@
-//! Ctrl-C in `eft run`, and what it needs to know. A signal handler can
+//! Ctrl-C in `axolet run`, and what it needs to know. A signal handler can
 //! only write to a pipe; a thread reads it and acts.
 
 use std::io;
@@ -68,7 +68,7 @@ pub fn in_turn() -> bool {
 /// Says on the way out how to go on with the conversation `id`.
 pub fn go_on(id: &ConversationId) {
     *HINT.lock().unwrap_or_else(PoisonError::into_inner) =
-        format!("to go on: eft run --resume {}\n", id.0);
+        format!("to go on: axolet run --resume {}\n", id.0);
 }
 
 /// How to go on with the conversation: nothing if there is none yet.

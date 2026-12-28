@@ -26,7 +26,7 @@ const COMMANDS: [Slash; 5] = [
         help: ("/help", "Show this"),
         choices: &[],
         takes: false,
-        run: |chat, _| chat.view.table("help", &help(chat.eft.is_some())),
+        run: |chat, _| chat.view.table("help", &help(chat.axolet.is_some())),
     },
     Slash {
         menu: ("/permissions", "What runs without asking you"),
@@ -109,10 +109,10 @@ fn help(within: bool) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// What `/help` shows first on the screen of `eft` alone.
+/// What `/help` shows first on the screen of `axolet` alone.
 const BACK: (&str, &str) = (
     "Left, on an empty box",
-    "Go back, as Ctrl-D does: a turn goes on; /exit leaves eft",
+    "Go back, as Ctrl-D does: a turn goes on; /exit leaves axolet",
 );
 
 /// What `/help` shows before the commands.

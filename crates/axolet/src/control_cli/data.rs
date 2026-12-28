@@ -59,7 +59,7 @@ impl Control {
         let mut note = String::from(match column {
             TRAJECTORIES => "What the agent did, step by step.",
             ENVS => "The files a conversation started from.",
-            _ => "An env with a task and a check.\n\nNone yet: eft can't add a check.",
+            _ => "An env with a task and a check.\n\nNone yet: axolet can't add a check.",
         });
         if column == ENVS && talks.is_empty() {
             note.push_str("\n\nNone yet.");

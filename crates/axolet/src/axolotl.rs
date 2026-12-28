@@ -1,4 +1,4 @@
-//! The axolotl that looks at you from behind the cards of `eft` alone.
+//! The axolotl that looks at you from behind the cards of `axolet` alone.
 
 use tui::ratatui::buffer::Buffer;
 use tui::ratatui::layout::Rect;

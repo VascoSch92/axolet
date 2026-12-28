@@ -152,7 +152,7 @@ impl World {
             line_digest(answers.as_bytes()).0
         );
         fs::write(source.join("answers.json"), answers).unwrap();
-        fs::write(source.join("eft.toml"), manifest).unwrap();
+        fs::write(source.join("axolet.toml"), manifest).unwrap();
         fs::write(source.join("train.toml"), recipe).unwrap();
         git(&source, &["init", "-q", "-b", "main"]);
         git(&source, &["add", "."]);
@@ -732,7 +732,7 @@ fn a_window_closes_if_something_that_it_froze_changed() {
     };
     // The settings of the model, and the build of what grades.
     let w = World::full();
-    w.change("eft.toml", "max_tokens = 256", "max_tokens = 255");
+    w.change("axolet.toml", "max_tokens = 256", "max_tokens = 255");
     closes(&w, GateClosing::Changed);
     let w = World::full();
     let grades = w.source.join("plugins/grade-tests.wasm");
@@ -773,7 +773,11 @@ fn a_window_stays_open_whatever_else_changes() {
     let full = w.window(FRESH).unwrap();
     // The plugins of the agent are what a candidate changes, and what made the
     // cases has no more to do.
-    w.change("eft.toml", "policies = [\"policy-base\"]", "policies = []");
+    w.change(
+        "axolet.toml",
+        "policies = [\"policy-base\"]",
+        "policies = []",
+    );
     let built = |name: &str| w.source.join(format!("plugins/{name}.wasm"));
     fs::copy(built("fixture-first"), built("fixture-case")).unwrap();
     git(&w.source, &["commit", "-qam", "another"]);
@@ -960,7 +964,7 @@ impl World {
     /// The same, whose second conversation begins with `text`.
     fn compares_on(port: u16, text: &str) -> World {
         let w = World::new((port, 0));
-        w.change("eft.toml", "tools = []", "tools = [\"tool-fs\"]");
+        w.change("axolet.toml", "tools = []", "tools = [\"tool-fs\"]");
         let evidence = "queries = 3\nevidence = [\"fresh\"]";
         w.change("train.toml", "queries = 1", evidence);
         w.change("train.toml", "[fresh]\n", "[fresh]\nallow = \"all\"\n");
@@ -977,9 +981,9 @@ impl World {
         let dir = self.source.with_file_name("candidates");
         let cand = versions.new_candidate(Some(&dir), &ledger).unwrap();
         let dir = cand.dir.unwrap();
-        let manifest = fs::read_to_string(dir.join("eft.toml")).unwrap();
+        let manifest = fs::read_to_string(dir.join("axolet.toml")).unwrap();
         let manifest = manifest.replace("\"tool-fs\"", "\"tool-fs\", \"tool-shell\"");
-        fs::write(dir.join("eft.toml"), manifest).unwrap();
+        fs::write(dir.join("axolet.toml"), manifest).unwrap();
         git(&dir, &["commit", "-qam", "another tool"]);
         cand.id
     }
@@ -1179,7 +1183,7 @@ fn a_window_without_any_case_does_not_open() {
         &["train", "--once", "--unconfined"][..],
         &["cand", "submit", &id],
     ] {
-        let said = eft(&w, args);
+        let said = axolet(&w, args);
         assert!(said.contains("and not their cases"), "{said}");
     }
 }
@@ -1220,7 +1224,7 @@ fn what_is_missing_before_the_first_run_spends_nothing() {
     assert!(accepted(w.submit(&id)));
 }
 
-/// eft is stopped while a run goes on, or before its agent begins.
+/// axolet is stopped while a run goes on, or before its agent begins.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_submit_that_was_stopped_goes_on_unless_an_agent_had_begun() {
@@ -1259,7 +1263,7 @@ fn a_submit_that_was_stopped_goes_on_unless_an_agent_had_begun() {
         match began {
             true => {
                 assert_eq!(lines[was.len()..], ["query Stopped"]);
-                assert!(told[1].contains("eft was stopped"), "{told:?}");
+                assert!(told[1].contains("axolet was stopped"), "{told:?}");
             }
             false => assert_eq!(count("ran"), 6),
         }
@@ -1272,7 +1276,7 @@ fn a_submit_that_was_stopped_goes_on_unless_an_agent_had_begun() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_recipe_with_the_replay_alone_needs_nothing_else() {
     let w = World::new((9, 0));
-    w.change("eft.toml", "tools = []", "tools = [\"tool-fs\"]");
+    w.change("axolet.toml", "tools = []", "tools = [\"tool-fs\"]");
     for (n, text) in ["one", "two", "sealed"].iter().enumerate() {
         w.conversation(n as u64 + 1, text, true);
     }
@@ -1336,20 +1340,22 @@ fn training_begins_once_the_gate_has_what_it_needs() {
     assert!(both, "{waits:?}");
 }
 
-/// What `eft` says without a terminal, which names nothing that is held back.
-fn eft(w: &World, args: &[&str]) -> String {
+/// What `axolet` says without a terminal, which names nothing that is held
+/// back.
+fn axolet(w: &World, args: &[&str]) -> String {
     let home = w.source.with_file_name("home");
     fs::create_dir_all(&home).unwrap();
-    let _ = std::os::unix::fs::symlink(home.parent().unwrap(), home.join(".eft"));
+    let _ = std::os::unix::fs::symlink(home.parent().unwrap(), home.join(".axolet"));
     let own = PathBuf::from(std::env::var_os("HOME").unwrap());
     let or = |name: &str, dir: &str| std::env::var_os(name).unwrap_or(own.join(dir).into());
-    let mut eft = Command::new(env!("CARGO_BIN_EXE_eft"));
-    eft.args(args)
+    let mut axolet = Command::new(env!("CARGO_BIN_EXE_axolet"));
+    axolet
+        .args(args)
         .env("HOME", home)
         .env("CARGO_HOME", or("CARGO_HOME", ".cargo"))
         .env("RUSTUP_HOME", or("RUSTUP_HOME", ".rustup"))
         .stdin(Stdio::null());
-    let out = eft.output().unwrap();
+    let out = axolet.output().unwrap();
     let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
     // Whole words: the id of a candidate can have `c1` in it.
     let mut words = said.split(|c: char| !c.is_ascii_alphanumeric());
@@ -1371,14 +1377,14 @@ fn without_a_terminal_nothing_that_is_held_back_is_named() {
     let train = ["train", "--once", "--unconfined"];
     // One gives no case, and the reason quotes it.
     let w = World::compares_on(9, "fails");
-    let said = eft(&w, &train);
+    let said = axolet(&w, &train);
     assert!(said.contains("the gate has 1 of the 2"), "{said}");
     // More cases than fit: how many there are is of the window too.
     let w = World::compares(9);
     w.change("train.toml", "cap = 1", "cap = 1\nmax_runs = 5");
     let e = w.submit(&w.candidate()).unwrap_err().to_string();
     assert!(e.contains("3 cases"), "{e}");
-    let said = eft(&w, &train);
+    let said = axolet(&w, &train);
     assert!(said.contains("the gate failed. The reason"), "{said}");
     assert!(
         !said.contains("cases,") && !said.contains("6 fresh"),
@@ -1388,11 +1394,11 @@ fn without_a_terminal_nothing_that_is_held_back_is_named() {
     let (port, _) = agent_model(|body| works(body, is_candidate(body)));
     let w = World::compares(port);
     let id = w.candidate().0;
-    let said = eft(&w, &["cand", "submit", &id]);
+    let said = axolet(&w, &["cand", "submit", &id]);
     assert_eq!(w.record()[16..], ["query +c1,c2 -", "closed Cap c1,c2"]);
     assert!(!said.contains("fixed"), "{said}");
     // And what came of it.
-    let said = eft(&w, &["cand", "gate"]);
+    let said = axolet(&w, &["cand", "gate"]);
     assert!(said.contains("this needs a terminal"), "{said}");
     // An error in the middle of it.
     let w = World::compares(port);
@@ -1403,12 +1409,12 @@ fn without_a_terminal_nothing_that_is_held_back_is_named() {
     fs::remove_file(&blob).unwrap();
     fs::create_dir(&blob).unwrap();
     for args in [&["cand", "submit", &id][..], &train] {
-        let said = eft(&w, args);
+        let said = axolet(&w, args);
         assert!(said.contains("the gate failed. The reason"), "{said}");
     }
 }
 
-/// The gate said no, and eft was stopped before the ledger had that.
+/// The gate said no, and axolet was stopped before the ledger had that.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_rejection_that_the_ledger_lacks_is_not_paid_for_again() {
@@ -1454,7 +1460,7 @@ fn a_comparison_that_another_candidate_ended_is_not_called_a_rejection_of_what_i
     assert_eq!(w.record(), was);
     let last = w.last();
     assert!(
-        last.contains("was not compared: eft was stopped before"),
+        last.contains("was not compared: axolet was stopped before"),
         "{last}"
     );
 }
@@ -1527,8 +1533,8 @@ fn a_search_gets_the_same_answer_for_every_rejection() {
             Reply::Message(json!({"content": op.to_string()}))
         });
         let w = World::new((port, 20));
-        w.change("eft.toml", "tools = []", "tools = [\"tool-fs\"]");
-        w.change("eft.toml", "[model]\n", "[model]\nstream = false\n");
+        w.change("axolet.toml", "tools = []", "tools = [\"tool-fs\"]");
+        w.change("axolet.toml", "[model]\n", "[model]\nstream = false\n");
         let evidence = "queries = 3\nevidence = [\"fresh\"]";
         w.change("train.toml", "queries = 1", evidence);
         w.change("train.toml", "[fresh]\n", "[fresh]\nallow = \"all\"\n");
@@ -1568,7 +1574,7 @@ fn a_search_gets_the_same_answer_for_every_rejection() {
                 let blob = spoilt.lock().unwrap().clone();
                 fs::remove_dir(&blob).unwrap();
                 fs::write(&blob, "0\n").unwrap();
-                eft(&w, &["train", "--once", "--unconfined"])
+                axolet(&w, &["train", "--once", "--unconfined"])
             }
             false => words.lock().unwrap().concat(),
         };

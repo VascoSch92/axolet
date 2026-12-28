@@ -1,4 +1,4 @@
-//! `eft list`, run as the real binary on logs written by the real
+//! `axolet list`, run as the real binary on logs written by the real
 //! `JsonlStore` in a temp dir.
 
 use std::fs;
@@ -76,14 +76,14 @@ fn build() -> TempDir {
     dir
 }
 
-fn eft(root: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+fn axolet(root: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.args(args).arg("--store").arg(root);
     cmd
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    eft(root, args).output().unwrap()
+    axolet(root, args).output().unwrap()
 }
 
 fn stdout(out: &Output) -> Vec<String> {
@@ -151,7 +151,7 @@ fn a_store_that_is_not_there_is_an_error() {
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.starts_with("eft: there is no store at "), "{err}");
+    assert!(err.starts_with("axolet: there is no store at "), "{err}");
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_log_that_cannot_be_read_is_named_and_the_others_are_listed() {
         let out = run(dir.path(), &["list"]);
         assert_eq!(out.status.code(), Some(1));
         let err = String::from_utf8(out.stderr.clone()).unwrap();
-        assert!(err.starts_with("eft: conv_asking: "), "{err}");
+        assert!(err.starts_with("axolet: conv_asking: "), "{err}");
         let ids: Vec<String> = stdout(&out)
             .iter()
             .map(|l| l.split(' ').next().unwrap().to_owned())
@@ -238,7 +238,7 @@ fn a_closed_pipe_ends_list_quietly() {
     for n in 0..4 {
         log(&store, &format!("conv_{n}"), 1, vec![started(&workspace)]);
     }
-    let mut child = eft(dir.path(), &["list"])
+    let mut child = axolet(dir.path(), &["list"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

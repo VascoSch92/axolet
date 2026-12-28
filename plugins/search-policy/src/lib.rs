@@ -82,7 +82,7 @@ impl Guest for SearchPolicy {
                 messages: Value::from(messages.clone()).to_string(),
                 max_tokens: 8_000,
             };
-            // The budget is spent, or the model did not answer: eft says so.
+            // The budget is spent, or the model did not answer: axolet says so.
             let Ok(says) = complete(&request) else {
                 return SearchOutcome::NothingToTry;
             };
@@ -114,7 +114,7 @@ fn learned() -> Vec<Rule> {
     sources.filter_map(|files| in_source(&files)).collect()
 }
 
-/// The rule in the `files` of a learned policy, as eft shows them.
+/// The rule in the `files` of a learned policy, as axolet shows them.
 fn in_source(files: &str) -> Option<Rule> {
     let (_, rule) = files.split_once("/src/rule.json\n")?;
     Rule::parse(rule.lines().next()?)

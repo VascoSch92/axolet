@@ -1,6 +1,6 @@
 //! Wraps each module of a directory as a component, as a crate of the
 //! agent's source is wrapped when it is built. `plugins/build.sh` runs it
-//! on eft's own plugins.
+//! on axolet's own plugins.
 
 use std::fs;
 use std::path::{Path, PathBuf};

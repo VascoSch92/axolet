@@ -1,4 +1,4 @@
-//! Text as eft shows it: escaped, cut and short.
+//! Text as axolet shows it: escaped, cut and short.
 
 use std::fmt::Display;
 use std::path::{Path, PathBuf};

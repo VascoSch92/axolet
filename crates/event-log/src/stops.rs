@@ -3,7 +3,7 @@
 /// Does nothing but in the child of a test that stops at the point `at`.
 pub(crate) fn stop(_at: &str) {
     #[cfg(test)]
-    if std::env::var("EFT_TEST_STOP").is_ok_and(|stop| stop == _at) {
+    if std::env::var("AXOLET_TEST_STOP").is_ok_and(|stop| stop == _at) {
         println!("stopped");
         let read = std::io::stdin().read_line(&mut String::new());
         if read.unwrap() == 0 {
@@ -26,7 +26,7 @@ mod child {
 
     /// The store of the test that this process is the child of, if it is one.
     pub(crate) fn root() -> Option<PathBuf> {
-        std::env::var_os("EFT_TEST_ROOT").map(Into::into)
+        std::env::var_os("AXOLET_TEST_ROOT").map(Into::into)
     }
 
     /// The same `test` in another process, stopped at a point.
@@ -36,8 +36,8 @@ mod child {
         pub(crate) fn stopped(test: &str, root: &Path, at: &str) -> Child {
             let mut child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test, "--nocapture"])
-                .env("EFT_TEST_ROOT", root)
-                .env("EFT_TEST_STOP", at)
+                .env("AXOLET_TEST_ROOT", root)
+                .env("AXOLET_TEST_STOP", at)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()

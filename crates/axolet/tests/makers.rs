@@ -114,7 +114,7 @@ impl World {
             names(transformers),
             names(generators),
         );
-        fs::write(self.source.join("eft.toml"), manifest).unwrap();
+        fs::write(self.source.join("axolet.toml"), manifest).unwrap();
         fs::write(self.source.join("train.toml"), recipe).unwrap();
         git(&self.source, &["add", "."]);
         git(&self.source, &["commit", "-q", "-m", "version"]);
@@ -183,7 +183,7 @@ impl World {
         access(&held, &placed).unwrap()
     }
 
-    /// As eft itself reads the conversation `c`.
+    /// As axolet itself reads the conversation `c`.
     fn host(&self) -> Access {
         self.access(true, &[("c", Window::Train), ("held", Window::Gate)])
     }
@@ -883,7 +883,7 @@ fn token() -> String {
     format!("ghp_{}", "aB3dE6gH9".repeat(4))
 }
 
-/// The secrets that `eft.toml` names.
+/// The secrets that `axolet.toml` names.
 struct Own;
 
 impl Secrets for Own {
@@ -967,7 +967,7 @@ fn what_has_a_secret_in_it_is_kept_back() {
     );
     messages.extend(["fix it", &cut]);
     let c = w.started_with("c", &messages, Some(commit));
-    // The registry took these from another version of eft.
+    // The registry took these from another version of axolet.
     let task = w.add(&c, Task, json!({"prompt": messages[0], "needs": []}), "");
     let environment = w.add(&c, Environment, json!({"requires": []}), &secrets[2]);
 
@@ -977,7 +977,7 @@ fn what_has_a_secret_in_it_is_kept_back() {
         fs::write(&file, change(fs::read_to_string(&file).unwrap())).unwrap();
     };
     let key = "{ secret = \"model\", header = \"authorization\", prefix = \"Bearer \" }";
-    write("eft.toml", &|text| {
+    write("axolet.toml", &|text| {
         text.replace("max_tokens", &format!("key = {key}\nmax_tokens"))
             + "[mcp.docs]\nurl = \"https://a.example/mcp\"\nkey = \"docs\"\n"
     });
@@ -1102,7 +1102,7 @@ fn a_proposed_verifier_authorizes_nothing() {
     let found = |window| registry.find(&host, window, Verifier).unwrap();
     assert_eq!(found(Window::Train), made);
     assert!(found(Window::Gate).is_empty());
-    // eft wrote who made it.
+    // axolet wrote who made it.
     let manifest = registry.get(&host, &made[0]).unwrap().manifest;
     assert_eq!(manifest.maker.unwrap().plugin, "fixture-told");
 }

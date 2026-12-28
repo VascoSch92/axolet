@@ -1,4 +1,4 @@
-//! How `eft run` is shown: the box, or lines. The chat says what happened,
+//! How `axolet run` is shown: the box, or lines. The chat says what happened,
 //! and each view shows it its own way.
 
 use std::io;
@@ -15,7 +15,7 @@ pub const PROMPT: &str = "❯ ";
 /// empty line sets apart what is of another kind.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// What eft says of itself: the header and the help.
+    /// What axolet says of itself: the header and the help.
     Header,
     /// The model's text.
     Plain,
@@ -198,7 +198,7 @@ pub trait View: Show {
 
     fn signaled(&mut self) {}
 
-    /// Gives the screen back to `eft` alone, until [`View::take_again`].
+    /// Gives the screen back to `axolet` alone, until [`View::take_again`].
     fn give_back(&mut self) {}
 
     /// Has the screen again, with all that was shown meanwhile.

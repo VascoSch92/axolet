@@ -82,7 +82,7 @@ pub(crate) fn question(call: &Call, workspace: &str, more: Allow) -> Question {
                 v => serde_json::to_string_pretty(v).unwrap_or_default(),
             };
             let mut about = plain(&clean(&args));
-            // Nothing else tells what a tool that eft doesn't know does.
+            // Nothing else tells what a tool that axolet doesn't know does.
             if let Some(c) = &call.claims {
                 about.push(said(&one_line(claims(c))));
             }
@@ -147,7 +147,7 @@ fn short(path: &str, workspace: &str) -> String {
     below.map_or_else(|| home_short(path), |p| p.display().to_string())
 }
 
-/// What eft says itself, and is not of the call.
+/// What axolet says itself, and is not of the call.
 fn said(text: &str) -> Spans {
     vec![(Style::Dim, text.into())]
 }

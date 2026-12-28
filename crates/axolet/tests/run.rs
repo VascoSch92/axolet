@@ -1,10 +1,10 @@
-//! `eft run`, the real binary, against the issue's "done when": read a
+//! `axolet run`, the real binary, against the issue's "done when": read a
 //! file, propose a write, ask, and write it once you allow it. Also: an
 //! edit, deny, text typed before an ask, no terminal, Ctrl-C, escaping,
 //! and resuming. Then the same with the box, and what only the box does.
 //!
-//! The binary gets its own `HOME`, holding `~/.eft/source` with the default
-//! plugins, built by `plugins/build.sh`, and `~/.eft/secrets.toml`. The
+//! The binary gets its own `HOME`, holding `~/.axolet/source` with the default
+//! plugins, built by `plugins/build.sh`, and `~/.axolet/secrets.toml`. The
 //! model is a local HTTP server that replays chat completions. Where asks
 //! matter, it runs in a pseudo-terminal, and the tests type into it: with
 //! `--plain` for lines, and without for the box, whose screen a terminal
@@ -221,14 +221,14 @@ struct Home {
     work: PathBuf,
 }
 
-/// Every conversation a test leaves must pass `eft log verify`, with the
+/// Every conversation a test leaves must pass `axolet log verify`, with the
 /// head file at its last event.
 impl Drop for Home {
     fn drop(&mut self) {
         if thread::panicking() {
             return;
         }
-        let store = self.home.join(".eft/store/conversations");
+        let store = self.home.join(".axolet/store/conversations");
         for conversation in fs::read_dir(store).into_iter().flatten() {
             let id = conversation.unwrap().file_name();
             let out = self.log(&["verify", id.to_str().unwrap()]);
@@ -238,9 +238,9 @@ impl Drop for Home {
 }
 
 impl Home {
-    /// What `eft log` prints with `args`.
+    /// What `axolet log` prints with `args`.
     fn log(&self, args: &[&str]) -> String {
-        let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+        let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
             .arg("log")
             .args(args)
             .env("HOME", &self.home)
@@ -267,8 +267,8 @@ fn home() -> Home {
 
 /// Gives `h` a source whose model is served on `port`, and the model's key.
 fn source(h: &Home, port: u16, ask_ms: u64) {
-    let eft = h.home.join(".eft");
-    let source = eft.join("source");
+    let axolet = h.home.join(".axolet");
+    let source = axolet.join("source");
     fs::create_dir_all(source.join("plugins")).unwrap();
     let built = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -307,19 +307,19 @@ key = {{ secret = "model", header = "authorization", prefix = "Bearer " }}
 model_calls = 10
 "#
     );
-    fs::write(source.join("eft.toml"), manifest).unwrap();
+    fs::write(source.join("axolet.toml"), manifest).unwrap();
     git(&source, &["init", "-q"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "source"]);
     // Only you may enter it, or the secrets in it are not read.
-    fs::set_permissions(&eft, fs::Permissions::from_mode(0o700)).unwrap();
-    harness::FileSecrets::set(&eft.join("secrets.toml"), "model", "test-key").unwrap();
+    fs::set_permissions(&axolet, fs::Permissions::from_mode(0o700)).unwrap();
+    harness::FileSecrets::set(&axolet.join("secrets.toml"), "model", "test-key").unwrap();
 }
 
 /// Has the settings of `h` let every new conversation do `what`.
 fn permit(h: &Home, what: &str) {
-    let source = h.home.join(".eft/source");
-    let path = source.join("eft.toml");
+    let source = h.home.join(".axolet/source");
+    let path = source.join("axolet.toml");
     let manifest = fs::read_to_string(&path).unwrap();
     fs::write(path, format!("allow = \"{what}\"\n{manifest}")).unwrap();
     git(&source, &["commit", "-q", "-a", "-m", "permissions"]);
@@ -328,8 +328,8 @@ fn permit(h: &Home, what: &str) {
 /// The same, with the adapter for OpenAI's Responses API and an effort.
 fn openai_source(h: &Home, port: u16) {
     source(h, port, 60_000);
-    let source = h.home.join(".eft/source");
-    let path = source.join("eft.toml");
+    let source = h.home.join(".axolet/source");
+    let path = source.join("axolet.toml");
     let manifest = fs::read_to_string(&path)
         .unwrap()
         .replace("model-http", "model-responses")
@@ -346,9 +346,9 @@ fn response(status: &str, output: Value) -> String {
     .to_string()
 }
 
-/// `eft run` with `args`, in the workspace, with its own `HOME`.
-fn eft(h: &Home, args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+/// `axolet run` with `args`, in the workspace, with its own `HOME`.
+fn axolet(h: &Home, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.arg("run")
         .args(args)
         .current_dir(&h.work)
@@ -387,7 +387,7 @@ fn ended(child: Child) -> Output {
     output.recv_timeout(WAIT).unwrap_or_else(|_| {
         // SAFETY: kill takes no pointers; the child is not reaped yet.
         unsafe { libc::kill(pid, libc::SIGKILL) };
-        panic!("eft run did not end");
+        panic!("axolet run did not end");
     })
 }
 
@@ -431,7 +431,7 @@ struct Mode {
     chars: Vec<u8>,
 }
 
-/// `eft run` in a pseudo-terminal, as you would use it. Dropping it kills
+/// `axolet run` in a pseudo-terminal, as you would use it. Dropping it kills
 /// the program if it still runs, as after a failed test.
 struct Session {
     /// The owner of the terminal's session, which ends as the program did;
@@ -446,9 +446,9 @@ struct Session {
 }
 
 impl Session {
-    /// `eft run` with `args` in a terminal with no size, as for lines.
+    /// `axolet run` with `args` in a terminal with no size, as for lines.
     fn start(h: &Home, args: &[&str]) -> Session {
-        Session::spawn(eft(h, args), None, false)
+        Session::spawn(axolet(h, args), None, false)
     }
 
     /// `cmd` in a terminal of `size`, rows by columns; with none, it says
@@ -569,7 +569,7 @@ impl Session {
         let mut s = self.screen.0.lock().unwrap();
         while !s.closed {
             let left = deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "eft run did not end");
+            assert!(!left.is_zero(), "axolet run did not end");
             s = self.screen.1.wait_timeout(s, left).unwrap().0;
         }
         drop(s);
@@ -734,7 +734,7 @@ fn rows(screen: &vt100::Screen) -> Vec<String> {
 
 /// Rows `from..to` of `screen` with their look, written as
 /// `tui::draw::snapshot` writes rows: cells that look the same in
-/// `[tag|…]`, with a colour of eft's by its name and others as
+/// `[tag|…]`, with a colour of axolet's by its name and others as
 /// `#rrggbb`, `b` for bold, `i` italic, `l` underlined and `sel` reversed.
 /// Each row ends with `┊`, as far after the screen's last column as the
 /// longest tags push it.
@@ -860,9 +860,9 @@ impl Drop for Session {
     }
 }
 
-/// The id in the hint `eft run` leaves on the way out.
+/// The id in the hint `axolet run` leaves on the way out.
 fn resume_id(text: &str) -> String {
-    let at = text.find("eft run --resume ").expect(text) + "eft run --resume ".len();
+    let at = text.find("axolet run --resume ").expect(text) + "axolet run --resume ".len();
     text[at..].split_whitespace().next().unwrap().to_string()
 }
 
@@ -901,11 +901,11 @@ fn a_file_is_read_then_written_after_you_allow_it() {
     s.expect("I wrote b.txt.\n");
     s.expect("❯ ");
     s.send("\x04");
-    s.expect("to go on: eft run --resume conv_");
+    s.expect("to go on: axolet run --resume conv_");
     let (code, screen) = s.end();
     println!("{screen}");
     assert_eq!(code, 0, "{screen}");
-    // With lines, eft leaves the terminal's mode alone.
+    // With lines, axolet leaves the terminal's mode alone.
     assert_eq!(s.mode(), s.before, "the terminal's mode");
     assert_eq!(fs::read_to_string(&b).unwrap(), "HELLO\n");
     let bodies = server.join().unwrap();
@@ -1150,7 +1150,7 @@ fn the_agent_learns_to_refuse_what_you_denied() {
     let (port, _, server) = serve(steps);
 
     let says = |args: &[&str]| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
         cmd.args(args).env("HOME", &h.home);
         let out = cmd.output().unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
@@ -1158,13 +1158,13 @@ fn the_agent_learns_to_refuse_what_you_denied() {
     };
     let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
     says(&["init", "--model", "scripted", "--url", &url]);
-    let secrets = h.home.join(".eft/secrets.toml");
+    let secrets = h.home.join(".axolet/secrets.toml");
     harness::FileSecrets::set(&secrets, "model", "test-key").unwrap();
-    let source = h.home.join(".eft/source");
-    let manifest = fs::read_to_string(source.join("eft.toml")).unwrap();
+    let source = h.home.join(".axolet/source");
+    let manifest = fs::read_to_string(source.join("axolet.toml")).unwrap();
     let key = "key = { secret = \"model\", header = \"authorization\", prefix = \"Bearer \" }";
     let manifest = manifest.replace("[model]\n", &format!("[model]\n{key}\n"));
-    fs::write(source.join("eft.toml"), manifest).unwrap();
+    fs::write(source.join("axolet.toml"), manifest).unwrap();
     let recipe = r#"[objective]
 outcomes = ["denied_refused", "allowed_not_refused"]
 
@@ -1219,7 +1219,7 @@ model_calls = 3
     assert!(last.contains("  accepted "), "{shown}");
 
     // It refuses the command, and asks nobody.
-    let out = piped(eft(&h, &["-p", "Push it."]), "");
+    let out = piped(axolet(&h, &["-p", "Push it."]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("  refused: denied by policy\n"), "{stderr}");
@@ -1289,7 +1289,7 @@ fn a_failed_turn_shows_its_error() {
     let (port, _, server) = serve(vec![now("{}".into())]);
     source(&h, port, 60_000);
 
-    let out = piped(eft(&h, &[]), "Hello.\n");
+    let out = piped(axolet(&h, &[]), "Hello.\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("the turn failed: "), "{stderr}");
@@ -1305,7 +1305,7 @@ fn a_prompt_is_one_turn_and_its_reply_is_on_stdout() {
     source(&h, port, 60_000);
 
     // What stdin holds is not a message.
-    let out = piped(eft(&h, &["-p", "Hello."]), "Not sent.\n");
+    let out = piped(axolet(&h, &["-p", "Hello."]), "Not sent.\n");
     let (stdout, stderr) = (
         String::from_utf8(out.stdout).unwrap(),
         String::from_utf8(out.stderr).unwrap(),
@@ -1314,7 +1314,7 @@ fn a_prompt_is_one_turn_and_its_reply_is_on_stdout() {
     assert_eq!(stdout, "Hello to you.\n");
     assert!(stderr.contains("conversation  conv_"), "{stderr}");
     assert!(
-        stderr.contains("to go on: eft run --resume conv_"),
+        stderr.contains("to go on: axolet run --resume conv_"),
         "{stderr}"
     );
     assert!(!stderr.contains("Ctrl-D"), "{stderr}");
@@ -1331,11 +1331,14 @@ fn a_prompt_with_json_prints_each_event_of_its_turn_as_it_is_logged() {
     let (port, _, server) = serve(vec![now(reply("One.", &[])), now(reply("Two.", &[]))]);
     source(&h, port, 60_000);
 
-    let first = piped(eft(&h, &["-p", "First."]), "");
+    let first = piped(axolet(&h, &["-p", "First."]), "");
     let id = resume_id(&String::from_utf8(first.stderr).unwrap());
     let before = h.log(&["show", &id, "--json"]).lines().count();
 
-    let out = piped(eft(&h, &["--resume", &id, "-p", "Second.", "--json"]), "");
+    let out = piped(
+        axolet(&h, &["--resume", &id, "-p", "Second.", "--json"]),
+        "",
+    );
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     // The lines the turn added to the log, byte for byte, and no other.
@@ -1367,7 +1370,7 @@ fn a_prompt_whose_turn_fails_exits_with_1() {
     let (port, _, server) = serve(vec![now("{}".into())]);
     source(&h, port, 60_000);
 
-    let out = piped(eft(&h, &["-p", "Hello."]), "");
+    let out = piped(axolet(&h, &["-p", "Hello."]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("the turn failed: "), "{stderr}");
@@ -1386,7 +1389,7 @@ fn a_prompt_without_a_terminal_never_answers_an_ask() {
     ]);
     source(&h, port, 1_000);
 
-    let out = piped(eft(&h, &["-p", "Write b.txt."]), "allow\n");
+    let out = piped(axolet(&h, &["-p", "Write b.txt."]), "allow\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "Not written.\n");
@@ -1408,7 +1411,7 @@ fn a_prompt_with_allow_runs_what_it_allows_without_an_answer() {
     ]);
     source(&h, port, 1_000);
 
-    let out = piped(eft(&h, &["-p", "Write b.txt.", "--allow", "edits"]), "");
+    let out = piped(axolet(&h, &["-p", "Write b.txt.", "--allow", "edits"]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "Written.\n");
@@ -1435,7 +1438,7 @@ fn a_new_conversation_starts_with_the_permissions_of_the_settings() {
     ]);
     source(&h, port, 300);
     let run = |args: &[&str]| {
-        let out = piped(eft(&h, args), "");
+        let out = piped(axolet(&h, args), "");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(0), "{stderr}");
         stderr
@@ -1493,7 +1496,7 @@ fn ctrl_c_stops_the_turn_of_a_prompt_and_the_exit_code_says_so() {
     // The reply is still held: the stop does not wait for it.
     s.expect("stopped\n");
     drop(release);
-    s.expect("to go on: eft run --resume conv_");
+    s.expect("to go on: axolet run --resume conv_");
     let (code, screen) = s.end();
     assert_eq!(code, 3, "{screen}");
     assert!(!h.work.join("never.txt").exists());
@@ -1515,7 +1518,7 @@ fn a_model_call_that_is_tried_again_says_why_and_when() {
     ]);
     source(&h, port, 60_000);
 
-    let out = piped(eft(&h, &["-p", "Hello."]), "");
+    let out = piped(axolet(&h, &["-p", "Hello."]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert_eq!(out.stdout, b"Hello.\n");
@@ -1538,7 +1541,7 @@ fn a_prompt_whose_turn_cannot_run_ends_with_the_error() {
     source(&h, port, 60_000);
     // The prompt's text was redacted in another conversation, so it can't
     // be stored: the turn ends before it logs anything.
-    let root = h.home.join(".eft/store");
+    let root = h.home.join(".axolet/store");
     let (store, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
     let other = types::ConversationId("conv_other".into());
     let fence = store.acquire(&other).unwrap();
@@ -1549,10 +1552,10 @@ fn a_prompt_whose_turn_cannot_run_ends_with_the_error() {
         .unwrap();
     drop(store);
 
-    let out = piped(eft(&h, &["-p", "Hello."]), "");
+    let out = piped(axolet(&h, &["-p", "Hello."]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("eft: "), "{stderr}");
+    assert!(stderr.contains("axolet: "), "{stderr}");
     assert!(out.stdout.is_empty());
 }
 
@@ -1567,7 +1570,7 @@ fn a_closed_stdout_does_not_end_a_prompt_before_its_turn_ends() {
     let (port, arrivals, server) = serve(vec![late]);
     source(&h, port, 60_000);
 
-    let mut child = eft(&h, &["-p", "Hello.", "--json"])
+    let mut child = axolet(&h, &["-p", "Hello.", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1588,7 +1591,7 @@ fn a_closed_stdout_does_not_end_a_prompt_before_its_turn_ends() {
     assert!(first.contains(r#""kind":"input.user""#), "{first}");
     assert!(stderr.contains("the turn failed: "), "{stderr}");
     assert!(
-        stderr.contains("to go on: eft run --resume conv_"),
+        stderr.contains("to go on: axolet run --resume conv_"),
         "{stderr}"
     );
     assert_eq!(server.join().unwrap().len(), 1);
@@ -1605,8 +1608,8 @@ fn allow_waits_for_the_first_message_on_a_resume() {
     let (lost, release) = held(reply("Lost.", &[]));
     let (port, arrivals, _server) = serve(vec![lost, now(reply("Old.", &[]))]);
     source(&h, port, 60_000);
-    // eft is killed while the model writes its first reply.
-    let mut first = eft(&h, &["-p", "First."])
+    // axolet is killed while the model writes its first reply.
+    let mut first = axolet(&h, &["-p", "First."])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1622,10 +1625,13 @@ fn allow_waits_for_the_first_message_on_a_resume() {
         .expect(&said);
 
     // Resumed with --allow, and left with nothing sent.
-    let out = piped(eft(&h, &["--resume", id, "--allow", "all", "--plain"]), "");
+    let out = piped(
+        axolet(&h, &["--resume", id, "--allow", "all", "--plain"]),
+        "",
+    );
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
-    let store = JsonlStore::new(h.home.join(".eft/store"));
+    let store = JsonlStore::new(h.home.join(".axolet/store"));
     let events = store
         .read(&types::ConversationId(id.into()), 1, 1_000)
         .unwrap();
@@ -1650,8 +1656,8 @@ fn a_prompt_after_a_crash_puts_only_its_own_turn_on_stdout() {
             serve(vec![lost, now(reply("Old.", &[])), now(reply("New.", &[]))]);
         source(&h, port, 60_000);
 
-        // eft is killed while the model writes its first reply.
-        let mut first = eft(&h, &["-p", "First."])
+        // axolet is killed while the model writes its first reply.
+        let mut first = axolet(&h, &["-p", "First."])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1669,7 +1675,7 @@ fn a_prompt_after_a_crash_puts_only_its_own_turn_on_stdout() {
         // The turn that was left open runs first, and stdout has none of it.
         let mut args = vec!["--resume", id, "-p", "Second."];
         args.extend(json.then_some("--json"));
-        let out = piped(eft(&h, &args), "");
+        let out = piped(axolet(&h, &args), "");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(0), "{stderr}");
         let stdout = String::from_utf8(out.stdout).unwrap();
@@ -1701,7 +1707,7 @@ fn a_prompt_with_json_keeps_the_lines_on_stderr_apart() {
     source(&h, port, 60_000);
 
     // A terminal to answer on, and stdout in a pipe.
-    let cmd = eft(&h, &["-p", "Run it.", "--json"]);
+    let cmd = axolet(&h, &["-p", "Run it.", "--json"]);
     let mut s = Session::spawn(cmd, None, true);
     let mut stdout = s.child.stdout.take().unwrap();
     s.expect(CHOOSE);
@@ -1734,7 +1740,7 @@ fn a_prompt_with_json_puts_no_text_on_stdout_while_the_model_writes() {
     let (port, _, server) = serve(vec![written]);
     source(&h, port, 60_000);
 
-    let out = piped(eft(&h, &["-p", "What is two and two?", "--json"]), "");
+    let out = piped(axolet(&h, &["-p", "What is two and two?", "--json"]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -1757,7 +1763,7 @@ fn a_prompt_whose_budget_is_spent_exits_with_1() {
     let (port, _, server) = serve((0..10).map(|_| again()).collect());
     source(&h, port, 60_000);
 
-    let out = piped(eft(&h, &["-p", "Read a.txt for ever."]), "");
+    let out = piped(axolet(&h, &["-p", "Read a.txt for ever."]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
@@ -1775,14 +1781,14 @@ fn json_without_a_prompt_and_an_empty_prompt_are_usage_errors() {
         (&["-p", ""], "the prompt is empty"),
         (&["-p", " \n"], "the prompt is empty"),
     ] {
-        let out = piped(eft(&h, args), "");
+        let out = piped(axolet(&h, args), "");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(2), "{stderr}");
         assert!(stderr.contains(said), "{said:?} in\n{stderr}");
         assert!(out.stdout.is_empty(), "{args:?}");
     }
     // Nothing was started.
-    assert!(!h.home.join(".eft").exists());
+    assert!(!h.home.join(".axolet").exists());
 }
 
 #[test]
@@ -1791,7 +1797,7 @@ fn a_version_runs_the_commit_it_names_and_the_log_says_which() {
     let h = home();
     let (port, _, server) = serve(vec![now(reply("Old.", &[])), now(reply("New.", &[]))]);
     source(&h, port, 60_000);
-    let source = h.home.join(".eft/source");
+    let source = h.home.join(".axolet/source");
     let head = || {
         let git = Command::new("git")
             .arg("-C")
@@ -1803,7 +1809,7 @@ fn a_version_runs_the_commit_it_names_and_the_log_says_which() {
     };
     let old = head();
     // The next commit names another model.
-    let path = source.join("eft.toml");
+    let path = source.join("axolet.toml");
     let manifest = fs::read_to_string(&path).unwrap();
     fs::write(&path, manifest.replace("\"scripted\"", "\"newer\"")).unwrap();
     git(&source, &["commit", "-q", "-a", "-m", "newer"]);
@@ -1815,14 +1821,14 @@ fn a_version_runs_the_commit_it_names_and_the_log_says_which() {
     // A turn on the older commit, named by the start of its hash, then one
     // on the latest, in the same conversation. Only the latest warns of
     // what is not committed: a version you name is run as it is.
-    let first = piped(eft(&h, &["--version", &old[..8], "-p", "Hi."]), "");
+    let first = piped(axolet(&h, &["--version", &old[..8], "-p", "Hi."]), "");
     let stderr = String::from_utf8(first.stderr).unwrap();
     assert_eq!(first.status.code(), Some(0), "{stderr}");
     assert_eq!(first.stdout, b"Old.\n");
     assert!(stderr.contains("model         scripted\n"), "{stderr}");
     assert!(!stderr.contains(warning), "{stderr}");
     let id = resume_id(&stderr);
-    let second = piped(eft(&h, &["--resume", &id, "-p", "Again."]), "");
+    let second = piped(axolet(&h, &["--resume", &id, "-p", "Again."]), "");
     let stderr = String::from_utf8(second.stderr).unwrap();
     assert_eq!(second.stdout, b"New.\n", "{stderr}");
     assert!(stderr.contains("model         newer\n"), "{stderr}");
@@ -1839,12 +1845,12 @@ fn a_version_runs_the_commit_it_names_and_the_log_says_which() {
     assert_eq!(log.lines().map(commit).collect::<Vec<_>>(), [old, new]);
 
     // A name that is no commit starts nothing.
-    let out = piped(eft(&h, &["--version", "nope", "-p", "Hi."]), "");
+    let out = piped(axolet(&h, &["--version", "nope", "-p", "Hi."]), "");
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
-        "eft: the source: `nope` names no commit\n"
+        "axolet: the source: `nope` names no commit\n"
     );
 }
 
@@ -1861,8 +1867,8 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     let rest = texts[6..].iter().map(|t| now(reply(t, &[])));
     let (port, arrivals, server) = serve(waits.into_iter().chain(rest).collect());
     source(&h, port, 60_000);
-    let source = h.home.join(".eft/source");
-    let path = source.join("eft.toml");
+    let source = h.home.join(".axolet/source");
+    let path = source.join("axolet.toml");
     let manifest = fs::read_to_string(&path).unwrap();
     let head = || {
         let git = Command::new("git")
@@ -1888,7 +1894,7 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     // one whose model has a key that is not set. Nothing lands with the
     // fifth reply, so the last of them is found again. With the sixth
     // the source can no longer be read.
-    let mut child = eft(&h, &["--plain"])
+    let mut child = axolet(&h, &["--plain"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1968,7 +1974,7 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     let served = manifest.replace(&format!(":{port}/"), &format!(":{again}/"));
     assert_ne!(served, manifest);
     let pinned = commit(served.clone());
-    let mut child = eft(&h, &["--plain", "--version", &pinned])
+    let mut child = axolet(&h, &["--plain", "--version", &pinned])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2029,7 +2035,7 @@ fn openai_gets_its_reasoning_back_and_each_request_continues_the_last() {
     ]);
     openai_source(&h, port);
 
-    let out = piped(eft(&h, &[]), "Compare a.txt and b.txt.\n");
+    let out = piped(axolet(&h, &[]), "Compare a.txt and b.txt.\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.stdout, b"Reading both.\nThey differ.\n", "{stderr}");
     // OpenAI keeps the reasoning to itself: only its tokens show.
@@ -2038,10 +2044,10 @@ fn openai_gets_its_reasoning_back_and_each_request_continues_the_last() {
         2,
         "{stderr}"
     );
-    let store = h.home.join(".eft/store/conversations");
+    let store = h.home.join(".axolet/store/conversations");
     let id = fs::read_dir(store).unwrap().next().unwrap().unwrap();
     let id = id.file_name().into_string().unwrap();
-    let out = piped(eft(&h, &["--resume", &id]), "Thanks.\n");
+    let out = piped(axolet(&h, &["--resume", &id]), "Thanks.\n");
     assert_eq!(out.stdout, b"Bye.\n", "{out:?}");
 
     let bodies = server.join().unwrap();
@@ -2121,7 +2127,7 @@ fn the_models_thinking_is_shown_before_its_answer_and_logged() {
     assert_eq!(code, 0, "{screen}");
     assert_eq!(screen.matches("thinking").count(), 2, "{screen}");
 
-    let store = h.home.join(".eft/store/conversations");
+    let store = h.home.join(".axolet/store/conversations");
     let id = fs::read_dir(store).unwrap().next().unwrap().unwrap();
     let id = id.file_name().into_string().unwrap();
     let logged = h.log(&["show", &id, "--kind", "model.response", "--inline-blobs"]);
@@ -2190,7 +2196,7 @@ fn a_reply_is_shown_while_the_model_writes_it() {
     assert_eq!(s.end().0, 0);
 
     // The log has the reply whole, as one that was not streamed.
-    let store = h.home.join(".eft/store/conversations");
+    let store = h.home.join(".axolet/store/conversations");
     let id = fs::read_dir(store).unwrap().next().unwrap().unwrap();
     let id = id.file_name().into_string().unwrap();
     let logged = h.log(&["show", &id, "--kind", "model.response", "--inline-blobs"]);
@@ -2419,7 +2425,7 @@ fn a_streamed_reply_runs_its_calls_and_says_how_much_the_model_thought() {
     assert!(screen.contains("It says hi.\n"), "{screen}");
     assert!(!screen.contains("thinking"), "{screen}");
     // A pipe gets each text once, in order.
-    let out = piped(eft(&h, &["-p", "What does a.txt say?"]), "");
+    let out = piped(axolet(&h, &["-p", "What does a.txt say?"]), "");
     assert_eq!(out.stdout, b"Reading it.\nIt says hi.\n");
     let bodies = server.join().unwrap();
     let next: Value = serde_json::from_str(&bodies[1]).unwrap();
@@ -2441,7 +2447,7 @@ fn a_streamed_reply_that_breaks_off_fails_the_turn() {
     let (port, _, _server) = serve(vec![first]);
     source(&h, port, 60_000);
 
-    let out = piped(eft(&h, &[]), "Go.\n");
+    let out = piped(axolet(&h, &[]), "Go.\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     // Only a whole reply goes into a pipe.
     assert_eq!(out.stdout, b"", "{stderr}");
@@ -2473,7 +2479,7 @@ fn a_reply_that_broke_off_is_shown_apart_from_the_one_that_comes_after() {
     assert!(screen.contains(mark), "{screen}");
     assert!(screen.contains("Whole.\n"), "{screen}");
 
-    let out = piped(eft(&h, &["-p", "Go."]), "");
+    let out = piped(axolet(&h, &["-p", "Go."]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "Whole.\n");
@@ -2482,7 +2488,7 @@ fn a_reply_that_broke_off_is_shown_apart_from_the_one_that_comes_after() {
     assert!(!stderr.contains("Half"), "{stderr}");
 
     // Of the half text, the events have nothing either.
-    let out = piped(eft(&h, &["-p", "Go.", "--json"]), "");
+    let out = piped(axolet(&h, &["-p", "Go.", "--json"]), "");
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8(out.stdout).unwrap();
     let events: Vec<Value> = stdout
@@ -2513,7 +2519,7 @@ fn a_stream_that_ends_halfway_is_asked_for_again() {
         let (port, _, server) = serve(vec![step, now(reply("Whole.", &[]))]);
         source(&h, port, 60_000);
 
-        let out = piped(eft(&h, &["-p", "Go."]), "");
+        let out = piped(axolet(&h, &["-p", "Go."]), "");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(out.status.code(), Some(0), "{stderr}");
         assert_eq!(out.stdout, b"Whole.\n", "{stderr}");
@@ -2532,8 +2538,8 @@ fn a_source_can_turn_streaming_off() {
     let h = home();
     let (port, _, server) = serve(vec![now(reply("Whole.", &[]))]);
     source(&h, port, 60_000);
-    let source = h.home.join(".eft/source");
-    let path = source.join("eft.toml");
+    let source = h.home.join(".axolet/source");
+    let path = source.join("axolet.toml");
     let manifest = fs::read_to_string(&path).unwrap();
     fs::write(
         path,
@@ -2542,7 +2548,7 @@ fn a_source_can_turn_streaming_off() {
     .unwrap();
     git(&source, &["commit", "-q", "-a", "-m", "no stream"]);
 
-    let out = piped(eft(&h, &[]), "Go.\n");
+    let out = piped(axolet(&h, &[]), "Go.\n");
     assert_eq!(out.stdout, b"Whole.\n");
     let asked: Value = serde_json::from_str(&server.join().unwrap()[0]).unwrap();
     assert!(asked.get("stream").is_none() && asked.get("stream_options").is_none());
@@ -2574,7 +2580,7 @@ fn openai_streams_its_reply_and_gets_its_reasoning_back() {
     let (port, _, server) = serve(vec![first, now(again)]);
     openai_source(&h, port);
 
-    let out = piped(eft(&h, &[]), "Hi.\nAnd again.\n");
+    let out = piped(axolet(&h, &[]), "Hi.\nAnd again.\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.stdout, b"Hello there.\nAgain.\n", "{stderr}");
     // In a pipe each is shown whole, streamed or not.
@@ -2620,7 +2626,7 @@ fn a_reply_openai_cut_or_failed_fails_the_turn_and_its_call_does_not_run() {
         let (port, _, server) = serve(vec![now(reply.to_string())]);
         openai_source(&h, port);
 
-        let out = piped(eft(&h, &[]), "Read a.txt.\n");
+        let out = piped(axolet(&h, &[]), "Read a.txt.\n");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(stderr.contains("the turn failed: "), "{stderr}");
         assert!(stderr.contains(shown), "{stderr}");
@@ -2671,9 +2677,9 @@ fn without_a_terminal_an_ask_expires_and_the_call_is_refused() {
     ]);
     source(&h, port, 1_000);
     // Not committed, so not used, and said so.
-    fs::write(h.home.join(".eft/source/notes.txt"), "draft").unwrap();
+    fs::write(h.home.join(".axolet/source/notes.txt"), "draft").unwrap();
 
-    let out = piped(eft(&h, &[]), "Write b.txt.\n");
+    let out = piped(axolet(&h, &[]), "Write b.txt.\n");
     let (stdout, stderr) = (
         String::from_utf8(out.stdout).unwrap(),
         String::from_utf8(out.stderr).unwrap(),
@@ -2685,7 +2691,7 @@ fn without_a_terminal_an_ask_expires_and_the_call_is_refused() {
         "ask: fs would write",
         "  no terminal to answer on: the ask will expire, and the call be refused\n",
         "  refused: the ask expired\n",
-        "to go on: eft run --resume conv_",
+        "to go on: axolet run --resume conv_",
         "has changes that are not committed; they are not used until you commit them\n",
     ] {
         assert!(stderr.contains(said), "{said:?} in\n{stderr}");
@@ -2715,7 +2721,7 @@ fn ctrl_c_at_an_ask_stops_the_turn_and_at_the_prompt_leaves() {
     s.expect("stopped\n");
     s.expect("❯ ");
     s.send("\x03");
-    s.expect("to go on: eft run --resume conv_");
+    s.expect("to go on: axolet run --resume conv_");
     let (code, screen) = s.end();
     assert_eq!(code, 3, "{screen}");
     assert!(!h.work.join("never.txt").exists());
@@ -2744,7 +2750,7 @@ fn ctrl_c_in_a_slow_model_reply_stops_at_once_and_a_second_leaves() {
     assert_eq!(code, 3, "{screen}");
     assert_eq!(s.mode(), s.before, "the terminal's mode");
     assert!(
-        screen.contains("to go on: eft run --resume conv_"),
+        screen.contains("to go on: axolet run --resume conv_"),
         "{screen}"
     );
     assert!(!screen.contains("Too late."), "{screen}");
@@ -2796,7 +2802,7 @@ fn a_conversation_resumes_where_it_left_off() {
     let (port, _, server) = serve(vec![now(reply("One.", &[])), now(reply("Two.", &[]))]);
     source(&h, port, 60_000);
 
-    let first = piped(eft(&h, &[]), "The first message.\n");
+    let first = piped(axolet(&h, &[]), "The first message.\n");
     let stderr = String::from_utf8(first.stderr).unwrap();
     assert_eq!(first.status.code(), Some(0), "{stderr}");
     assert_eq!(first.stdout, b"One.\n");
@@ -2804,7 +2810,7 @@ fn a_conversation_resumes_where_it_left_off() {
 
     // From elsewhere: the workspace is the conversation's.
     fs::create_dir_all(h.home.join("elsewhere")).unwrap();
-    let mut cmd = eft(&h, &["--resume", &id]);
+    let mut cmd = axolet(&h, &["--resume", &id]);
     cmd.current_dir(h.home.join("elsewhere"));
     let second = piped(cmd, "The second message.\n");
     let stderr = String::from_utf8(second.stderr).unwrap();
@@ -2844,14 +2850,14 @@ fn a_turn_goes_on_after_a_crash() {
     s.send("allow\n");
     s.expect("ask: fs would write");
     s.expect(CHOOSE);
-    // SIGKILL: eft gets no chance to clean up.
+    // SIGKILL: axolet gets no chance to clean up.
     s.child.kill().unwrap();
     s.end();
 
-    let store = h.home.join(".eft/store/conversations");
+    let store = h.home.join(".axolet/store/conversations");
     let id = fs::read_dir(store).unwrap().next().unwrap().unwrap();
     let id = id.file_name().into_string().unwrap();
-    let out = piped(eft(&h, &["--resume", &id]), "Hello.\n");
+    let out = piped(axolet(&h, &["--resume", &id]), "Hello.\n");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert_eq!(out.stdout, b"Only a.txt is there.\nHello again.\n");
@@ -2870,7 +2876,7 @@ fn a_turn_goes_on_after_a_crash() {
         bodies[2]
     );
     assert!(!bodies[2].contains("Hello."), "{}", bodies[2]);
-    let cancelled = "[eft stopped before this call ran. It did not run.]";
+    let cancelled = "[axolet stopped before this call ran. It did not run.]";
     assert_eq!(bodies[2].matches(cancelled).count(), 1, "{}", bodies[2]);
 }
 
@@ -2879,31 +2885,31 @@ fn a_turn_goes_on_after_a_crash() {
 fn a_missing_key_says_how_to_set_it() {
     let h = home();
     source(&h, 9, 60_000);
-    harness::FileSecrets::remove(&h.home.join(".eft/secrets.toml"), "model").unwrap();
-    let out = piped(eft(&h, &[]), "");
+    harness::FileSecrets::remove(&h.home.join(".axolet/secrets.toml"), "model").unwrap();
+    let out = piped(axolet(&h, &[]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("run `eft secret set model`"), "{stderr}");
+    assert!(stderr.contains("run `axolet secret set model`"), "{stderr}");
 }
 
 #[test]
-fn without_a_source_it_says_to_run_eft_init() {
+fn without_a_source_it_says_to_run_axolet_init() {
     let h = home();
-    let out = piped(eft(&h, &[]), "");
+    let out = piped(axolet(&h, &[]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("run `eft init`"), "{stderr}");
+    assert!(stderr.contains("run `axolet init`"), "{stderr}");
     assert!(out.stdout.is_empty());
 }
 
 #[test]
 fn a_workspace_and_resume_do_not_go_together() {
     let h = home();
-    let out = piped(eft(&h, &["--workspace", ".", "--resume", "conv_x"]), "");
+    let out = piped(axolet(&h, &["--workspace", ".", "--resume", "conv_x"]), "");
     assert_eq!(out.status.code(), Some(2));
 }
 
-// The box: `eft run` in a terminal, without `--plain`.
+// The box: `axolet run` in a terminal, without `--plain`.
 
 /// The box's rows, `cols` wide.
 fn top(cols: usize) -> String {
@@ -2941,10 +2947,10 @@ fn mouse(s: &Session) -> vt100::MouseProtocolMode {
         .mouse_protocol_mode()
 }
 
-/// `eft run` as a terminal starts it: `TERM` says what the terminal is, and
+/// `axolet run` as a terminal starts it: `TERM` says what the terminal is, and
 /// `COLORTERM` that it has 24-bit colour.
 fn boxed(h: &Home, args: &[&str]) -> Command {
-    let mut cmd = eft(h, args);
+    let mut cmd = axolet(h, args);
     cmd.env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")
         .env_remove("NO_COLOR");
@@ -3004,7 +3010,7 @@ fn the_box_at_start_and_ctrl_d_gives_the_terminal_back() {
     assert_eq!(
         shown[..7],
         [
-            " eft".to_string(),
+            " axolet".to_string(),
             " model: scripted · /help for help".into(),
             String::new(),
             top(64),
@@ -3021,8 +3027,8 @@ fn the_box_at_start_and_ctrl_d_gives_the_terminal_back() {
         use vt100::Color::Rgb;
         // The title's gradient, after the margin: from deep to light pink.
         assert_eq!(fg(0, 1), Rgb(214, 84, 128));
-        assert_eq!(fg(0, 2), Rgb(226, 136, 164));
-        assert_eq!(fg(0, 3), Rgb(250, 178, 200));
+        assert_eq!(fg(0, 2), Rgb(219, 105, 142));
+        assert_eq!(fg(0, 6), Rgb(250, 178, 200));
         // Grey for the model line, the border and the status line.
         assert_eq!(fg(1, 1), Rgb(138, 138, 138));
         assert_eq!(fg(3, 0), Rgb(98, 98, 98));
@@ -3042,9 +3048,9 @@ fn the_box_at_start_and_ctrl_d_gives_the_terminal_back() {
     assert_eq!(
         s.history(),
         [
-            " eft".to_string(),
+            " axolet".to_string(),
             " model: scripted · /help for help".into(),
-            format!("to go on: eft run --resume {id}"),
+            format!("to go on: axolet run --resume {id}"),
         ]
     );
     given_back(&s);
@@ -3068,7 +3074,7 @@ fn the_colours_follow_colorterm_and_no_color() {
         let s_ = s.screen.0.lock().unwrap();
         let fg = |row, col| s_.term.screen().cell(row, col).unwrap().fgcolor();
         assert_eq!(
-            [fg(0, 1), fg(0, 2), fg(0, 3)],
+            [fg(0, 1), fg(0, 3), fg(0, 6)],
             [Idx(168), Idx(175), Idx(218)]
         );
         assert_eq!(
@@ -3123,7 +3129,7 @@ fn tool_calls_are_counted_on_one_line_and_a_click_opens_them() {
     let shown = s.shows("· idle");
     println!("{}", shown.join("\n"));
     let at = shown.iter().position(|r| r == " ❯ Read a.txt.").unwrap();
-    // One line for the three calls, and nothing of each. eft has the
+    // One line for the three calls, and nothing of each. axolet has the
     // whole screen, and the mouse.
     assert_eq!(
         shown[at + 1..at + 5],
@@ -3351,7 +3357,7 @@ fn clear_starts_a_new_conversation_on_a_clear_screen() {
     source(&h, port, 60_000);
     permit(&h, "edits");
     let ids = || -> Vec<String> {
-        let store = h.home.join(".eft/store/conversations");
+        let store = h.home.join(".axolet/store/conversations");
         let mut ids: Vec<String> = fs::read_dir(store)
             .into_iter()
             .flatten()
@@ -3379,7 +3385,8 @@ fn clear_starts_a_new_conversation_on_a_clear_screen() {
     s.shows(" Hello.");
     s.shows(" · idle");
     s.send("/clear\r");
-    let said = format!(" a new conversation; the last one goes on with eft run --resume {first}");
+    let said =
+        format!(" a new conversation; the last one goes on with axolet run --resume {first}");
     let shown = s.shows(&said);
     println!("{}", shown.join("\n"));
     assert!(
@@ -3387,7 +3394,7 @@ fn clear_starts_a_new_conversation_on_a_clear_screen() {
             .iter()
             .any(|r| r.contains("Hello.") || r.contains("Hi."))
     );
-    assert_eq!(shown[0], " eft");
+    assert_eq!(shown[0], " axolet");
     assert_eq!(shown[1], " model: scripted · /help for help");
     let all = ids();
     assert_eq!(all.len(), 2, "{all:?}");
@@ -3401,7 +3408,7 @@ fn clear_starts_a_new_conversation_on_a_clear_screen() {
     assert_eq!(code, 0);
     given_back(&s);
     assert!(
-        out.contains(&format!("to go on: eft run --resume {second}")),
+        out.contains(&format!("to go on: axolet run --resume {second}")),
         "{out}"
     );
     assert_eq!(server.join().unwrap().len(), 2);
@@ -3488,7 +3495,7 @@ fn permissions_in_the_box_say_and_set_what_runs_without_asking() {
     assert!(b.exists());
     assert_eq!(server.join().unwrap().len(), 5);
 
-    let store = h.home.join(".eft/store/conversations");
+    let store = h.home.join(".axolet/store/conversations");
     let id = fs::read_dir(store)
         .unwrap()
         .next()
@@ -4259,7 +4266,7 @@ fn ctrl_c_in_the_box_stops_the_turn_then_leaves() {
     assert!(
         history
             .last_non_empty()
-            .starts_with("to go on: eft run --resume conv_"),
+            .starts_with("to go on: axolet run --resume conv_"),
         "{history:?}"
     );
     given_back(&s);
@@ -4292,7 +4299,7 @@ fn ctrl_c_in_the_box_stops_a_slow_reply_at_once_and_a_second_leaves() {
     assert!(
         history
             .last_non_empty()
-            .starts_with("to go on: eft run --resume conv_"),
+            .starts_with("to go on: axolet run --resume conv_"),
         "{history:?}"
     );
     assert!(!history.iter().any(|r| r.contains("Too late.")));
@@ -4330,18 +4337,18 @@ fn the_screen_survives_ctrl_z_and_a_resize_and_ctrl_c_leaves_the_conversation() 
     let (port, _, _) = serve(vec![now(reply("", &[read(&a)])), now(reply("Read.", &[]))]);
     source(&h, port, 60_000);
 
-    // A shell with job control, as you would run eft from.
+    // A shell with job control, as you would run axolet from.
     let cmd = boxed(&h, &[]);
-    let eft = cmd.get_program().to_owned();
+    let axolet = cmd.get_program().to_owned();
     let script = r#"set -m
-"$EFT" run
-echo "eft is stopped"
+"$AXOLET" run
+echo "axolet is stopped"
 read -r line
 fg
-echo "eft ended: $?""#;
+echo "axolet ended: $?""#;
     let mut sh = Command::new("bash");
     sh.args(["--noprofile", "--norc", "-i", "-c", script])
-        .env("EFT", eft)
+        .env("AXOLET", axolet)
         .current_dir(&h.work);
     for (k, v) in cmd.get_envs() {
         match v {
@@ -4360,7 +4367,7 @@ echo "eft ended: $?""#;
     // Ctrl-Z gives all back, the mouse too; fg takes the screen again, as
     // it was.
     s.send("\x1a");
-    s.shows("eft is stopped");
+    s.shows("axolet is stopped");
     given_back(&s);
     s.send("\r");
     let shown = s.until("the screen again", |screen| {
@@ -4380,7 +4387,7 @@ echo "eft ended: $?""#;
     // conversation on the terminal's screen.
     s.send("\x03");
     s.send("\x03");
-    s.shows("eft ended: 3");
+    s.shows("axolet ended: 3");
     let (code, _) = s.end();
     assert_eq!(code, 0);
     given_back(&s);
@@ -4404,7 +4411,7 @@ fn a_long_conversation_keeps_the_box_at_the_bottom_and_scrolls() {
     let mut s = Session::spawn(boxed(&h, &[]), Some((14, 60)), false);
     // Short, it starts at the top, the box just under it.
     let shown = s.shows("· idle");
-    assert_eq!(shown[..2], [" eft", " model: scripted · /help for help"]);
+    assert_eq!(shown[..2], [" axolet", " model: scripted · /help for help"]);
     assert_eq!(shown[3], top(60), "{shown:?}");
     s.send("List them.\r");
     s.shows("• item 20");
@@ -4416,13 +4423,13 @@ fn a_long_conversation_keeps_the_box_at_the_bottom_and_scrolls() {
     let at = shown.iter().position(|r| r == &top(60)).unwrap();
     assert_eq!(at, 10, "{shown:?}");
     assert!(shown[0].starts_with("   • item"), "{shown:?}");
-    assert!(!shown.iter().any(|r| r == " eft"), "{shown:?}");
+    assert!(!shown.iter().any(|r| r == " axolet"), "{shown:?}");
 
     // The wheel scrolls back, as far as the start.
     for _ in 0..10 {
         s.send("\x1b[<64;5;3M");
     }
-    let shown = s.until("the start", |screen| rows(screen)[0] == " eft");
+    let shown = s.until("the start", |screen| rows(screen)[0] == " axolet");
     assert_eq!(shown[10], top(60), "the box stays: {shown:?}");
     // Page Down goes a page down, to the end at most; what you send shows
     // the end too.
@@ -4448,7 +4455,7 @@ fn a_long_conversation_keeps_the_box_at_the_bottom_and_scrolls() {
     assert_eq!(s.end().0, 0);
     // All of it, on the terminal's own screen.
     let history = s.history();
-    for want in [" eft", "   • item 1", "   • item 20", " Again."] {
+    for want in [" axolet", "   • item 1", "   • item 20", " Again."] {
         assert!(history.iter().any(|r| r == want), "{want}: {history:?}");
     }
     assert_eq!(server.join().unwrap().len(), 2);
@@ -4461,19 +4468,19 @@ fn ctrl_z_gives_the_terminal_back_and_fg_takes_it_again() {
     let (port, _, _) = serve(vec![]);
     source(&h, port, 60_000);
 
-    // A shell with job control, as you would run eft from.
+    // A shell with job control, as you would run axolet from.
     let cmd = boxed(&h, &[]);
-    let eft = cmd.get_program().to_owned();
+    let axolet = cmd.get_program().to_owned();
     let script = r#"set -m
-"$EFT" run
-echo "eft is stopped"
+"$AXOLET" run
+echo "axolet is stopped"
 read -r line
 fg
-echo "eft ended: $?""#;
+echo "axolet ended: $?""#;
     let mut sh = Command::new("bash");
     // Interactive, for job control; no rc files, and no prompt with -c.
     sh.args(["--noprofile", "--norc", "-i", "-c", script])
-        .env("EFT", eft)
+        .env("AXOLET", axolet)
         .current_dir(&h.work);
     for (k, v) in cmd.get_envs() {
         match v {
@@ -4486,14 +4493,14 @@ echo "eft ended: $?""#;
     s.send("half typed");
     s.shows("half typed");
     s.send("\x1a");
-    s.shows("eft is stopped");
+    s.shows("axolet is stopped");
     given_back(&s);
     s.send("\r");
     let shown = s.shows("half typed");
     assert!(shown.contains(&top(64)), "{shown:?}");
     assert_ne!(s.mode(), s.before, "the box's mode again");
     s.send("\x15\x04");
-    s.shows("eft ended: 0");
+    s.shows("axolet ended: 0");
     let (code, _) = s.end();
     assert_eq!(code, 0);
     assert_eq!(s.mode(), s.before);
@@ -4522,7 +4529,7 @@ fn escape_sequences_in_the_box_come_out_escaped() {
     s.shows("· idle");
     let shown = s.shows("· idle");
     println!("{}", shown.join("\n"));
-    assert_eq!(shown[0], " eft", "the screen was not cleared");
+    assert_eq!(shown[0], " axolet", "the screen was not cleared");
     let evil = r"\x1b[2J\x1b]0;pwned\x07 hi \u{202e}txt\x0dX";
     assert!(
         shown.iter().any(|r| r.strip_prefix(' ') == Some(evil)),
@@ -4536,7 +4543,7 @@ fn escape_sequences_in_the_box_come_out_escaped() {
     assert!(shown.iter().any(|r| r.contains(red)), "{shown:?}");
     s.send("\x04");
     assert_eq!(s.end().0, 0);
-    // Nothing eft wrote could take over the terminal: not on its own
+    // Nothing axolet wrote could take over the terminal: not on its own
     // screen, nor in the conversation printed on the way out.
     let bytes = s.shown();
     for raw in ["\x1b[2J", "\x1b]", "\x07", "\u{202e}", "\x1b[31m", "\r X"] {
@@ -4572,15 +4579,15 @@ fn without_a_terminal_on_stdout_it_is_lines() {
     assert_eq!(server.join().unwrap().len(), 1);
 }
 
-/// `eft` alone in a terminal, on one conversation with its files and an
+/// `axolet` alone in a terminal, on one conversation with its files and an
 /// agent's source of one version.
 fn control() -> (Home, Session) {
     use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore};
     use types::{Body, By, ConversationId, ConversationStarted, InputBody};
     let h = home();
-    let (root, source) = (h.home.join(".eft/store"), h.home.join(".eft/source"));
+    let (root, source) = (h.home.join(".axolet/store"), h.home.join(".axolet/source"));
     fs::create_dir_all(&source).unwrap();
-    fs::write(source.join("eft.toml"), "").unwrap();
+    fs::write(source.join("axolet.toml"), "").unwrap();
     git(&source, &["init", "-q", "-b", "main"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "The first version"]);
@@ -4613,7 +4620,7 @@ fn control() -> (Home, Session) {
     fs::write(&pbcopy, "#!/bin/sh\ncat > \"$HOME/copied\"\n").unwrap();
     fs::set_permissions(&pbcopy, fs::Permissions::from_mode(0o755)).unwrap();
     let path = std::env::var("PATH").unwrap_or_default();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.env("HOME", &h.home)
         .env("PATH", format!("{}:{path}", h.home.display()))
         .env_remove("SSH_CONNECTION");
@@ -4681,7 +4688,7 @@ fn control_goes_through_its_pages_and_gives_the_terminal_back() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn the_skills_are_listed_and_turned_on_in_the_settings() {
     let h = home();
-    let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
         .arg("init")
         .env("HOME", &h.home)
         .env_remove("XDG_CONFIG_HOME")
@@ -4699,11 +4706,11 @@ fn the_skills_are_listed_and_turned_on_in_the_settings() {
     skill(&h.home, "both", &of("The one at home"));
     skill(&h.work, "both", &of("The one at work"));
     skill(&h.work, "bad", "No front matter");
-    let file = h.home.join(".eft/source/eft.toml");
+    let file = h.home.join(".axolet/source/axolet.toml");
     let was = fs::read_to_string(&file).unwrap();
     assert!(!was.contains("context-skills"), "{was}");
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.env("HOME", &h.home).current_dir(&h.work);
     let mut s = Session::spawn(cmd, Some((20, 100)), false);
     s.shows("enter start");
@@ -4741,18 +4748,18 @@ fn the_skills_are_listed_and_turned_on_in_the_settings() {
 #[test]
 fn a_setting_changed_in_control_is_a_commit() {
     let h = home();
-    let source = h.home.join(".eft/source");
+    let source = h.home.join(".axolet/source");
     fs::create_dir_all(&source).unwrap();
-    fs::create_dir_all(h.home.join(".eft/store")).unwrap();
+    fs::create_dir_all(h.home.join(".axolet/store")).unwrap();
     let toml = "[plugins]\nmessages = \"m\"\nmodels = [\"a\"]\n\n[model]\nadapter = \"a\"\n\
                 name = \"small\" # the name\nmax_tokens = 1000\ncontext_tokens = 64000\n\n\
                 [budget]\nmodel_calls = 50\n";
-    let file = source.join("eft.toml");
+    let file = source.join("axolet.toml");
     fs::write(&file, toml).unwrap();
     git(&source, &["init", "-q", "-b", "main"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "The first version"]);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.env("HOME", &h.home).current_dir(&h.work);
     let mut s = Session::spawn(cmd, Some((20, 90)), false);
     s.shows("enter start");
@@ -4794,7 +4801,7 @@ fn a_setting_changed_in_control_is_a_commit() {
     s.send("\x1b[D");
     s.shows("enter open");
     s.send("\x1b");
-    s.shows("What should eft do?");
+    s.shows("What should axolet do?");
     s.send("\x1b[A");
     s.shows("s settings");
     // The first is still chosen: to the last.
@@ -4812,23 +4819,23 @@ fn a_setting_changed_in_control_is_a_commit() {
 #[test]
 fn a_secret_is_set_and_deleted_in_the_settings() {
     let h = home();
-    let source = h.home.join(".eft/source");
+    let source = h.home.join(".axolet/source");
     fs::create_dir_all(&source).unwrap();
-    fs::create_dir_all(h.home.join(".eft/store")).unwrap();
+    fs::create_dir_all(h.home.join(".axolet/store")).unwrap();
     // Only you may enter it, or the secrets in it are not read.
-    fs::set_permissions(h.home.join(".eft"), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(h.home.join(".axolet"), fs::Permissions::from_mode(0o700)).unwrap();
     let toml = "[plugins]\nmessages = \"m\"\nmodels = [\"a\"]\n\n[model]\nadapter = \"a\"\n\
                 name = \"small\"\nmax_tokens = 1000\ncontext_tokens = 64000\n\
                 key = { secret = \"openai\", header = \"h\", prefix = \"\" }\n\n\
                 [budget]\nmodel_calls = 50\n";
-    fs::write(source.join("eft.toml"), toml).unwrap();
+    fs::write(source.join("axolet.toml"), toml).unwrap();
     git(&source, &["init", "-q", "-b", "main"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "The first version"]);
-    let file = h.home.join(".eft/secrets.toml");
+    let file = h.home.join(".axolet/secrets.toml");
     let kept = || fs::read_to_string(&file).unwrap();
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.env("HOME", &h.home).current_dir(&h.work);
     let mut s = Session::spawn(cmd, Some((30, 90)), false);
     s.shows("enter start");
@@ -4900,26 +4907,29 @@ fn ctrl_c_leaves_control_and_gives_the_terminal_back() {
 }
 
 #[test]
-fn eft_alone_without_a_terminal_shows_its_help() {
+fn axolet_alone_without_a_terminal_shows_its_help() {
     let h = home();
-    let eft = |args: &[&str]| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    let axolet = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
         cmd.args(args).env("HOME", &h.home);
         let out = piped(cmd, "");
         let err = String::from_utf8(out.stderr).unwrap();
         (out.status.code(), err)
     };
-    let (code, help) = eft(&[]);
+    let (code, help) = axolet(&[]);
     assert_eq!(code, Some(2));
-    assert!(help.contains("`eft` opens its screen"), "{help}");
+    assert!(help.contains("`axolet` opens its screen"), "{help}");
     // The name it had before is gone.
-    assert_eq!(eft(&["control"]).0, Some(2));
+    assert_eq!(axolet(&["control"]).0, Some(2));
     // With a store to show there is no doubt what was meant.
-    fs::create_dir_all(h.home.join(".eft/store")).unwrap();
-    let store = h.home.join(".eft/store");
-    let (code, err) = eft(&["--store", store.to_str().unwrap()]);
+    fs::create_dir_all(h.home.join(".axolet/store")).unwrap();
+    let store = h.home.join(".axolet/store");
+    let (code, err) = axolet(&["--store", store.to_str().unwrap()]);
     assert_eq!(code, Some(1));
-    assert_eq!(err, "eft: this needs a terminal; `eft list` does not\n");
+    assert_eq!(
+        err,
+        "axolet: this needs a terminal; `axolet list` does not\n"
+    );
 }
 
 #[test]
@@ -4982,22 +4992,22 @@ fn an_ask_is_shown_when_the_draft_it_sets_aside_was_longer_than_the_scroll() {
 }
 
 #[test]
-fn eft_alone_says_how_to_make_an_agent_if_there_is_none() {
+fn axolet_alone_says_how_to_make_an_agent_if_there_is_none() {
     let h = home();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.env("HOME", &h.home);
     let mut s = Session::spawn(cmd, Some((20, 90)), false);
     let (code, shown) = s.end();
     assert_eq!(code, 1);
-    assert!(shown.contains("run `eft init` to make one"), "{shown}");
+    assert!(shown.contains("run `axolet init` to make one"), "{shown}");
 }
 
-/// `eft` alone, on an agent whose model is at `port`, with one
+/// `axolet` alone, on an agent whose model is at `port`, with one
 /// conversation there already.
 fn control_of(h: &Home, port: u16) -> Session {
     source(h, port, 60_000);
-    fs::create_dir_all(h.home.join(".eft/store")).unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+    fs::create_dir_all(h.home.join(".axolet/store")).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.env("HOME", &h.home)
         .env("TERM", "xterm-256color")
         .current_dir(&h.work);
@@ -5022,7 +5032,7 @@ fn control_starts_a_conversation_and_goes_on_with_it() {
     // A Ctrl-C there leaves the chat, and not the control.
     s.send("\x03");
     s.shows("1 conversation");
-    s.shows("What should eft do?");
+    s.shows("What should axolet do?");
     assert_eq!(mouse(&s), vt100::MouseProtocolMode::ButtonMotion);
     // In the box again, with the cards above it.
     s.shows("enter start");
@@ -5050,7 +5060,7 @@ fn control_starts_a_conversation_and_goes_on_with_it() {
     s.shows("Delete it for good?");
     s.send("y");
     s.shows("0 conversations");
-    let store = h.home.join(".eft/store");
+    let store = h.home.join(".axolet/store");
     let left = fs::read_dir(store.join("conversations")).unwrap().count();
     assert_eq!(left, 0);
     // One screen all along: it was neither left nor cleared on the way.
@@ -5070,11 +5080,11 @@ fn control_starts_a_conversation_and_goes_on_with_it() {
 
 #[test]
 fn control_says_why_a_chat_could_not_start_and_keeps_the_message() {
-    // Its `eft.toml` has nothing in it.
+    // Its `axolet.toml` has nothing in it.
     let (_h, mut s) = control();
     s.shows("0 envs");
     s.send("Fix it\r");
-    s.shows("eft.toml");
+    s.shows("axolet.toml");
     s.shows("❯ Fix it");
     s.send("\x15/exit\r");
     let (code, _) = s.end();
@@ -5089,7 +5099,7 @@ fn a_first_message_is_sent_before_the_lines_of_stdin() {
     let h = home();
     let (port, _, server) = serve(vec![now(reply("First.", &[])), now(reply("Second.", &[]))]);
     source(&h, port, 60_000);
-    let out = piped(eft(&h, &["--", "-1?"]), "Two?\n");
+    let out = piped(axolet(&h, &["--", "-1?"]), "Two?\n");
     assert_eq!(out.status.code(), Some(0));
     let said = String::from_utf8(out.stdout).unwrap();
     assert!(said.find("First.").unwrap() < said.find("Second.").unwrap());
@@ -5233,7 +5243,7 @@ fn wait_for(what: &str, ready: impl Fn() -> bool) {
     }
 }
 
-/// Leaving stops what goes on, so it asks first. So does the end of eft.
+/// Leaving stops what goes on, so it asks first. So does the end of axolet.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn leaving_while_a_turn_goes_on_asks_and_stops_it() {
@@ -5267,10 +5277,10 @@ fn leaving_while_a_turn_goes_on_asks_and_stops_it() {
         let (code, _) = s.end();
         assert_eq!(code == 0, !killed);
         assert_eq!(s.mode(), s.before);
-        // The chat stops by itself, once it sees that eft is gone: it gives
+        // The chat stops by itself, once it sees that axolet is gone: it gives
         // the conversation up, and the turn has an end.
-        let log = event_log::JsonlStore::new(h.home.join(".eft/store"));
-        let store = h.home.join(".eft/store/conversations");
+        let log = event_log::JsonlStore::new(h.home.join(".axolet/store"));
+        let store = h.home.join(".axolet/store/conversations");
         let id = fs::read_dir(store).unwrap().next().unwrap().unwrap();
         let id = id.file_name().into_string().unwrap();
         wait_for("the end of the chat", || {
@@ -5316,7 +5326,7 @@ fn a_resumed_conversation_shows_what_was_before() {
     s.shows("· idle");
     s.send("/exit\r");
     assert_eq!(s.end().0, 0);
-    let list = Command::new(env!("CARGO_BIN_EXE_eft"))
+    let list = Command::new(env!("CARGO_BIN_EXE_axolet"))
         .arg("list")
         .env("HOME", &h.home)
         .output()
@@ -5398,10 +5408,10 @@ fn a_yes_for_files_lets_the_next_file_through_but_no_command() {
 }
 
 /// A name given in the chat is in the status line at once, also during a
-/// turn, and under the box of `eft`, where R changes it.
+/// turn, and under the box of `axolet`, where R changes it.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
-fn a_conversation_is_renamed_in_its_chat_and_in_eft_alone() {
+fn a_conversation_is_renamed_in_its_chat_and_in_axolet_alone() {
     let h = home();
     let (first, release) = held(reply("Done.", &[]));
     let (port, arrivals, server) = serve(vec![first]);
@@ -5496,7 +5506,7 @@ fn beats(home: &Path) -> PathBuf {
     }
     let start = Instant::now();
     loop {
-        if let Some(beats) = below(&home.join(".eft/store/artifacts")) {
+        if let Some(beats) = below(&home.join(".axolet/store/artifacts")) {
             return beats;
         }
         assert!(start.elapsed() < Duration::from_secs(60), "never built");
@@ -5522,7 +5532,7 @@ fn a_build_ends_with_the_box_and_the_terminal_is_given_back() {
     let h = home();
     let (port, _, _) = serve(vec![]);
     source(&h, port, 60_000);
-    let source = h.home.join(".eft/source");
+    let source = h.home.join(".axolet/source");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let slow = repo.join("tests/fixtures/slow");
     let copy = |from: &Path, to: &str| {
@@ -5536,7 +5546,7 @@ fn a_build_ends_with_the_box_and_the_terminal_is_given_back() {
     copy(&repo.join("../../wit/agent.wit"), "wit/agent.wit");
     let pin = "rust-toolchain.toml";
     copy(&repo.join("../..").join(pin), pin);
-    let path = source.join("eft.toml");
+    let path = source.join("axolet.toml");
     let manifest = fs::read_to_string(&path).unwrap();
     let slow = manifest.replace("tools = [", "tools = [\"slow\", ");
     let commit = |manifest: &str| {
@@ -5547,11 +5557,11 @@ fn a_build_ends_with_the_box_and_the_terminal_is_given_back() {
     let own = PathBuf::from(std::env::var_os("HOME").unwrap());
     for signal in [libc::SIGINT, libc::SIGTERM] {
         commit(&format!("# {signal}\n{manifest}"));
-        let mut eft = boxed(&h, &[]);
+        let mut axolet = boxed(&h, &[]);
         for (name, dir) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
-            eft.env(name, std::env::var_os(name).unwrap_or(own.join(dir).into()));
+            axolet.env(name, std::env::var_os(name).unwrap_or(own.join(dir).into()));
         }
-        let mut s = Session::spawn(eft, Some((20, 100)), false);
+        let mut s = Session::spawn(axolet, Some((20, 100)), false);
         s.shows("· idle");
         commit(&slow);
         s.send("Hello.\r");

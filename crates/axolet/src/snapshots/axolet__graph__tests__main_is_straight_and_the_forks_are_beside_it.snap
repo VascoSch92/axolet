@@ -1,5 +1,5 @@
 ---
-source: crates/eft/src/graph.rs
+source: crates/axolet/src/graph.rs
 expression: "shown.join(\"\\n\")"
 ---
 only main:

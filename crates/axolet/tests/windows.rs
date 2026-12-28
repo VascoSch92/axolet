@@ -123,7 +123,7 @@ fn a_commit_that_changes_the_recipe_opens_a_new_gate_window() {
 
     // A source with no recipe has no windows. Its store is another one yet.
     let other = MANIFEST.replace("../store", "../other");
-    fs::write(source.join("eft.toml"), other).unwrap();
+    fs::write(source.join("axolet.toml"), other).unwrap();
     commit(&source, 700);
     let e = windows(&source).err().unwrap();
     assert!(
@@ -133,7 +133,7 @@ fn a_commit_that_changes_the_recipe_opens_a_new_gate_window() {
 
     // You write the recipe after six conversations. The commit that
     // writes it closes no gate window: nothing was held back before it.
-    fs::write(source.join("eft.toml"), MANIFEST).unwrap();
+    fs::write(source.join("axolet.toml"), MANIFEST).unwrap();
     fs::write(source.join("train.toml"), recipe(30)).unwrap();
     commit(&source, 1_000);
     let open = named(&[Train, Train, Dev, Gate, Gate, Test]);
@@ -143,7 +143,11 @@ fn a_commit_that_changes_the_recipe_opens_a_new_gate_window() {
 
     // A commit that leaves the recipe as it is closes none either, and a
     // change to it counts only once it is committed.
-    fs::write(source.join("eft.toml"), MANIFEST.replace("\"m\"", "\"n\"")).unwrap();
+    fs::write(
+        source.join("axolet.toml"),
+        MANIFEST.replace("\"m\"", "\"n\""),
+    )
+    .unwrap();
     commit(&source, 1_500);
     fs::write(source.join("train.toml"), recipe(20)).unwrap();
     assert_eq!(placed(), open);

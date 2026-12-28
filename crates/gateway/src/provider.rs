@@ -56,9 +56,9 @@ pub trait Provider: Send + Sync {
     /// Whoever asks has checked that the provider can keep to the plan.
     fn open(&self, spec: &WorkspaceSpec) -> Result<Box<dyn Workspace>>;
 
-    /// Removes the workspaces whose eft was stopped before it could. One that
-    /// is open stays. An error names each that can't be removed, after all the
-    /// others are.
+    /// Removes the workspaces whose axolet was stopped before it could. One
+    /// that is open stays. An error names each that can't be removed, after
+    /// all the others are.
     fn clean(&self) -> Result<()>;
 }
 
@@ -94,7 +94,7 @@ pub(crate) type Reaped = std::result::Result<(), Stuck>;
 pub(crate) type Reap = Box<dyn Fn(&str, &mut bool) -> Reaped + Send + Sync>;
 
 /// Takes the lock of all workspaces in `root`. While it is held, nobody takes
-/// a lock that is not locked yet for one whose eft is gone.
+/// a lock that is not locked yet for one whose axolet is gone.
 fn all(root: &Path) -> Result<fs::File> {
     let at = root.join("lock");
     let open = OpenOptions::new().append(true).create(true).open(&at);
@@ -102,7 +102,7 @@ fn all(root: &Path) -> Result<fs::File> {
     turn.map_err(|e| failed(format!("{}: {e}", at.display())))
 }
 
-/// The names of those in `root` whose eft was stopped before it could remove
+/// The names of those in `root` whose axolet was stopped before it could remove
 /// them, and the lock of each.
 fn dead(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut dead = Vec::new();
@@ -118,11 +118,12 @@ fn dead(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     Ok(dead)
 }
 
-/// Removes the workspaces in `root` whose eft was stopped before it could, and
-/// returns why for each that is still there. `reap` stops what runs in one. If
-/// it can't, the files go all the same, and the lock stays: the next one to
-/// open tries again. An engine that does not answer is not asked again here:
-/// one that hangs takes its time for each. The caller holds the lock of all.
+/// Removes the workspaces in `root` whose axolet was stopped before it could,
+/// and returns why for each that is still there. `reap` stops what runs in
+/// one. If it can't, the files go all the same, and the lock stays: the next
+/// one to open tries again. An engine that does not answer is not asked again
+/// here: one that hangs takes its time for each. The caller holds the lock of
+/// all.
 fn reclaim(root: &Path, reap: &dyn Fn(&str, &mut bool) -> Reaped) -> io::Result<Vec<String>> {
     let (mut left, mut hung, mut down) = (Vec::new(), false, None);
     for (name, lock) in dead(root)? {
@@ -163,7 +164,7 @@ pub(crate) fn clean(root: &Path, reap: &dyn Fn(&str, &mut bool) -> Reaped) -> Re
 }
 
 /// The directory of an open workspace, `<root>/<name>/`. A lock on
-/// `<root>/<name>.lock` says that its eft is alive.
+/// `<root>/<name>.lock` says that its axolet is alive.
 pub(crate) struct Dir {
     pub path: String,
     pub name: String,
@@ -175,7 +176,7 @@ pub(crate) struct Dir {
 
 impl Dir {
     /// A new directory in `root` with the files of `spec`. First it removes those whose
-    /// eft was stopped before it could: `reap` stops what runs in the one
+    /// axolet was stopped before it could: `reap` stops what runs in the one
     /// of a name.
     pub fn new(root: &Path, spec: &WorkspaceSpec, reap: Reap) -> Result<Dir> {
         let at = |path: &Path, e: io::Error| failed(format!("{}: {e}", path.display()));
@@ -260,7 +261,7 @@ fn remove(dir: &Path, lock: &Path) -> Result<()> {
 
 /// Removes the directory `top` with all that is in it, also where nobody may
 /// write. `fs::remove_dir_all` has a file open for each level, and a program
-/// may have made more levels than eft may open files, or than a path has
+/// may have made more levels than axolet may open files, or than a path has
 /// room for. So each directory that is deeper is first moved up into `top`.
 /// It follows no link.
 fn clear(top: &Path) -> io::Result<()> {

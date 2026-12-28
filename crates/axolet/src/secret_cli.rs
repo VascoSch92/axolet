@@ -1,4 +1,5 @@
-//! `eft secret`: set, list and delete the secrets in `~/.eft/secrets.toml`.
+//! `axolet secret`: set, list and delete the secrets in
+//! `~/.axolet/secrets.toml`.
 
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::mem::MaybeUninit;
@@ -12,10 +13,10 @@ use harness::FileSecrets;
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft secret set openai\n",
-    "  eft secret set openai < key.txt\n",
-    "  eft secret list\n",
-    "  eft secret rm openai",
+    "  axolet secret set openai\n",
+    "  axolet secret set openai < key.txt\n",
+    "  axolet secret list\n",
+    "  axolet secret rm openai",
 ))]
 pub struct SecretArgs {
     #[command(subcommand)]
@@ -42,7 +43,7 @@ enum SecretCommand {
 
 pub fn run(args: SecretArgs) -> ExitCode {
     let Some(path) = harness::default_secrets() else {
-        eprintln!("eft: HOME is not set");
+        eprintln!("axolet: HOME is not set");
         return ExitCode::FAILURE;
     };
     let result = match args.command {
@@ -57,7 +58,7 @@ pub fn run(args: SecretArgs) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(m) => {
-            eprintln!("eft: {m}");
+            eprintln!("axolet: {m}");
             ExitCode::FAILURE
         }
     }
@@ -98,7 +99,7 @@ fn list(path: &Path) -> Result<(), String> {
 static SAVED: OnceLock<libc::termios> = OnceLock::new();
 
 /// Runs `read` with the terminal on stdin not echoing what is typed, but
-/// the newline. A Ctrl-C turns echo back on before it ends eft.
+/// the newline. A Ctrl-C turns echo back on before it ends axolet.
 fn hidden(read: impl FnOnce() -> io::Result<usize>) -> io::Result<usize> {
     let fd = libc::STDIN_FILENO;
     let mut term = MaybeUninit::uninit();

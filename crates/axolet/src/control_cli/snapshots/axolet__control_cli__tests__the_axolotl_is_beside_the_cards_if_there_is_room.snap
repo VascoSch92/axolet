@@ -1,5 +1,5 @@
 ---
-source: crates/eft/src/control_cli.rs
+source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
             ▀▄█ ╭ Archive ────
@@ -9,7 +9,7 @@ expression: "all.join(\"\\n\")"
             ██▀▀╰─────────────
             ▀███╭ Versions ───
              ▄▄ │ 2 versions  
-            ▀ ▀ │ eft 0.1.0 · 
+            ▀ ▀ │ axolet 0.1.0
 
             ▀▄█ ╭ Archive ────
              ▄▄▄│ 4 conversati
@@ -18,7 +18,7 @@ expression: "all.join(\"\\n\")"
             ██▀▀╰─────────────
             ▀███╭ Versions ───
              ▄▄ │ 2 versions  
-            ▀ ▀ │ eft 0.1.0 · 
+            ▀ ▀ │ axolet 0.1.0
 
              ▀▄█╭ Archive ────
              ▄▄▄│ 4 conversati
@@ -27,7 +27,7 @@ expression: "all.join(\"\\n\")"
             ██▀▀╰─────────────
             ▀███╭ Versions ───
               ▄▄│ 2 versions  
-             ▀ ▀│ eft 0.1.0 · 
+             ▀ ▀│ axolet 0.1.0
 
 ▀▄█ ╭ Archive ────────────────
  ▄▄▄│ 4 conversations         
@@ -36,7 +36,7 @@ expression: "all.join(\"\\n\")"
 ██▀▀╰─────────────────────────
 ▀███╭ Versions ───────────────
  ▄▄ │ 2 versions              
-▀ ▀ │ eft 0.1.0 · yours aaaaaa
+▀ ▀ │ axolet 0.1.0 · yours aaa
 
 
             ▀▄█ ╭ Archive ────

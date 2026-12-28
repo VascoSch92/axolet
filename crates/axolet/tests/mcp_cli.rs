@@ -1,4 +1,5 @@
-//! `eft mcp`, on an agent that `eft init` made and a server on this machine.
+//! `axolet mcp`, on an agent that `axolet init` made and a server on this
+//! machine.
 #![cfg(unix)]
 
 use std::fs;
@@ -46,8 +47,8 @@ fn server() -> String {
     url
 }
 
-fn eft(home: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_eft"))
+fn axolet(home: &Path, args: &[&str], stdin: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_axolet"))
         .args(args)
         .env("HOME", home)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -68,10 +69,10 @@ fn eft(home: &Path, args: &[&str], stdin: &str) -> Output {
 fn a_server_is_added_with_its_key_and_asked_and_then_removed() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let toml = home.join(".eft/source/eft.toml");
+    let toml = home.join(".axolet/source/axolet.toml");
     let said = |out: &Output| String::from_utf8([&out.stdout[..], &out.stderr].concat()).unwrap();
     let ok = |args: &[&str], stdin: &str| {
-        let out = eft(home, args, stdin);
+        let out = axolet(home, args, stdin);
         assert!(out.status.success(), "{args:?}: {}", said(&out));
         said(&out)
     };
@@ -94,7 +95,7 @@ fn a_server_is_added_with_its_key_and_asked_and_then_removed() {
     assert_eq!(ok(&["mcp", "list"], ""), format!("docs  {url}  key k\n"));
 
     // One that can't be asked is added all the same, and that is said.
-    let out = eft(home, &["mcp", "add", "locked", &url], "");
+    let out = axolet(home, &["mcp", "add", "locked", &url], "");
     let why = said(&out);
     assert!(
         !out.status.success() && why.contains("locked is added, but"),
@@ -108,7 +109,9 @@ fn a_server_is_added_with_its_key_and_asked_and_then_removed() {
         ("x", "http://a.example/"),
     ] {
         assert!(
-            !eft(home, &["mcp", "add", name, url], "").status.success(),
+            !axolet(home, &["mcp", "add", name, url], "")
+                .status
+                .success(),
             "{name}"
         );
     }
@@ -116,5 +119,5 @@ fn a_server_is_added_with_its_key_and_asked_and_then_removed() {
     ok(&["mcp", "rm", "locked"], "");
     ok(&["mcp", "rm", "docs"], "");
     assert_eq!(fs::read_to_string(&toml).unwrap(), before);
-    assert!(!eft(home, &["mcp", "rm", "docs"], "").status.success());
+    assert!(!axolet(home, &["mcp", "rm", "docs"], "").status.success());
 }

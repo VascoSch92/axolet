@@ -1,9 +1,9 @@
 ---
-source: crates/eft/src/control_cli.rs
+source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
                                                                                                               ┊
-            eft › Plugins                                                                                     ┊
+            axolet › Plugins                                                                                  ┊
                                                                                                               ┊
            ╭ Chat ────────────────────────────────────────────────────────────────────────────────╮           ┊
            │  context            →  model             →  policies           →  tools              │           ┊
@@ -26,8 +26,11 @@ expression: "all.join(\"\\n\")"
                                                                                                               ┊
                                                                                                               ┊
                                ←→↑↓ choose   esc home   r read again   q leave                                ┊
-1 #d65480+1|e
-1 #e288a4+1|f
+1 #d65480+1|a
+1 #db698e+1|x
+1 #e07e9d+1|o
+1 #e790ab+1|l
+1 #f0a1ba+1|e
 1 #fab2c8+1|t
 1 dim| › 
 1 1|Plugins
@@ -95,7 +98,7 @@ expression: "all.join(\"\\n\")"
 23 1|q
 23 dim| leave
 
- eft › Plugins                                    ┊
+ axolet › Plugins                                 ┊
                                                   ┊
 ╭ Chat ──────────────────────────────────────────╮┊
 │  context  →  model    →  policies →  tools     │┊
@@ -116,7 +119,7 @@ expression: "all.join(\"\\n\")"
 
                                                                                 ┊
                                                                                 ┊
- eft › Plugins                                                                  ┊
+ axolet › Plugins                                                               ┊
                                                                                 ┊
 ╭ Chat ────────────────────────────────────────────────────────────────────────╮┊
 │  context          →  model           →  policies         →  tools            │┊

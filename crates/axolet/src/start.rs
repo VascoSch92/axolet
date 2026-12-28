@@ -1,4 +1,4 @@
-//! The box of `eft` alone that starts a conversation: a message, and the
+//! The box of `axolet` alone that starts a conversation: a message, and the
 //! folder it works in, which a list of the ones you used helps to pick.
 
 use std::path::{Path, PathBuf};
@@ -249,7 +249,7 @@ impl Start {
         if self.message.text().is_empty()
             && let Some(row) = shown.first_mut()
         {
-            let ask = "What should eft do?";
+            let ask = "What should axolet do?";
             row.spans.push(Span::styled(ask, look(Style::Dim)));
         }
         shown
@@ -382,9 +382,9 @@ fn first(chosen: usize, rows: u16) -> usize {
 }
 
 /// The folders `talks` worked in and that are still there, those used most
-/// and last first. Not eft's own, as a candidate's.
+/// and last first. Not axolet's own, as a candidate's.
 pub fn folders(talks: &[Talk], now: u64) -> Vec<Folder> {
-    let own = std::env::var_os("HOME").map(|home| Path::new(&home).join(".eft"));
+    let own = std::env::var_os("HOME").map(|home| Path::new(&home).join(".axolet"));
     let mut all: Vec<(Folder, f64)> = Vec::new();
     for talk in talks {
         let Some(path) = talk.workspace.as_deref().map(PathBuf::from) else {

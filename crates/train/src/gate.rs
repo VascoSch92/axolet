@@ -27,7 +27,7 @@ use types::{
 
 use crate::{Conversations, Error, Placed, Recipe};
 
-/// How long the gate waits for another eft that is at it.
+/// How long the gate waits for another axolet that is at it.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// The record of the gate of one store.
@@ -194,10 +194,10 @@ impl Record {
         Ok(now)
     }
 
-    /// Takes the record: until what it returns is dropped, no other eft
+    /// Takes the record: until what it returns is dropped, no other axolet
     /// is at the gate, so none spends what this one counts on. Whoever
     /// judges a candidate keeps it until the ledger has the answer: the
-    /// next eft then finds the candidate where this one brought it.
+    /// next axolet then finds the candidate where this one brought it.
     pub fn hold(&self) -> Result<Held<'_>, Error> {
         match lease(&self.store, &self.stream, WAIT) {
             Ok(fence) => Ok(Held {
@@ -405,12 +405,12 @@ impl Gate<'_> {
     /// as often as the recipe says, and all of that is one query: the
     /// answer is one bit.
     ///
-    /// One that was accepted and did not land, since eft was stopped or
+    /// One that was accepted and did not land, since axolet was stopped or
     /// git refused, is accepted still while neither it nor `main` changed.
     /// That accept is spent already: nothing is measured and nothing is
     /// written, also if the window is closed by now. So it is with one that was
-    /// rejected if eft was stopped before the ledger had that. Else one that was
-    /// rejected is measured again, as another query.
+    /// rejected if axolet was stopped before the ledger had that. Else one
+    /// that was rejected is measured again, as another query.
     ///
     /// The window is read only if it is full: the recipe's size is what
     /// the bound of docs/11, 11.9, is worked out with. Until then a

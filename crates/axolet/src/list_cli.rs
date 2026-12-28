@@ -1,4 +1,4 @@
-//! `eft list`: the conversations in a store.
+//! `axolet list`: the conversations in a store.
 
 use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
@@ -17,13 +17,13 @@ const PAGE: u64 = 256;
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft list\n",
-    "  eft list --json | jq -r .id\n\n",
+    "  axolet list\n",
+    "  axolet list --json | jq -r .id\n\n",
     "The latest comes first. The state is the last one in the log, so a\n",
-    "conversation whose eft was killed still says that it runs.",
+    "conversation whose axolet was killed still says that it runs.",
 ))]
 pub struct ListArgs {
-    /// The store [default: ~/.eft/store].
+    /// The store [default: ~/.axolet/store].
     #[arg(long, value_name = "DIR")]
     store: Option<PathBuf>,
     /// One JSON object per line: id, state, last_activity, workspace.
@@ -42,18 +42,18 @@ struct Row {
 
 pub fn run(args: ListArgs) -> ExitCode {
     let Some(root) = args.store.or_else(event_log::default_store) else {
-        eprintln!("eft: HOME is not set; pass --store DIR");
+        eprintln!("axolet: HOME is not set; pass --store DIR");
         return ExitCode::FAILURE;
     };
     if !root.is_dir() {
-        eprintln!("eft: there is no store at {}", root.display());
+        eprintln!("axolet: there is no store at {}", root.display());
         return ExitCode::FAILURE;
     }
     let store = JsonlStore::new(root);
     let ids = match store.conversations() {
         Ok(ids) => ids,
         Err(e) => {
-            eprintln!("eft: {e}");
+            eprintln!("axolet: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -64,7 +64,7 @@ pub fn run(args: ListArgs) -> ExitCode {
             Ok(row) => rows.extend(row),
             // The others are still listed.
             Err(e) => {
-                eprintln!("eft: {}: {e}", id.0);
+                eprintln!("axolet: {}: {e}", id.0);
                 code = ExitCode::FAILURE;
             }
         }
@@ -73,7 +73,7 @@ pub fn run(args: ListArgs) -> ExitCode {
     match print(&rows, args.json) {
         // Stdout was closed, as by `| head`: not an error.
         Err(e) if e.kind() != io::ErrorKind::BrokenPipe => {
-            eprintln!("eft: {e}");
+            eprintln!("axolet: {e}");
             ExitCode::FAILURE
         }
         _ => code,
@@ -118,7 +118,7 @@ fn row(store: &JsonlStore, id: &ConversationId) -> event_log::Result<Option<Row>
     }))
 }
 
-/// A state in words, as `eft run` words them.
+/// A state in words, as `axolet run` words them.
 pub(crate) fn words(state: &ConversationState) -> String {
     match state {
         ConversationState::Running { step } => format!("running, step {step}"),

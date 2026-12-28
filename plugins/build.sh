@@ -1,12 +1,12 @@
 #!/bin/sh
 # Builds every plugin and wraps each one as a component in
 # target/components/. A plugin is built and wrapped as `versions` builds a
-# crate of the agent's source, so what eft ships for a plugin is what the
+# crate of the agent's source, so what axolet ships for a plugin is what the
 # source that it writes builds into.
 set -eu
 cd "$(dirname "$0")"
 plugins="$(pwd -P)"
-# When this build began. eft embeds a plugin's source with its component,
+# When this build began. axolet embeds a plugin's source with its component,
 # and only if the source did not change since.
 mkdir -p target/components
 : > target/components/began

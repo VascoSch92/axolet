@@ -1,7 +1,7 @@
 ---
-source: crates/eft/src/stream.rs
+source: crates/axolet/src/stream.rs
 expression: "shown.join(\"\\n\")"
-input_file: crates/eft/tests/markdown/math.md
+input_file: crates/axolet/tests/markdown/math.md
 ---
 width 40:
  The roots of [m|ax² + bx + c = 0] are [m|x =]  ┊

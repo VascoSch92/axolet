@@ -1,4 +1,4 @@
-//! `eft cand` and `eft rollback`, with the real binary and a home of its
+//! `axolet cand` and `axolet rollback`, with the real binary and a home of its
 //! own: a candidate that passes the gate becomes the agent, one that does
 //! not is refused and says why, and a rollback runs an earlier commit.
 //!
@@ -19,43 +19,44 @@ use types::{
     Commit, ConversationId, ConversationStarted, Decision, GateOpened, Risk, Timestamp,
 };
 
-/// Runs eft with `home` as its home, and this machine's compiler.
-fn eft(home: &Path, args: &[&str]) -> Output {
-    eft_in(home, home, args)
+/// Runs axolet with `home` as its home, and this machine's compiler.
+fn axolet(home: &Path, args: &[&str]) -> Output {
+    axolet_in(home, home, args)
 }
 
-/// Runs eft in the directory `dir`.
-fn eft_in(dir: &Path, home: &Path, args: &[&str]) -> Output {
+/// Runs axolet in the directory `dir`.
+fn axolet_in(dir: &Path, home: &Path, args: &[&str]) -> Output {
     command(dir, home, args).output().unwrap()
 }
 
 fn command(dir: &Path, home: &Path, args: &[&str]) -> Command {
     let own = PathBuf::from(std::env::var_os("HOME").unwrap());
     let or = |name: &str, dir: &str| std::env::var_os(name).unwrap_or(own.join(dir).into());
-    let mut eft = Command::new(env!("CARGO_BIN_EXE_eft"));
-    eft.args(args)
+    let mut axolet = Command::new(env!("CARGO_BIN_EXE_axolet"));
+    axolet
+        .args(args)
         .env("HOME", home)
         .env("CARGO_HOME", or("CARGO_HOME", ".cargo"))
         .env("RUSTUP_HOME", or("RUSTUP_HOME", ".rustup"))
         .current_dir(dir)
         .stdin(Stdio::null());
-    eft
+    axolet
 }
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// What eft prints when it succeeds.
+/// What axolet prints when it succeeds.
 fn says(home: &Path, args: &[&str]) -> String {
-    let out = eft(home, args);
+    let out = axolet(home, args);
     assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
     text(&out.stdout)
 }
 
-/// What eft says when it fails, with exit code 1.
+/// What axolet says when it fails, with exit code 1.
 fn fails(home: &Path, args: &[&str]) -> String {
-    let out = eft(home, args);
+    let out = axolet(home, args);
     assert_eq!(
         out.status.code(),
         Some(1),
@@ -96,25 +97,25 @@ fn new(home: &Path) -> (String, PathBuf) {
     let said = says(home, &["cand", "new"]);
     let id = said.strip_prefix("Made candidate ").unwrap();
     let id = id.split_once('.').unwrap().0.to_string();
-    let dir = home.join(".eft/candidates").join(&id);
+    let dir = home.join(".axolet/candidates").join(&id);
     assert!(
-        said.contains(&format!("  eft cand submit {id}\n")),
+        said.contains(&format!("  axolet cand submit {id}\n")),
         "{said}"
     );
     assert!(said.contains(&format!("{}\n", dir.display())), "{said}");
     (id, dir)
 }
 
-/// What a candidate changes: its files, and the `eft.toml` it returns.
+/// What a candidate changes: its files, and the `axolet.toml` it returns.
 type Change<'a> = &'a dyn Fn(&Path, String) -> String;
 
-/// Makes a candidate, changes `eft.toml` in it with `change` and commits.
+/// Makes a candidate, changes `axolet.toml` in it with `change` and commits.
 /// Returns its id and its directory.
 fn candidate(home: &Path, change: impl Fn(&Path, String) -> String) -> (String, PathBuf) {
     let (id, dir) = new(home);
-    let manifest = fs::read_to_string(dir.join("eft.toml")).unwrap();
+    let manifest = fs::read_to_string(dir.join("axolet.toml")).unwrap();
     let changed = change(&dir, manifest.clone());
-    fs::write(dir.join("eft.toml"), changed).unwrap();
+    fs::write(dir.join("axolet.toml"), changed).unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "change"]);
     (id, dir)
@@ -128,7 +129,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     // A git of yours may name a first branch anything. The agent's is main.
     fs::write(home.join(".gitconfig"), "[init]\n\tdefaultBranch = other\n").unwrap();
     says(home, &["init"]);
-    let source = home.join(".eft/source");
+    let source = home.join(".axolet/source");
     let first = git(&source, &["rev-parse", "HEAD"]);
     assert_eq!(git(&source, &["symbolic-ref", "HEAD"]), "refs/heads/main");
     assert_eq!(says(home, &["cand", "list"]), "");
@@ -158,7 +159,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     assert_eq!(git(&source, &["rev-parse", "main"]), first);
 
     // Submitted from its own directory, which is gone once it has landed.
-    let out = eft_in(&dir, home, &["cand", "submit", &id]);
+    let out = axolet_in(&dir, home, &["cand", "submit", &id]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let said = text(&out.stdout);
     let (passed, gone) = said.split_once('\n').unwrap();
@@ -174,7 +175,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     );
     assert_eq!(git(&source, &["status", "--porcelain"]), "");
     assert!(
-        fs::read_to_string(source.join("eft.toml"))
+        fs::read_to_string(source.join("axolet.toml"))
             .unwrap()
             .contains(BOTH)
     );
@@ -202,12 +203,12 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     let passes = "draft submitted building mechanical validating gating accepted";
     assert_eq!(run.join(" "), passes, "{shown}");
     assert!(shown.trim_end().ends_with(&tip[..12]), "{shown}");
-    assert!(home.join(".eft/store/ledger/log").is_dir());
-    assert!(!text(&eft(home, &["list"]).stdout).contains("ledger"));
+    assert!(home.join(".axolet/store/ledger/log").is_dir());
+    assert!(!text(&axolet(home, &["list"]).stdout).contains("ledger"));
     let e = fails(home, &["cand", "show", "none"]);
-    assert_eq!(e, "eft: the ledger has no candidate `none`\n");
+    assert_eq!(e, "axolet: the ledger has no candidate `none`\n");
     // The agent loads with it, up to the key that this home lacks.
-    let run = eft(home, &["run", "--plain"]);
+    let run = axolet(home, &["run", "--plain"]);
     let e = text(&run.stderr);
     assert!(run.status.success() || e.contains("is not set"), "{e}");
 
@@ -222,9 +223,10 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
                 manifest
             },
         ),
-        ("it changes eft.toml outside [plugins]", &|_, manifest| {
-            manifest.replace("model_calls = 50 ", "model_calls = 500")
-        }),
+        (
+            "it changes axolet.toml outside [plugins]",
+            &|_, manifest| manifest.replace("model_calls = 50 ", "model_calls = 500"),
+        ),
         ("it takes `policy-base` out", &|_, manifest| {
             manifest.replace(BOTH, "policies = [\"my-policy\"]")
         }),
@@ -234,7 +236,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
         let (id, _) = candidate(home, change);
         let e = fails(home, &["cand", "submit", &id]);
         assert!(
-            e.starts_with(&format!("eft: candidate `{id}`: ")) && e.contains(why),
+            e.starts_with(&format!("axolet: candidate `{id}`: ")) && e.contains(why),
             "{e}"
         );
         assert_eq!(git(&source, &["rev-parse", "main"]), tip);
@@ -244,7 +246,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
         assert!(shown.lines().last().unwrap().contains(why), "{shown}");
         ids.push(id);
     }
-    // A submodule is refused too, also when eft is started where a
+    // A submodule is refused too, also when axolet is started where a
     // .gitmodules says to leave it out of what changed.
     let (id, dir) = new(home);
     let entry = format!("160000,{tip},sub");
@@ -252,7 +254,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     git(&dir, &["commit", "-q", "-m", "change"]);
     let hide = "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n";
     fs::write(dir.join(".gitmodules"), hide).unwrap();
-    let out = eft_in(&dir, home, &["cand", "submit", &id]);
+    let out = axolet_in(&dir, home, &["cand", "submit", &id]);
     let e = text(&out.stderr);
     assert!(
         out.status.code() == Some(1) && e.contains("it changes sub:"),
@@ -290,7 +292,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     // Back to the first commit, and forward again. main keeps both.
     let said = says(home, &["rollback", &first]);
     assert!(
-        said.contains("`eft rollback main` runs the latest again"),
+        said.contains("`axolet rollback main` runs the latest again"),
         "{said}"
     );
     assert_eq!(
@@ -305,7 +307,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     assert!(e.contains("names no commit"), "{e}");
 
     // A candidate whose directory holds a file that is not committed
-    // lands, and eft says that the directory stays.
+    // lands, and axolet says that the directory stays.
     let (id, dir) = candidate(home, |dir, manifest| {
         fs::write(dir.join("note"), "").unwrap();
         manifest.replace(BOTH, "policies = [\"my-policy\", \"policy-base\"]")
@@ -322,15 +324,15 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     assert!(dir.join("note").exists());
     assert_ne!(git(&source, &["rev-parse", "main"]), tip);
 
-    // The source has what this eft ships. After a change of yours to one
-    // of eft's plugins it has not, and a bump takes eft's again, as one
+    // The source has what this axolet ships. After a change of yours to one
+    // of axolet's plugins it has not, and a bump takes axolet's again, as one
     // commit.
-    let has = "The agent's source has what this eft ships.\n";
+    let has = "The agent's source has what this axolet ships.\n";
     assert_eq!(says(home, &["bump"]), has);
     let file = source.join("plugins/tool-fs/src/lib.rs");
     let shipped = fs::read_to_string(&file).unwrap();
     fs::write(&file, format!("{shipped}// yours\n")).unwrap();
-    // And one to your policy, which is then no longer the crate that eft
+    // And one to your policy, which is then no longer the crate that axolet
     // ships built: it has to be built here.
     let policy = source.join("plugins/my-policy/src/lib.rs");
     let yours = format!("{}// yours\n", fs::read_to_string(&policy).unwrap());
@@ -351,7 +353,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
         fs::set_permissions(bin.join("rustc"), fs::Permissions::from_mode(0o755)).unwrap();
     }
     let path = std::env::var("PATH").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+    let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
         .arg("bump")
         .env("HOME", home)
         .env("PATH", format!("{}:{path}", bin.display()))
@@ -367,7 +369,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     assert_eq!(git(&source, &["rev-parse", "main"]), before);
     let said = says(home, &["bump"]);
     let now = git(&source, &["rev-parse", "main"]);
-    let took = |main: &str| format!("Took what this eft ships: main is at {}.\n", &main[..12]);
+    let took = |main: &str| format!("Took what this axolet ships: main is at {}.\n", &main[..12]);
     assert_eq!(said, took(&now));
     assert_eq!(git(&source, &["rev-parse", "main^"]), before);
     assert_eq!(fs::read_to_string(&file).unwrap(), shipped);
@@ -376,11 +378,11 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     assert_eq!(says(home, &["bump"]), has);
     // Your policy is still bound, and the agent loads.
     assert!(
-        fs::read_to_string(source.join("eft.toml"))
+        fs::read_to_string(source.join("axolet.toml"))
             .unwrap()
             .contains("\"my-policy\"")
     );
-    let run = eft(home, &["run", "--plain"]);
+    let run = axolet(home, &["run", "--plain"]);
     let e = text(&run.stderr);
     assert!(run.status.success() || e.contains("is not set"), "{e}");
     // While the agent is rolled back, main moves and what runs does not.
@@ -389,7 +391,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     says(home, &["rollback", &now[..12]]);
     let said = says(home, &["bump"]);
     let main = git(&source, &["rev-parse", "main"]);
-    let back = "The agent is rolled back: `eft rollback main` runs the latest.\n";
+    let back = "The agent is rolled back: `axolet rollback main` runs the latest.\n";
     assert_eq!(said, format!("{}{back}", took(&main)));
     assert_eq!(git(&source, &["rev-parse", "HEAD"]), now);
     says(home, &["rollback", "main"]);
@@ -397,7 +399,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     assert_eq!(fs::read_to_string(&file).unwrap(), shipped);
 
     // A ledger with a line that was changed is not shown as what happened.
-    let log = home.join(".eft/store/ledger/log");
+    let log = home.join(".axolet/store/ledger/log");
     let mut segments: Vec<PathBuf> = fs::read_dir(log)
         .unwrap()
         .map(|f| f.unwrap().path())
@@ -410,7 +412,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     fs::write(&segments[0], changed).unwrap();
     let e = fails(home, &["cand", "show", &ids[0]]);
     assert!(
-        e.starts_with("eft: the ledger was changed, at its line "),
+        e.starts_with("axolet: the ledger was changed, at its line "),
         "{e}"
     );
 }
@@ -490,14 +492,14 @@ const RECIPE: &str = "[objective]\noutcomes = [\"denied_refused\", \"allowed_not
 /// An agent in `home` with [`RECIPE`]. Returns its source and its store.
 fn with_a_recipe(home: &Path) -> (PathBuf, PathBuf) {
     says(home, &["init"]);
-    let (source, store) = (home.join(".eft/source"), home.join(".eft/store"));
+    let (source, store) = (home.join(".axolet/source"), home.join(".axolet/store"));
     fs::write(source.join("train.toml"), RECIPE).unwrap();
     // The store by its path, and not by this process's home: the windows
     // are read here too.
-    let manifest = fs::read_to_string(source.join("eft.toml")).unwrap();
+    let manifest = fs::read_to_string(source.join("axolet.toml")).unwrap();
     let manifest = format!("store = \"../store\"\n{manifest}");
-    fs::write(source.join("eft.toml"), manifest).unwrap();
-    git(&source, &["add", "train.toml", "eft.toml"]);
+    fs::write(source.join("axolet.toml"), manifest).unwrap();
+    git(&source, &["add", "train.toml", "axolet.toml"]);
     git(&source, &["commit", "-q", "-m", "recipe"]);
     (source, store)
 }
@@ -513,7 +515,7 @@ fn states(home: &Path, id: &str) -> String {
 const GATING: &str = "draft submitted building mechanical validating gating";
 
 /// Adds the crate at `from` to the candidate in `dir`, as the policy
-/// `name`. Returns the `eft.toml` that binds it.
+/// `name`. Returns the `axolet.toml` that binds it.
 fn adds(dir: &Path, manifest: String, from: &Path, name: &str) -> String {
     copy(from, &dir.join("plugins").join(name));
     let says = "kind = \"policy\"\ntier = \"free\"\n";
@@ -557,7 +559,7 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
         adds(dir, manifest, &dir.join("plugins/policy-base"), "same")
     });
     let e = fails(home, &["cand", "submit", &same]);
-    assert_eq!(e, format!("eft: candidate `{same}`: rejected\n"));
+    assert_eq!(e, format!("axolet: candidate `{same}`: rejected\n"));
     assert_eq!(git(&source, &["rev-parse", "main"]), first);
     assert_eq!(states(&same), format!("{gating} rejected"));
     let shown = says(home, &["cand", "show", &same]);
@@ -595,7 +597,7 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
     denied(&store, "held-4", 2_000);
     denied(&store, "held-5", 2_001);
     let e = fails(home, &["cand", "submit", &late]);
-    assert_eq!(e, format!("eft: candidate `{late}`: rejected\n"));
+    assert_eq!(e, format!("axolet: candidate `{late}`: rejected\n"));
     assert_eq!(states(&late), format!("{gating} deferred gating rejected"));
     assert_eq!(git(&source, &["rev-parse", "main"]), tip);
 
@@ -624,7 +626,7 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
     let e = fails(home, &["cand", "gate"]);
     assert_eq!(
         e,
-        "eft: this needs a terminal: it names conversations that are held back\n"
+        "axolet: this needs a terminal: it names conversations that are held back\n"
     );
     // Nor a pipe, with a terminal for what goes wrong.
     let piped = with_stdout(home, &["cand", "gate"], "", Some(Stdio::piped()));
@@ -648,7 +650,7 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
     assert_eq!(code, Some(1), "{shown}");
     assert!(shown.contains("the gate's record was changed"), "{shown}");
     assert!(!shown.contains("held-"), "{shown}");
-    // Nor does one that is as it was written, by an eft that this one can't
+    // Nor does one that is as it was written, by an axolet that this one can't
     // read. The words of what reads it have some of the line.
     let (before, last) = written.trim_end().rsplit_once('\n').unwrap();
     let head = store.join("gate/head");
@@ -668,7 +670,7 @@ fn with_a_recipe_a_candidate_lands_only_if_it_catches_what_you_denied() {
         fs::write(&log, format!("{before}\n{line}\n")).unwrap();
         let (shown, code) = on_a_terminal(home, &["cand", "gate"], "");
         assert_eq!(code, Some(1), "{shown}");
-        let said = "eft: the gate's record has a line that this eft can't read\r\n";
+        let said = "axolet: the gate's record has a line that this axolet can't read\r\n";
         assert!(shown.ends_with(said), "{shown}");
         assert!(
             !shown.contains("held-") && !shown.contains("[2J"),
@@ -713,7 +715,7 @@ fn an_accept_that_git_did_not_take_lands_with_the_next_submit() {
     // You have not committed a change of a file that it changes too: git
     // does not move `main`. The gate has accepted it, which spent the cap
     // and closed the window.
-    let file = source.join("eft.toml");
+    let file = source.join("axolet.toml");
     let yours = fs::read_to_string(&file).unwrap();
     fs::write(&file, format!("{yours}\n# mine\n")).unwrap();
     let main = git(&source, &["rev-parse", "main"]);
@@ -744,9 +746,9 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     let home = tmp.path();
     let (source, store) = with_a_recipe(home);
     let submit = |id: &str| {
-        let mut eft = command(home, home, &["cand", "submit", id]);
-        let eft = eft.stdout(Stdio::piped()).stderr(Stdio::piped());
-        eft.spawn().unwrap()
+        let mut axolet = command(home, home, &["cand", "submit", id]);
+        let axolet = axolet.stdout(Stdio::piped()).stderr(Stdio::piped());
+        axolet.spawn().unwrap()
     };
     // The test is at the gate: the submits wait for it.
     let gate = JsonlStore::gate(&store);
@@ -765,8 +767,8 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     let both = [submit(&same), submit(&same)];
     std::thread::sleep(std::time::Duration::from_secs(4));
     gate.release(&stream, fence).unwrap();
-    let said = both.map(|eft| text(&eft.wait_with_output().unwrap().stderr));
-    let rejected = format!("eft: candidate `{same}`: rejected\n");
+    let said = both.map(|axolet| text(&axolet.wait_with_output().unwrap().stderr));
+    let rejected = format!("axolet: candidate `{same}`: rejected\n");
     assert!(said.contains(&rejected), "{said:?}");
     // Each query is one that the ledger has an answer for.
     let answers = states(home, &same).matches("rejected").count();
@@ -778,7 +780,7 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     let (old, _) = catches(home);
     let was = all_text(&store.join("gate"));
     let fence = gate.acquire(&stream).unwrap();
-    let eft = submit(&old);
+    let axolet = submit(&old);
     while states(home, &old) != GATING {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
@@ -802,7 +804,7 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     let now = all_text(&store.join("gate/log"));
     assert_ne!(now, was);
     gate.release(&stream, fence).unwrap();
-    let e = text(&eft.wait_with_output().unwrap().stderr);
+    let e = text(&axolet.wait_with_output().unwrap().stderr);
     assert!(
         e.contains(&format!(
             "`{old}`: it does not start at the last commit of main"
@@ -814,7 +816,7 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     assert_eq!(git(&source, &["rev-parse", "main"]), recipe.0);
 }
 
-/// A source that an eft wrote before a plugin had a `plugin.toml` runs,
+/// A source that an axolet wrote before a plugin had a `plugin.toml` runs,
 /// takes a candidate, and gets the files with a bump.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
@@ -822,14 +824,14 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     says(home, &["init"]);
-    let source = home.join(".eft/source");
+    let source = home.join(".axolet/source");
     git(&source, &["rm", "-q", "plugins/*/plugin.toml"]);
     // With a tool of yours that has none either.
     copy(
         &source.join("plugins/tool-fs"),
         &source.join("plugins/mine"),
     );
-    let file = source.join("eft.toml");
+    let file = source.join("axolet.toml");
     let manifest = fs::read_to_string(&file).unwrap();
     let (alone, both) = ("tools = [\"mine\"]", "tools = [\"mine\", \"tool-shell\"]");
     let yours = manifest.replace(
@@ -841,7 +843,7 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     git(&source, &["add", "-A"]);
     git(&source, &["commit", "-q", "-m", "before"]);
     let loads = || {
-        let run = eft(home, &["run", "--plain"]);
+        let run = axolet(home, &["run", "--plain"]);
         let e = text(&run.stderr);
         assert!(run.status.success() || e.contains("is not set"), "{e}");
     };
@@ -860,7 +862,7 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     let drops_shell: Change = &|_, manifest| manifest.replace(both, alone);
     let binds_shell: Change = &|_, manifest| manifest.replace(alone, both);
 
-    // It binds a plugin that eft ships.
+    // It binds a plugin that axolet ships.
     let said = submits(binds_shell);
     lands(&said);
     // Your own crate is changed only with the file.
@@ -882,15 +884,15 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     });
     lands(&said);
 
-    // A bump brings the files of what eft ships, and unbinds nothing.
+    // A bump brings the files of what axolet ships, and unbinds nothing.
     let bound = fs::read_to_string(&file).unwrap();
     let said = says(home, &["bump"]);
-    assert!(said.starts_with("Took what this eft ships"), "{said}");
+    assert!(said.starts_with("Took what this axolet ships"), "{said}");
     assert!(source.join("plugins/tool-shell/plugin.toml").is_file());
     assert_eq!(fs::read_to_string(&file).unwrap(), bound);
     loads();
 
-    // The recipe of main freezes what it names (T1), and one that eft
+    // The recipe of main freezes what it names (T1), and one that axolet
     // can't read lets nothing through.
     let recipe = |params: &str| {
         let rest = "[objective]\noutcomes = [\"denied_refused\"]\n\n[windows]\ndev = 1\n\
@@ -907,7 +909,7 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     assert!(!said.contains("no such plugin"), "{said}");
     recipe("[params]\nfrozen = [\"sandbox\"]\n");
     let said = submits(drops_shell);
-    assert!(said.contains("eft: train.toml:"), "{said}");
+    assert!(said.contains("axolet: train.toml:"), "{said}");
     // A name that no plugin has is told, and holds nothing up.
     recipe("[params]\ntrainable = [\"tool.*\", \"policy.later\"]\n");
     // Both began after the last change of the recipe: what began before
@@ -915,12 +917,12 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
     for n in 1..=2 {
         let id = format!("held-{n}");
-        denied(&home.join(".eft/store"), &id, now + n * 1_000);
+        denied(&home.join(".axolet/store"), &id, now + n * 1_000);
     }
     let said = submits(drops_shell);
     // It lands through the gate of training: its rule asks for no gain.
     lands(&said);
-    let told = "eft: train.toml: [params] names `policy.later`, and main has no such plugin\n";
+    let told = "axolet: train.toml: [params] names `policy.later`, and main has no such plugin\n";
     assert!(said.contains(told), "{said}");
     let said = submits(binds_shell);
     lands(&said);
@@ -950,7 +952,7 @@ fn a_validator_in_the_source_reads_what_a_candidate_changes() {
     let bad = add("sk-1234");
     let why = "validator `no-keys`: a candidate adds a key";
     let e = fails(home, &["cand", "submit", &bad]);
-    assert_eq!(e, format!("eft: candidate `{bad}`: {why}\n"));
+    assert_eq!(e, format!("axolet: candidate `{bad}`: {why}\n"));
     assert!(says(home, &["cand", "list"]).contains(&format!("rejected: {why}")));
     let refused = "draft submitted building mechanical validating rejected";
     assert_eq!(states(home, &bad), refused);
@@ -962,13 +964,13 @@ fn a_validator_in_the_source_reads_what_a_candidate_changes() {
     assert_eq!(states(home, &good), format!("{GATING} deferred"));
 }
 
-/// Runs `eft cand review ID` on a terminal, types `answer` once it is
+/// Runs `axolet cand review ID` on a terminal, types `answer` once it is
 /// asked, and returns what the terminal showed and the exit code.
 fn reviewed(home: &Path, id: &str, answer: &str) -> (String, Option<i32>) {
     on_a_terminal(home, &["cand", "review", id], answer)
 }
 
-/// Runs eft on a terminal, as [`reviewed`] does.
+/// Runs axolet on a terminal, as [`reviewed`] does.
 fn on_a_terminal(home: &Path, args: &[&str], answer: &str) -> (String, Option<i32>) {
     let (shown, _, code) = with_stdout(home, args, answer, None);
     (shown, code)
@@ -1039,9 +1041,9 @@ fn a_review_is_answered_on_a_terminal_and_a_yes_lands_the_candidate() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     says(home, &["init"]);
-    let source = home.join(".eft/source");
+    let source = home.join(".axolet/source");
     let first = git(&source, &["rev-parse", "main"]);
-    // Another model's adapter, which eft ships: a gated slot.
+    // Another model's adapter, which axolet ships: a gated slot.
     let asks = || {
         let (id, dir) = candidate(home, |_, manifest| {
             let models = manifest
@@ -1054,7 +1056,7 @@ fn a_review_is_answered_on_a_terminal_and_a_yes_lands_the_candidate() {
         });
         let e = fails(home, &["cand", "submit", &id]);
         assert!(
-            e.contains("waits for your review") && e.contains("eft cand review"),
+            e.contains("waits for your review") && e.contains("axolet cand review"),
             "{e}"
         );
         assert_eq!(states(home, &id), format!("{GATING} asking"));
@@ -1075,15 +1077,15 @@ fn a_review_is_answered_on_a_terminal_and_a_yes_lands_the_candidate() {
     assert_eq!(states(home, &id), format!("{GATING} asking"));
     assert_eq!(git(&source, &["rev-parse", "main"]), first);
 
-    // One that nobody answered in a week is rejected when eft next looks.
-    let ledger = versions::Ledger::open(&home.join(".eft/store"));
+    // One that nobody answered in a week is rejected when axolet next looks.
+    let ledger = versions::Ledger::open(&home.join(".axolet/store"));
     let change = ledger.entries().unwrap().pop().unwrap().change;
     let late = CandStateChange {
         deadline: Some(Timestamp::from_ms(1)),
         ..change
     };
     let (store, stream) = (
-        JsonlStore::ledger(home.join(".eft/store")),
+        JsonlStore::ledger(home.join(".axolet/store")),
         ConversationId("ledger".into()),
     );
     let fence = store.acquire(&stream).unwrap();
@@ -1138,7 +1140,7 @@ fn beats(home: &Path) -> PathBuf {
     }
     let start = Instant::now();
     loop {
-        if let Some(beats) = below(&home.join(".eft/store/artifacts")) {
+        if let Some(beats) = below(&home.join(".axolet/store/artifacts")) {
             return beats;
         }
         assert!(start.elapsed() < Duration::from_secs(60), "never built");
@@ -1160,7 +1162,7 @@ fn still(beats: &Path) {
 /// The build is in a process group of its own, which Ctrl-C does not reach.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
-fn a_build_ends_when_eft_is_stopped() {
+fn a_build_ends_when_axolet_is_stopped() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     let (source, store) = with_a_recipe(home);
@@ -1168,11 +1170,11 @@ fn a_build_ends_when_eft_is_stopped() {
     let (id, _) = candidate(home, |dir, m| adds(dir, m, &slow, "slow"));
     let stops = |args: &[&str]| {
         for signal in [libc::SIGINT, libc::SIGTERM] {
-            let mut eft = command(home, home, args).spawn().unwrap();
+            let mut axolet = command(home, home, args).spawn().unwrap();
             let beats = beats(home);
-            // SAFETY: kill takes no pointers, and eft was not waited for.
-            unsafe { libc::kill(eft.id() as libc::pid_t, signal) };
-            let status = eft.wait().unwrap();
+            // SAFETY: kill takes no pointers, and axolet was not waited for.
+            unsafe { libc::kill(axolet.id() as libc::pid_t, signal) };
+            let status = axolet.wait().unwrap();
             let by = std::os::unix::process::ExitStatusExt::signal(&status);
             assert_eq!(by, Some(signal), "{args:?}");
             still(&beats);

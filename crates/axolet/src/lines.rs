@@ -1,4 +1,4 @@
-//! `eft run` as lines, as the terminal shows them: the model's text is on
+//! `axolet run` as lines, as the terminal shows them: the model's text is on
 //! stdout, the rest on stderr, and what you type is echoed by the terminal.
 
 use std::io::{self, IsTerminal, Write};
@@ -148,7 +148,7 @@ pub fn event(e: &types::Event) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes the model's text to stdout, the only thing eft writes there
+/// Writes the model's text to stdout, the only thing axolet writes there
 /// when it does not draw the box, unless `--json` asked for the events.
 fn answer(text: &str) {
     if !JSON.load(SeqCst) && put(text) {
@@ -158,7 +158,7 @@ fn answer(text: &str) {
 }
 
 /// Writes to stdout, and returns whether it did. Once stdout is closed,
-/// nothing more is written: the turn goes on, and eft exits as it would
+/// nothing more is written: the turn goes on, and axolet exits as it would
 /// have.
 fn put(text: &str) -> bool {
     if WAITING.load(SeqCst) || CLOSED.load(SeqCst) {

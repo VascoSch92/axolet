@@ -23,7 +23,7 @@ impl Control {
         }
     }
 
-    /// Opens the chat of the conversation `id`. While an eft in another
+    /// Opens the chat of the conversation `id`. While an axolet in another
     /// terminal runs it, only its page: one at a time writes to it.
     pub(super) fn open_listed(&mut self, id: &str) -> Then {
         let is = |t: &Talk| t.id == id;

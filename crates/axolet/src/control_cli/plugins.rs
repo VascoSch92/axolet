@@ -45,7 +45,7 @@ pub(super) const STEPS: [(&str, &[&str], &str); 8] = [
         &["resolver", "validator"],
         "Run a task again, and check the change before it can land.",
     ),
-    ("off", &[], "eft uses these for nothing now."),
+    ("off", &[], "axolet uses these for nothing now."),
 ];
 pub(super) const ROW: usize = 4;
 pub(super) const OFF: usize = 7;
@@ -54,7 +54,7 @@ pub(super) const OFF: usize = 7;
 const ABOUT: u16 = 8;
 
 impl Control {
-    /// The plugins of a step, in the order of `eft.toml`.
+    /// The plugins of a step, in the order of `axolet.toml`.
     pub(super) fn step(&self, step: usize) -> Vec<&Plugin> {
         let all = self.plugins().unwrap_or_default().iter();
         let uses = STEPS[step].1;
@@ -211,7 +211,7 @@ pub(super) fn about_plugin(p: &Plugin, did: &str, source: &Path) -> Vec<Spans> {
             Some(&"attributor" | &"search" | &"resolver" | &"validator") => {
                 "train.toml names it, but it is not in the source."
             }
-            _ => "eft.toml names it, but it is not in plugins/: eft can't start.",
+            _ => "axolet.toml names it, but it is not in plugins/: axolet can't start.",
         };
         return vec![vec![(Style::Error, why.into())]];
     };

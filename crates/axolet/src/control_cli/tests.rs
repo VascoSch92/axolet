@@ -99,17 +99,17 @@ fn opened() -> Control {
             live: commit('a'),
             versions: vec![
                 version('b', 2, &["h/2026-12-02.1"], "Add policy-no-rm"),
-                version('a', 1, &[], "eft init"),
+                version('a', 1, &[], "axolet init"),
             ],
             graph: vec![
                 version('c', 3, &[], "Try another policy"),
                 version('b', 2, &["h/2026-12-02.1"], "Add policy-no-rm"),
-                version('a', 1, &[], "eft init"),
+                version('a', 1, &[], "axolet init"),
             ],
             changes: vec![Changes {
                 dir: "/c/3f9a1c2e".into(),
                 on: commit('c'),
-                files: vec!["eft.toml".into(), "new \u{1b}[2J.md".into()],
+                files: vec!["axolet.toml".into(), "new \u{1b}[2J.md".into()],
             }],
             candidates: vec![Candidate {
                 state: "rejected".into(),
@@ -430,7 +430,7 @@ fn a_click_opens_one_and_the_wheel_moves() {
         c.key(Key::Enter);
         let shown = after(&mut c, &[press(list.x + 3, list.y + row)], 110, 20);
         assert!(shown.contains("◉ Try another policy"), "{shown}");
-        assert!(shown.contains("eft run --version cccccccc"), "{shown}");
+        assert!(shown.contains("axolet run --version cccccccc"), "{shown}");
         assert!(!c.inside());
     }
     c.key(mouse(MouseDid::WheelUp, list.x, list.y));
@@ -473,7 +473,7 @@ fn the_cards_open_the_pages_and_escape_goes_back() {
             .unwrap();
         let col = row[..row.find(name).unwrap()].chars().count() as u16;
         let page = after(&mut c, &[press(col, y as u16 + 1)], 88, 18);
-        assert!(page.contains(&format!(" eft › {name}")), "{page}");
+        assert!(page.contains(&format!(" axolet › {name}")), "{page}");
         assert!(!c.home() && c.at() == k);
         // Escape goes to the list, then to the cards, on the same one.
         // In the data, right goes to the next column; and a plugin is all
@@ -557,7 +557,7 @@ fn what_a_version_changed_is_by_plugin() {
         removed,
     };
     let files = [
-        file("eft.toml", 2, 1),
+        file("axolet.toml", 2, 1),
         file("plugins/tool-mcp/src/lib.rs", 210, 4),
         file("plugins/tool-mcp/new \x1b[2J.md", 7, 0),
         file("plugins/Cargo.lock", 0, 12),
@@ -568,7 +568,7 @@ fn what_a_version_changed_is_by_plugin() {
         .map(|row| row.iter().map(|(_, text)| text.as_str()).collect())
         .collect();
     let said = [
-        "  +2  -1  eft.toml",
+        "  +2  -1  axolet.toml",
         "  +0 -12  plugins/Cargo.lock",
         "+217  -4  plugins/tool-mcp  2 files",
         "  +1  -0  wit",
@@ -637,7 +637,7 @@ fn a_drag_past_the_edge_scrolls_and_goes_on() {
     let Then::Copy(text) = c.key(mouse(MouseDid::Release, 109, 9)) else {
         panic!("nothing copied");
     };
-    for part in ["bbbbbbbb", "is not a git repo", "eft rollback bbbbbbbb"] {
+    for part in ["bbbbbbbb", "is not a git repo", "axolet rollback bbbbbbbb"] {
         assert!(text.contains(part), "{text}");
     }
 }
@@ -697,7 +697,7 @@ fn the_box_starts_a_conversation_and_enter_goes_on_with_one() {
     let sent = with("conv_sent", &["q1 rn"]);
     c.came_back(&chat, Err("disk full".into()), sent, now);
     let shown = after(&mut c, &[], 90, 18);
-    assert!(shown.contains("What should eft do?") && shown.contains("disk full"));
+    assert!(shown.contains("What should axolet do?") && shown.contains("disk full"));
     // And ready for the next one.
     assert!(c.focus == Focus::Start);
     let slash: Vec<Key> = "/clear".chars().map(Key::Char).collect();
@@ -915,7 +915,7 @@ fn the_conversations_under_the_box_are_chosen_opened_and_pinned() {
     assert_eq!(c.sections().map(|s| s.len()), [1, 1, 1]);
     // Its page opens, as another terminal has the chat.
     let shown = after(&mut c, &[Key::Enter], 90, 26);
-    assert!(shown.contains("eft › Archive") && shown.contains("another terminal"));
+    assert!(shown.contains("axolet › Archive") && shown.contains("another terminal"));
     assert!(!c.home() && c.inside() && c.chosen[0] == 1);
     all.push(after(&mut c, &[Key::Escape], 90, 26));
     insta::assert_snapshot!(all.join("\n"));
@@ -1122,9 +1122,9 @@ fn the_settings_go_back_to_the_page_they_were_opened_on() {
     c.key(Key::Char('3'));
     for leave in [Key::Escape, Key::Char('s')] {
         c.over = Some(Over::Settings(settings(&[])));
-        assert!(after(&mut c, &[], 100, 20).contains("eft › Settings"));
+        assert!(after(&mut c, &[], 100, 20).contains("axolet › Settings"));
         assert_eq!(c.key(leave), Then::Stay);
-        assert!(after(&mut c, &[], 100, 20).contains("eft › Versions"));
+        assert!(after(&mut c, &[], 100, 20).contains("axolet › Versions"));
     }
     // From above the cards, and from a page. This one has no source
     // to read, which is said.

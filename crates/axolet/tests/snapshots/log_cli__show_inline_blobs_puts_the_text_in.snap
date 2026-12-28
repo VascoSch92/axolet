@@ -1,5 +1,5 @@
 ---
-source: crates/eft/tests/log_cli.rs
+source: crates/axolet/tests/log_cli.rs
 expression: "stdout(&out).join(\"\\n\")"
 ---
      1  2026-12-03T10:15:02.123Z  conversation.state  {"state":"Running","step":0}

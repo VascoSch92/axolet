@@ -1,5 +1,6 @@
-//! `eft cand`, `eft rollback` and `eft bump`: the changes that wait for the
-//! gate, the version of the agent that runs, and what a new eft ships.
+//! `axolet cand`, `axolet rollback` and `axolet bump`: the changes that wait
+//! for the gate, the version of the agent that runs, and what a new axolet
+//! ships.
 
 use std::io::{IsTerminal, Write, stderr, stdin, stdout};
 use std::path::PathBuf;
@@ -20,13 +21,13 @@ use crate::text::{clean, clean_line};
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft cand new\n",
-    "  eft cand submit 3f9a1c2e\n\n",
+    "  axolet cand new\n",
+    "  axolet cand submit 3f9a1c2e\n\n",
     "A candidate is a branch of the agent's source, cand/<id>, with a directory\n",
     "of its own. Change and commit there. `submit` checks the candidate and, if\n",
-    "it passes, moves main to it and tags it. A candidate may change eft.toml's\n",
-    "[plugins] and the crates of plugins that eft does not ship, and may take no\n",
-    "policy out. An `eft run` that is open keeps its version until it is started\n",
+    "it passes, moves main to it and tags it. A candidate may change axolet.toml's\n",
+    "[plugins] and the crates of plugins that axolet does not ship, and may take no\n",
+    "policy out. An `axolet run` that is open keeps its version until it is started\n",
     "again. What happens to a candidate is written to the ledger, in the store:\n",
     "`show` reads it.\n\n",
     "With a train.toml on main, a candidate must also do better on conversations\n",
@@ -50,7 +51,7 @@ enum Cand {
     List,
     /// Check a candidate and, if it passes, make it the agent.
     Submit {
-        /// The candidate's id, as `eft cand list` shows it.
+        /// The candidate's id, as `axolet cand list` shows it.
         id: String,
     },
     /// Show what happened to a candidate: each state it came to.
@@ -64,19 +65,20 @@ enum Cand {
         "comparison with `no answer yet` runs now, or was stopped and goes on with\n",
         "the next submit. A candidate that is deferred is not shown, since nothing\n",
         "was measured.\n\n",
-        "For each conversation that eft tried to make cases from for fresh runs, it\n",
+        "For each conversation that axolet tried to make cases from for fresh runs, it\n",
         "shows how many there are and why there is no other. Why a case was not\n",
         "admitted is not kept: it is shown on the terminal while the case is tried.",
     ))]
     Gate,
     /// Show what a candidate changes, and answer whether it lands.
     Review {
-        /// The id of a candidate that is asking, as `eft cand list` shows it.
+        /// The id of a candidate that is asking, as `axolet cand list` shows
+        /// it.
         id: String,
     },
     /// Remove a candidate: its branch and its directory.
     Drop {
-        /// The candidate's id, as `eft cand list` shows it.
+        /// The candidate's id, as `axolet cand list` shows it.
         id: String,
     },
 }
@@ -84,9 +86,9 @@ enum Cand {
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft rollback h/2026-12-21.1\n",
-    "  eft rollback main\n\n",
-    "main keeps every commit, so nothing is lost: `eft rollback main` runs the\n",
+    "  axolet rollback h/2026-12-21.1\n",
+    "  axolet rollback main\n\n",
+    "main keeps every commit, so nothing is lost: `axolet rollback main` runs the\n",
     "latest again. What lands while the agent is rolled back lands on main and\n",
     "does not run before that.",
 ))]
@@ -98,11 +100,11 @@ pub struct RollbackArgs {
 #[derive(Args)]
 #[command(after_help = concat!(
     "Example:\n",
-    "  eft bump\n\n",
-    "After you install a new eft, the agent's source still has what the old\n",
+    "  axolet bump\n\n",
+    "After you install a new axolet, the agent's source still has what the old\n",
     "one shipped. This takes the new compiler pin, wit/ and default plugins\n",
     "into it, as one commit on main. A plugin of yours that no longer builds\n",
-    "or loads with them is bound no more, and eft says which: `eft rollback`\n",
+    "or loads with them is bound no more, and axolet says which: `axolet rollback`\n",
     "runs the version before.",
 ))]
 pub struct BumpArgs {}
@@ -112,17 +114,17 @@ pub fn bump(_: BumpArgs) -> ExitCode {
         let (source, versions) = open()?;
         let said = |e: versions::Error| e.to_string();
         let Some(bumped) = harness::bump(&source).map_err(|e| e.to_string())? else {
-            println!("The agent's source has what this eft ships.");
+            println!("The agent's source has what this axolet ships.");
             return Ok(());
         };
         let commit = &bumped.commit.0;
         let commit = commit.get(..12).unwrap_or(commit);
-        println!("Took what this eft ships: main is at {commit}.");
+        println!("Took what this axolet ships: main is at {commit}.");
         for (name, why) in &bumped.unbound {
             println!("Unbound `{name}`, which no longer works: {why}");
         }
         if versions.head().map_err(said)? != bumped.commit {
-            println!("The agent is rolled back: `eft rollback main` runs the latest.");
+            println!("The agent is rolled back: `axolet rollback main` runs the latest.");
         }
         Ok(())
     };
@@ -159,7 +161,7 @@ pub(crate) fn done(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("eft: {e}");
+            eprintln!("axolet: {e}");
             ExitCode::FAILURE
         }
     }
@@ -175,7 +177,7 @@ fn cand(command: Cand) -> Result<(), String> {
     let ledger = harness::ledger(&source).map_err(|e| e.to_string())?;
     match command {
         Cand::New => {
-            // Next to the source: `~/.eft/candidates/<id>`.
+            // Next to the source: `~/.axolet/candidates/<id>`.
             let dir = source
                 .parent()
                 .ok_or("the source has no parent directory")?;
@@ -187,7 +189,7 @@ fn cand(command: Cand) -> Result<(), String> {
                 "Made candidate {id}. Change and commit in:\n  {}",
                 dir.display()
             );
-            println!("Then:\n  eft cand submit {id}");
+            println!("Then:\n  axolet cand submit {id}");
         }
         Cand::List => {
             versions.expire(&ledger).map_err(said)?;
@@ -201,7 +203,9 @@ fn cand(command: Cand) -> Result<(), String> {
         Cand::Submit { id } => {
             // What makes this fail makes the submit fail, which says why.
             for name in harness::unmatched_params(&source).unwrap_or_default() {
-                eprintln!("eft: train.toml: [params] names `{name}`, and main has no such plugin");
+                eprintln!(
+                    "axolet: train.toml: [params] names `{name}`, and main has no such plugin"
+                );
             }
             let secrets = || {
                 let path = harness::default_secrets();
@@ -270,7 +274,7 @@ fn cand(command: Cand) -> Result<(), String> {
             // What a line has is not said: an error can end up in a file.
             let said = |e| match e {
                 event_log::Error::Io(e) => format!("the gate's record can't be read: {e}"),
-                _ => "the gate's record has a line that this eft can't read".into(),
+                _ => "the gate's record has a line that this axolet can't read".into(),
             };
             if let Integrity::Broken(at) = store.verify(&gate).map_err(said)? {
                 let why = format!("the gate's record was changed, at its line {}", at.seq);
@@ -414,12 +418,12 @@ pub(crate) fn landed(
     }
     let main = versions.resolve("refs/heads/main").map_err(said)?;
     if versions.head().map_err(said)? != main {
-        println!("The agent is rolled back: `eft rollback main` runs the latest.");
+        println!("The agent is rolled back: `axolet rollback main` runs the latest.");
     }
     Ok(())
 }
 
-/// Where a candidate is, as `eft cand list` says it. How often `main`
+/// Where a candidate is, as `axolet cand list` says it. How often `main`
 /// moved under it is said in any state: the others wait for it (W5).
 pub(crate) fn listed(state: CandState, rejected: Option<&str>, superseded: u32) -> String {
     let at = match (state, rejected) {
@@ -443,7 +447,7 @@ pub fn rollback(args: RollbackArgs) -> ExitCode {
         if commit == main {
             println!("The agent is at {hash}, the latest of main.");
         } else {
-            println!("The agent is at {hash}. `eft rollback main` runs the latest again.");
+            println!("The agent is at {hash}. `axolet rollback main` runs the latest again.");
         }
         Ok(())
     };

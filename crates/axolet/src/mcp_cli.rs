@@ -1,5 +1,5 @@
-//! `eft mcp`: add, list and remove the MCP servers of the agent, which are
-//! in its `eft.toml`.
+//! `axolet mcp`: add, list and remove the MCP servers of the agent, which are
+//! in its `axolet.toml`.
 
 use std::io::{self, Write};
 use std::path::Path;
@@ -16,11 +16,11 @@ use crate::text::clean_line;
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft mcp add deepwiki https://mcp.deepwiki.com/mcp\n",
-    "  eft mcp add github https://api.githubcopilot.com/mcp/readonly --key github\n",
-    "  eft mcp list\n",
-    "  eft mcp rm github\n\n",
-    "The servers are in eft.toml, and each change is a commit, so `eft rollback`\n",
+    "  axolet mcp add deepwiki https://mcp.deepwiki.com/mcp\n",
+    "  axolet mcp add github https://api.githubcopilot.com/mcp/readonly --key github\n",
+    "  axolet mcp list\n",
+    "  axolet mcp rm github\n\n",
+    "The servers are in axolet.toml, and each change is a commit, so `axolet rollback`\n",
     "takes it back. The agent has the tool `mcp` while there is a server.",
 ))]
 pub struct McpArgs {
@@ -73,7 +73,7 @@ pub fn run(args: McpArgs) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(m) => {
-            eprintln!("eft: {m}");
+            eprintln!("axolet: {m}");
             ExitCode::FAILURE
         }
     }

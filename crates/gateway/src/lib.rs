@@ -370,12 +370,12 @@ const GRACE: Duration = Duration::from_secs(1);
 pub const OUTPUT_LIMIT: usize = 8 << 20;
 
 /// Follows a command's stdout or stderr that was cut at [`OUTPUT_LIMIT`].
-pub const CUT: &str = "\n[eft cut the output here]\n";
+pub const CUT: &str = "\n[axolet cut the output here]\n";
 
 /// A header added to an HTTP response whose body was cut at
 /// [`OUTPUT_LIMIT`], set to the limit. Nothing is added to the body, which
 /// may be JSON or binary.
-pub const CUT_HEADER: &str = "eft-cut";
+pub const CUT_HEADER: &str = "axolet-cut";
 
 /// How many bytes of a matched line a search returns: its first ones.
 pub const LINE_LIMIT: usize = 4 << 10;
@@ -599,10 +599,11 @@ static NET: LazyLock<io::Result<Runtime>> = LazyLock::new(|| {
         .build()
 });
 
-/// Whether a name on the path often holds secrets or is eft's own.
+/// Whether a name on the path often holds secrets or is axolet's own.
 fn private(path: &Path) -> bool {
-    path.iter()
-        .any(|name| may_hold_secret(&name.to_string_lossy()) || name.eq_ignore_ascii_case(".eft"))
+    path.iter().any(|name| {
+        may_hold_secret(&name.to_string_lossy()) || name.eq_ignore_ascii_case(".axolet")
+    })
 }
 
 /// Where `path` below `root`, an absolute, canonical directory that `whose`
@@ -758,7 +759,7 @@ impl Gateway {
             )));
         }
         match fs::symlink_metadata(path) {
-            // eft would have it all in memory.
+            // axolet would have it all in memory.
             Ok(m) if m.is_file() && m.len() > FILE_LIMIT => Err(GatewayError::NotGranted(format!(
                 "{path} is larger than {FILE_LIMIT} bytes"
             ))),
@@ -818,8 +819,8 @@ impl Gateway {
     /// absolute, canonical directory, and how many come after them. `None`
     /// if nothing is there. For the kernel, which reads what a context
     /// plugin names: with no grant, it reads only a file inside the
-    /// workspace, and none that often holds secrets or is eft's own
-    /// (`.eft`). A symlink is followed if it leads to such a file. Nothing
+    /// workspace, and none that often holds secrets or is axolet's own
+    /// (`.axolet`). A symlink is followed if it leads to such a file. Nothing
     /// is inside a workspace that is `/` or not known.
     pub fn workspace_file(
         &self,
@@ -909,7 +910,7 @@ impl Gateway {
         };
         let below = real.strip_prefix(root).unwrap_or(&real);
         if private(named) || private(below) {
-            return no("has a name that often holds secrets, or is eft's own");
+            return no("has a name that often holds secrets, or is axolet's own");
         }
         let Some(real_path) = real.to_str() else {
             return no("has a name that is not UTF-8");
@@ -1544,7 +1545,7 @@ fn replace(path: &Path, data: &[u8]) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().ok_or_else(|| failed("no file name"))?;
     let tmp = path.with_file_name(format!(
-        ".{}.eft-{}-{}",
+        ".{}.axolet-{}-{}",
         name.to_string_lossy(),
         process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)

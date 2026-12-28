@@ -1,12 +1,12 @@
-//! The settings of the agent, on a page of `eft` alone: the values of its
-//! `eft.toml` that you may want to change, each typed in its place and
+//! The settings of the agent, on a page of `axolet` alone: the values of its
+//! `axolet.toml` that you may want to change, each typed in its place and
 //! saved as a commit. The plugins are not among them: one that is wrong
 //! can stop the agent, or let it do more than you want. Only the one that
 //! tells it of your skills goes on and off here, with the skills it finds.
 //!
 //! It opens on a list of windows, each with the settings of one kind. Those
-//! of your MCP servers are in `eft.toml` too. Your secrets are there by their
-//! names. A value is never shown, nor is it in a
+//! of your MCP servers are in `axolet.toml` too. Your secrets are there by
+//! their names. A value is never shown, nor is it in a
 //! commit: it goes from what you type to `secrets.toml`, with what you say
 //! that it is for.
 
@@ -106,7 +106,7 @@ impl What {
         }
     }
 
-    /// Where it is in `eft.toml`.
+    /// Where it is in `axolet.toml`.
     fn path(self) -> &'static [&'static str] {
         match self {
             What::Model => &["model", "name"],
@@ -147,7 +147,7 @@ impl What {
         }
     }
 
-    /// What was typed for it, as `eft.toml` has it.
+    /// What was typed for it, as `axolet.toml` has it.
     fn read(self, typed: &str, keys: &[(String, String)]) -> Result<Setting, String> {
         let typed = typed.trim();
         let text = || Ok(Setting::Text(typed.into()));
@@ -603,7 +603,7 @@ impl Settings {
         };
         let lines = matches!(&key, Key::Paste(text) if text.trim().contains('\n'));
         let taken = if typing.hidden && lines {
-            Err("That is more than one line: `eft secret set NAME < FILE` takes it".into())
+            Err("That is more than one line: `axolet secret set NAME < FILE` takes it".into())
         } else {
             match typing.key(key) {
                 Named::NotYet => {
@@ -686,7 +686,7 @@ impl Settings {
     }
 
     /// Saves a new MCP server. Its `key` goes to your secrets, as
-    /// `mcp-<name>`, and only that name to `eft.toml`.
+    /// `mcp-<name>`, and only that name to `axolet.toml`.
     fn add(&mut self, name: &str, url: &str, key: &str, source: &Path) -> Result<Pressed, String> {
         let secret = (!key.is_empty()).then(|| format!("mcp-{name}"));
         if let Some(secret) = &secret {

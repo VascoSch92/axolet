@@ -1,4 +1,4 @@
-//! `eft run`: chat with the agent in the terminal.
+//! `axolet run`: chat with the agent in the terminal.
 //!
 //! It is shown in one of two ways. In a terminal, the conversation is
 //! printed above an input box, drawn by the `tui` crate, with a status line
@@ -15,9 +15,9 @@
 //! Text from the model, tools and files is escaped before it is shown, so
 //! it can't move the cursor, hide text or draw an ask of its own.
 //!
-//! With lines, eft never changes the terminal's mode: it reads whole lines,
+//! With lines, axolet never changes the terminal's mode: it reads whole lines,
 //! as the terminal gives them. The box changes it, and gives it back
-//! however eft ends.
+//! however axolet ends.
 //!
 //! Only a call that is asking takes an answer (V1): nothing typed or pasted
 //! before an ask is shown answers it. In the box you choose the answer, and
@@ -67,7 +67,7 @@ mod commands;
 
 use commands::{MENU, command};
 
-/// How a chat on the screen of `eft` alone ends when you sent `/exit`: that
+/// How a chat on the screen of `axolet` alone ends when you sent `/exit`: that
 /// leaves too. Any other end goes back to it.
 pub(crate) const LEAVE_ALL: u8 = 10;
 
@@ -79,7 +79,7 @@ const STARTS_ANEW: &str = "[the reply broke off here, and starts anew]";
 const REFRESH_MS: i32 = 50;
 
 /// The mark above the box while a turn runs: one after the other,
-/// each for `MARK_MS`, so you see that eft is not stuck.
+/// each for `MARK_MS`, so you see that axolet is not stuck.
 const MARKS: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const MARK_MS: i32 = 100;
 
@@ -98,12 +98,12 @@ const NO_PASTE: &str = "a paste never answers an ask, so it was dropped";
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft run\n",
-    "  eft run 'Why does the build fail?'\n",
-    "  eft run --workspace ~/code/app\n",
-    "  eft run --resume conv_01JE7Q\n",
-    "  eft run -p 'What does this repo do?'\n",
-    "  eft run --allow edits\n\n",
+    "  axolet run\n",
+    "  axolet run 'Why does the build fail?'\n",
+    "  axolet run --workspace ~/code/app\n",
+    "  axolet run --resume conv_01JE7Q\n",
+    "  axolet run -p 'What does this repo do?'\n",
+    "  axolet run --allow edits\n\n",
     "In a terminal, you type in a box under the conversation; /help lists\n",
     "the keys. With --plain, or without a terminal, it reads whole lines:\n",
     "the model's text goes to stdout, and the rest goes to stderr. A file\n",
@@ -118,7 +118,7 @@ const NO_PASTE: &str = "a paste never answers an ask, so it was dropped";
     "workspace, except those that often hold secrets, as .env; all covers\n",
     "every call. A policy's deny stays a deny. A resumed conversation keeps\n",
     "what it allowed, unless you say again. Without --allow, a new one starts\n",
-    "with the permissions in the settings of eft.",
+    "with the permissions in the settings of axolet.",
 ))]
 pub struct RunArgs {
     /// Send this first, and go on from there.
@@ -147,7 +147,7 @@ pub struct RunArgs {
     /// What the agent may do without asking you: ask (nothing), edits or all.
     #[arg(long, value_name = "WHAT", value_parser = allowed)]
     allow: Option<Allow>,
-    /// On the screen of `eft` alone, which has it back after, and the other
+    /// On the screen of `axolet` alone, which has it back after, and the other
     /// end of this socket.
     #[arg(long, hide = true, value_name = "FD")]
     within: Option<RawFd>,
@@ -169,7 +169,7 @@ fn not_empty(prompt: &str) -> Result<String, String> {
 
 pub fn run(args: RunArgs) -> ExitCode {
     if let Err(e) = ctrl_c::catch() {
-        say(&format!("eft: Ctrl-C can't be caught: {e}\n"));
+        say(&format!("axolet: Ctrl-C can't be caught: {e}\n"));
         return ExitCode::FAILURE;
     }
     let result = chat(args);
@@ -177,7 +177,7 @@ pub fn run(args: RunArgs) -> ExitCode {
         say("\n");
     }
     if let Err(e) = &result {
-        say(&format!("eft: {}\n", clean(e)));
+        say(&format!("axolet: {}\n", clean(e)));
     }
     say(&ctrl_c::hint());
     result.unwrap_or(ExitCode::FAILURE)
@@ -187,7 +187,7 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
     let source = harness::default_source().ok_or("HOME is not set")?;
     if !source.exists() {
         return Err(format!(
-            "there is no agent at {}; run `eft init` to make one",
+            "there is no agent at {}; run `axolet init` to make one",
             source.display()
         ));
     }
@@ -216,7 +216,7 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
 
     let mut chat = Chat::new(harness, conv)?;
     chat.log.allow = args.allow;
-    chat.eft = args.within.map(socket).transpose()?;
+    chat.axolet = args.within.map(socket).transpose()?;
     let past;
     (chat.workspace, past) = chat.catch_up()?;
     // A version you named is run as it is, whatever is not committed.
@@ -226,7 +226,7 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
             source.display()
         )
     });
-    if !args.plain && args.prompt.is_none() && chat.tty && (chat.eft.is_some() || boxable()) {
+    if !args.plain && args.prompt.is_none() && chat.tty && (chat.axolet.is_some() || boxable()) {
         chat.open_box(past, warning)?;
     } else {
         say(&format!(
@@ -261,20 +261,21 @@ fn keyed(harness: &Harness, secrets: &FileSecrets) -> Result<(), String> {
         Some(key) if secrets.resolve(&key.secret).is_none() => {
             let name = &key.secret;
             Err(format!(
-                "the model's key, the secret `{name}`, is not set; run `eft secret set {name}`"
+                "the model's key, the secret `{name}`, is not set; run `axolet secret set {name}`"
             ))
         }
         _ => Ok(()),
     }
 }
 
-/// The socket to the `eft` that started this one, which it left open as `fd`.
+/// The socket to the `axolet` that started this one, which it left open as
+/// `fd`.
 fn socket(fd: RawFd) -> Result<UnixStream, String> {
     // The commands that the agent runs don't get it.
     // SAFETY: fcntl fails if `fd` is not open.
     if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
         let e = io::Error::last_os_error();
-        return Err(format!("--within is for eft itself: {e}"));
+        return Err(format!("--within is for axolet itself: {e}"));
     }
     // SAFETY: it is open, and nothing else here has it.
     Ok(unsafe { UnixStream::from_raw_fd(fd) })
@@ -306,7 +307,7 @@ struct Log {
     /// The last event that was read.
     seen: Seq,
     calls: Calls,
-    /// The tool calls since eft run started, or since the last /clear, in
+    /// The tool calls since axolet run started, or since the last /clear, in
     /// the groups that a line counts, the first first.
     groups: Vec<Vec<CallId>>,
     /// What each of those calls gave, once it did: it is read only once.
@@ -372,15 +373,15 @@ struct Chat {
     tty: bool,
     /// Stdin has ended.
     eof: bool,
-    /// On the screen of `eft` alone: the socket to it. See
+    /// On the screen of `axolet` alone: the socket to it. See
     /// `control_cli::running` for what they say.
-    eft: Option<UnixStream>,
+    axolet: Option<UnixStream>,
     /// `/exit` was sent.
     exit: bool,
-    /// Left was pressed: back to `eft` alone, which this ends for once
+    /// Left was pressed: back to `axolet` alone, which this ends for once
     /// nothing runs or waits.
     back: bool,
-    /// `eft` alone has the screen, and the turn goes on.
+    /// `axolet` alone has the screen, and the turn goes on.
     away: bool,
     asking: Option<Ask>,
     /// What you allowed at an ask of this turn. The calls that came with it
@@ -416,7 +417,7 @@ impl Chat {
             wake,
             tty,
             eof: false,
-            eft: None,
+            axolet: None,
             exit: false,
             back: false,
             away: false,
@@ -432,7 +433,7 @@ impl Chat {
 
     /// Draws the box, with the turns of `past` above it, then `warning`.
     fn open_box(&mut self, past: Vec<Event>, warning: Option<String>) -> Result<(), String> {
-        let start = match self.eft {
+        let start = match self.axolet {
             Some(_) => Tui::start_within,
             None => Tui::start,
         };
@@ -470,7 +471,7 @@ impl Chat {
                 }
                 None => match self.read_line()? {
                     Some(line) => line,
-                    None if self.eft.is_some() && self.exit => {
+                    None if self.axolet.is_some() && self.exit => {
                         return Ok(ExitCode::from(LEAVE_ALL));
                     }
                     None => return Ok(ExitCode::SUCCESS),
@@ -497,7 +498,7 @@ impl Chat {
         Ok((workspace, past))
     }
 
-    /// Shows the turns of `past`, events from before eft run started, as
+    /// Shows the turns of `past`, events from before axolet run started, as
     /// they were shown then. What was asked is not: it was answered, and a
     /// call says how it ended where its line opens.
     fn show_past(&mut self, past: Vec<Event>) {
@@ -770,8 +771,8 @@ impl Chat {
         // A negative fd is not polled.
         let stdin = if typing { libc::STDIN_FILENO } else { -1 };
         let signals = self.view.signal_fd().unwrap_or(-1);
-        let eft = self.eft.as_ref().map_or(-1, AsRawFd::as_raw_fd);
-        let mut fds = [self.woken, stdin, signals, eft].map(pollfd);
+        let axolet = self.axolet.as_ref().map_or(-1, AsRawFd::as_raw_fd);
+        let mut fds = [self.woken, stdin, signals, axolet].map(pollfd);
         let timeout = if self.away {
             // Nothing is seen of what moves.
             ALIVE_MS
@@ -813,10 +814,10 @@ impl Chat {
         Ok(())
     }
 
-    /// Goes back to `eft` alone: at once, and a turn that runs goes on
+    /// Goes back to `axolet` alone: at once, and a turn that runs goes on
     /// without the screen.
     fn go_back(&mut self) {
-        let Some(eft) = &mut self.eft else {
+        let Some(axolet) = &mut self.axolet else {
             return;
         };
         self.back = true;
@@ -824,18 +825,18 @@ impl Chat {
             self.view.give_back();
             self.away = true;
             // If it is gone, the socket says so next.
-            let _ = eft.write_all(format!("{}\n", self.conv.id().0).as_bytes());
+            let _ = axolet.write_all(format!("{}\n", self.conv.id().0).as_bytes());
         }
     }
 
-    /// `eft` alone gives the screen again, or it ended: then a turn that
+    /// `axolet` alone gives the screen again, or it ended: then a turn that
     /// goes on without the screen stops, as nobody would know of it.
     fn told(&mut self) -> Result<(), String> {
-        let Some(eft) = &mut self.eft else {
+        let Some(axolet) = &mut self.axolet else {
             return Ok(());
         };
-        if !matches!(eft.read(&mut [0]), Ok(1)) {
-            self.eft = None;
+        if !matches!(axolet.read(&mut [0]), Ok(1)) {
+            self.axolet = None;
             if self.away {
                 self.eof = true;
                 self.queued.clear();
@@ -845,7 +846,7 @@ impl Chat {
         }
         (self.away, self.back) = (false, false);
         self.view.take_again();
-        let _ = eft.write_all(b"\n");
+        let _ = axolet.write_all(b"\n");
         // You may have named it there.
         self.name_place();
         self.status();
@@ -882,7 +883,7 @@ impl Chat {
         for event in self.view.read().map_err(|e| format!("stdin: {e}"))? {
             match event {
                 tui::Event::Line(line) => self.entered(line),
-                tui::Event::Leave if self.eft.is_none() => self.eof = true,
+                tui::Event::Leave if self.axolet.is_none() => self.eof = true,
                 tui::Event::Leave | tui::Event::Back => {
                     self.go_back();
                     if self.away {
@@ -963,9 +964,9 @@ impl Chat {
     /// Says in the box, at the top of a conversation, what it runs on, and
     /// takes its place for the status line.
     fn header(&mut self) {
-        self.view.title("eft");
+        self.view.title("axolet");
         let model = clean(&self.harness.model().name);
-        let back = match self.eft {
+        let back = match self.axolet {
             Some(_) => " · ← goes back",
             None => "",
         };
@@ -1017,7 +1018,7 @@ impl Chat {
 
     /// `/clear`: a new conversation in the same workspace, on a clear
     /// screen, between turns. What runs without asking is as the settings say.
-    /// The last conversation can be resumed, and eft says how.
+    /// The last conversation can be resumed, and axolet says how.
     fn clear(&mut self) -> Result<(), String> {
         if ctrl_c::in_turn() {
             return Err("a turn runs; Ctrl-C stops it, and /clear works after".into());
@@ -1037,7 +1038,8 @@ impl Chat {
         ctrl_c::go_on(self.conv.id());
         self.view.clear();
         self.header();
-        let text = format!("a new conversation; the last one goes on with eft run --resume {old}");
+        let text =
+            format!("a new conversation; the last one goes on with axolet run --resume {old}");
         self.view.say_line(Kind::Header, &text);
         self.status();
         Ok(())
@@ -1125,7 +1127,7 @@ impl Chat {
             n => status.push_str(&format!(" · {n} messages wait")),
         }
         if self.eof && ctrl_c::in_turn() {
-            status.push_str(" · eft leaves after this turn");
+            status.push_str(" · axolet leaves after this turn");
         }
         self.view.status(&status);
     }
@@ -1394,7 +1396,7 @@ impl Chat {
             self.log.allow = None;
             match self.conv.allow(ask.more) {
                 Ok(()) => self.ahead = ask.more,
-                Err(e) => self.view.say(Kind::Error, &format!("eft: {e}\n")),
+                Err(e) => self.view.say(Kind::Error, &format!("axolet: {e}\n")),
             }
         }
     }
@@ -1468,7 +1470,7 @@ impl Chat {
         match self.conv.answer(call, answer) {
             Ok(()) => {}
             Err(harness::Error::NotAsking(_)) => self.view.say(Kind::Ask, "the ask is over\n"),
-            Err(e) => self.view.say(Kind::Error, &format!("eft: {e}\n")),
+            Err(e) => self.view.say(Kind::Error, &format!("axolet: {e}\n")),
         }
     }
 

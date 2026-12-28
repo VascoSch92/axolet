@@ -45,7 +45,7 @@ impl Secrets for Own {
     }
 }
 
-/// One that `eft.toml` does not name.
+/// One that `axolet.toml` does not name.
 const UNNAMED: &str = "a value of the secret file";
 
 const OWN: &str = "own-value-of-the-owner";
@@ -135,7 +135,7 @@ impl World {
             meanwhile: Arc::default(),
             notes: Mutex::default(),
         };
-        let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+        let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
             .args([
                 "init",
                 "--model",
@@ -148,9 +148,9 @@ impl World {
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let source = w.source();
-        let manifest = fs::read_to_string(source.join("eft.toml")).unwrap();
+        let manifest = fs::read_to_string(source.join("axolet.toml")).unwrap();
         fs::write(
-            source.join("eft.toml"),
+            source.join("axolet.toml"),
             format!("store = \"../store\"\n{manifest}"),
         )
         .unwrap();
@@ -170,7 +170,7 @@ impl World {
     }
 
     fn source(&self) -> PathBuf {
-        self.tmp.path().join(".eft/source")
+        self.tmp.path().join(".axolet/source")
     }
 
     fn recipe(&self, text: &str) {
@@ -185,7 +185,7 @@ impl World {
 
     fn denied(&self, id: &str, at: u64) {
         let (c, call) = (ConversationId(id.into()), CallId("1.1.1".into()));
-        let store = self.tmp.path().join(".eft/store");
+        let store = self.tmp.path().join(".axolet/store");
         let blobs = LocalBlobStore::new(&store);
         let args = blobs.put(&blobs.hold().unwrap(), args(id).as_bytes());
         let store = JsonlStore::new(&store);
@@ -236,7 +236,7 @@ impl World {
     fn redact(&self, id: &str) {
         let (c, root) = (
             ConversationId(id.into()),
-            self.tmp.path().join(".eft/store"),
+            self.tmp.path().join(".axolet/store"),
         );
         let (log, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
         let args = blobs
@@ -261,7 +261,7 @@ impl World {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let source = self.source();
-        let manifest = fs::read_to_string(source.join("eft.toml")).unwrap();
+        let manifest = fs::read_to_string(source.join("axolet.toml")).unwrap();
         let at = manifest.find("http://127.0.0.1:").unwrap();
         let end = at + manifest[at..].find("/v1").unwrap();
         let manifest = format!(
@@ -269,7 +269,7 @@ impl World {
             &manifest[..at],
             &manifest[end..]
         );
-        fs::write(source.join("eft.toml"), manifest).unwrap();
+        fs::write(source.join("axolet.toml"), manifest).unwrap();
         git(&source, &["commit", "-q", "-a", "-m", "url"]);
 
         let (runs, meanwhile) = (self.runs.clone(), self.meanwhile.clone());
@@ -553,8 +553,8 @@ fn a_search_sees_train_and_dev_and_lands_what_it_wrote_in_one_crate() {
     let changed = git(&source, &["diff", "--name-only", "main^", "main"]);
     let files = ["Cargo.lock", "Cargo.toml", "plugin.toml", "src/lib.rs"];
     let files = files.map(|f| format!("plugins/no-rm/{f}")).join("\n");
-    assert_eq!(changed, format!("eft.toml\n{files}"));
-    let bound = fs::read_to_string(source.join("eft.toml")).unwrap();
+    assert_eq!(changed, format!("axolet.toml\n{files}"));
+    let bound = fs::read_to_string(source.join("axolet.toml")).unwrap();
     assert!(
         bound.contains("policies = [\"policy-base\", \"no-rm\"]"),
         "{bound}"
@@ -673,7 +673,7 @@ fn a_rejection_is_one_bit_and_a_draft_ends_with_its_step() {
     assert_eq!((&tried[0].reason, &tried[0].tag), (&None, &None));
     assert_eq!(w.candidates(), []);
     let moved = git(&w.source(), &["diff", "--name-only", &first, "main"]);
-    assert_eq!(moved, "eft.toml");
+    assert_eq!(moved, "axolet.toml");
 }
 
 #[test]
@@ -720,7 +720,7 @@ fn a_search_that_writes_a_tool_is_told_that_it_passed_and_you_are_asked() {
     // It did not land, and is there still for you to answer.
     assert_eq!((tried[0].state, &tried[0].tag), (CandState::Asking, &None));
     assert_eq!(w.candidates(), [CandState::Asking]);
-    let bound = fs::read_to_string(w.source().join("eft.toml")).unwrap();
+    let bound = fs::read_to_string(w.source().join("axolet.toml")).unwrap();
     assert!(!bound.contains("\"mine\""), "{bound}");
 }
 
@@ -747,7 +747,7 @@ fn the_calls_of_the_model_stop_at_the_budget() {
     assert_eq!(asked, 3);
     // It could read `dev`, which is not measured on after that, also if the
     // newest conversation is deleted and the others move up.
-    let store = w.tmp.path().join(".eft/store");
+    let store = w.tmp.path().join(".axolet/store");
     harness::delete(&store, &ConversationId("sealed".into())).unwrap();
     let placed = harness::windows(&w.source()).unwrap();
     let dev = placed.iter().find(|p| p.id.0 == "dev").unwrap();
@@ -849,15 +849,15 @@ impl World {
         fs::copy(told, source.join("plugins/fixture-told.wasm"))
             .expect("run plugins/build.sh first");
         fs::write(source.join("answers.json"), answers()).unwrap();
-        let manifest = fs::read_to_string(source.join("eft.toml")).unwrap();
+        let manifest = fs::read_to_string(source.join("axolet.toml")).unwrap();
         let manifest = manifest.replace("[model]\n", "[model]\nstream = false\n");
-        fs::write(source.join("eft.toml"), manifest).unwrap();
+        fs::write(source.join("axolet.toml"), manifest).unwrap();
         w.recipe(recipe);
         w
     }
 
     fn store(&self) -> PathBuf {
-        self.tmp.path().join(".eft/store")
+        self.tmp.path().join(".axolet/store")
     }
 
     fn registry(&self) -> Registry {
@@ -1170,9 +1170,9 @@ fn a_spent_budget_starts_no_more_runs() {
 
     // This adapter gives no reply that was cut, and so no word of its tokens.
     let w = World::tasks(9, 30);
-    let manifest = fs::read_to_string(w.source().join("eft.toml")).unwrap();
+    let manifest = fs::read_to_string(w.source().join("axolet.toml")).unwrap();
     let manifest = manifest.replace("model-http", "model-responses");
-    fs::write(w.source().join("eft.toml"), manifest).unwrap();
+    fs::write(w.source().join("axolet.toml"), manifest).unwrap();
     let case = w.case("old", true);
     let one = evaluate(json!([three(&case)]));
     let (trained, told) = w.does(vec![one; 2]);
@@ -1209,7 +1209,7 @@ fn a_run_that_ends_with_an_error_costs_all_tokens_that_are_left() {
     let one = evaluate(json!([three(&case)]));
     let (trained, told) = w.does(vec![one; 3]);
     each(&runs, true);
-    let failed = json!({"failed": "it failed: eft tells the owner why"});
+    let failed = json!({"failed": "it failed: axolet tells the owner why"});
     let spent = json!("budget-spent");
     assert_eq!(told, [failed, spent.clone(), spent]);
     assert!(trained.is_err());
@@ -1265,7 +1265,7 @@ fn what_the_registry_says_is_for_you_alone() {
             json!({"do": "end"})
         }
     });
-    let failed = json!({"failed": "it failed: eft tells the owner why"});
+    let failed = json!({"failed": "it failed: axolet tells the owner why"});
     assert_eq!(tell.recv().unwrap(), failed);
     let e = trained.unwrap_err().to_string();
     assert!(e.contains("the store: "), "{e}");
@@ -1324,7 +1324,7 @@ fn a_search_generates_and_learns_no_reason_why_not() {
     // You learn what the plugin says. The search learns that it failed.
     assert_eq!(
         told[4],
-        json!({"failed": "it failed: eft tells the owner why"})
+        json!({"failed": "it failed: axolet tells the owner why"})
     );
     let e = trained.unwrap_err().to_string();
     assert!(e.contains(PRIVATE), "{e}");
@@ -1352,7 +1352,7 @@ fn a_step_has_one_count_of_model_calls() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_search_gets_nothing_that_has_a_secret_in_it() {
     let w = World::tasks(1, 1_000);
-    let file = w.source().join("eft.toml");
+    let file = w.source().join("axolet.toml");
     let manifest = fs::read_to_string(&file).unwrap();
     let key = "[model]\nkey = { secret = \"own\", header = \"x-key\", prefix = \"\" }\n";
     let mut manifest = manifest.replace("[model]\n", key);
@@ -1398,8 +1398,8 @@ fn a_search_gets_nothing_that_has_a_secret_in_it() {
 
     let notes = w.notes.lock().unwrap();
     assert_eq!(notes.len(), 4, "{notes:?}");
-    assert!(notes[0].contains("`gone`, which eft.toml names, is not set"));
-    assert!(notes[1].contains("`short`, which eft.toml names, is shorter"));
+    assert!(notes[0].contains("`gone`, which axolet.toml names, is not set"));
+    assert!(notes[1].contains("`short`, which axolet.toml names, is shorter"));
     // Four arguments, the path with the token, and three tasks. The file has
     // the same as one of these.
     assert!(notes[2].contains(": 8 texts or files."), "{notes:?}");

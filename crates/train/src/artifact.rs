@@ -1,4 +1,4 @@
-//! What a training artifact is on disk, and what eft checks of a draft
+//! What a training artifact is on disk, and what axolet checks of a draft
 //! (docs/17).
 //!
 //! An artifact is named by the hash of its [`Manifest`]. That has the hashes
@@ -25,9 +25,10 @@ pub const MAKES: u64 = 16 << 20;
 pub(crate) const BODIES: usize = 2 << 20;
 
 /// What [`MAKES`] is counted for.
-pub(crate) const TOO_LARGE: &str = "it makes too much, with what eft fills in";
+pub(crate) const TOO_LARGE: &str = "it makes too much, with what axolet fills in";
 
-/// The longest path of a file. No system that eft runs on opens a longer one.
+/// The longest path of a file. No system that axolet runs on opens a longer
+/// one.
 const PATH: usize = 4096;
 
 /// Names an artifact: its hash is the artifact's digest.
@@ -46,11 +47,14 @@ pub struct Manifest {
     pub recorded: Option<Span>,
     /// What it was made from.
     pub parents: Vec<Parent>,
-    /// The plugin that made it. `None` for what eft or you did.
+    /// The plugin that made it. `None` for what axolet or you did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maker: Option<Maker>,
-    /// The version of eft that wrote this.
-    pub eft: String,
+    /// The version of axolet that wrote this. On disk it is `eft`, as axolet
+    /// was called: with another name, the same artifact made again would have
+    /// another digest.
+    #[serde(rename = "eft")]
+    pub axolet: String,
 }
 
 /// A file of an artifact.
@@ -74,7 +78,7 @@ pub struct Span {
     /// The hash of these lines of its log, as they are on disk.
     pub lines: Digest,
     /// The files that the first of these events started from, if they are
-    /// known: eft keeps those that the conversation started from.
+    /// known: axolet keeps those that the conversation started from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<Commit>,
 }
@@ -89,7 +93,7 @@ pub struct Parent {
     pub events: Option<(Seq, Seq)>,
 }
 
-/// The plugin that made it, as eft ran it.
+/// The plugin that made it, as axolet ran it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Maker {
     pub plugin: String,
@@ -140,7 +144,7 @@ pub(crate) fn events_in(body: &Value) -> Result<Vec<Event>, String> {
 }
 
 /// The digests of the blobs that `value` refers to. Events of a kind that
-/// this eft does not know can have something else there.
+/// this axolet does not know can have something else there.
 pub(crate) fn blobs_in(value: &Value, all: &mut Vec<Digest>) {
     match value {
         Value::Object(fields) => {
@@ -184,7 +188,8 @@ pub(crate) struct Read {
 }
 
 /// Calls `f` with each blob in `value` and the size that is next to it. An
-/// event of a kind that this eft does not know can have something else there.
+/// event of a kind that this axolet does not know can have something else
+/// there.
 pub(crate) fn sizes_in(
     value: &mut Value,
     f: &mut impl FnMut(Digest, &mut Value) -> Result<(), String>,
@@ -307,7 +312,7 @@ pub(crate) fn checked(
     left: u64,
 ) -> Result<Value, String> {
     if draft.schema != SCHEMA {
-        return Err(format!("this eft knows no schema {}", draft.schema));
+        return Err(format!("this axolet knows no schema {}", draft.schema));
     }
     let mut body: Value =
         serde_json::from_str(&draft.body).map_err(|e| format!("its body: {e}"))?;
@@ -348,7 +353,7 @@ pub(crate) fn checked(
     let mut blobs = Vec::new();
     blobs_in(&body, &mut blobs);
     if draft.kind == Trajectory {
-        // Only eft says what was recorded, or run.
+        // Only axolet says what was recorded, or run.
         let source = body.get("source").and_then(Value::as_str);
         if source == Some("recorded") || by_plugin && source != Some("derived") {
             return Err("its `source` is not for it to say".into());

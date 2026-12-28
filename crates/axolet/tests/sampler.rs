@@ -163,7 +163,7 @@ impl World {
             line_digest(answers.as_bytes()).0
         );
         fs::write(self.answers(), answers).unwrap();
-        fs::write(self.source.join("eft.toml"), manifest).unwrap();
+        fs::write(self.source.join("axolet.toml"), manifest).unwrap();
         fs::write(self.source.join("train.toml"), recipe).unwrap();
         git(&self.source, &["add", "."]);
         git(
@@ -288,7 +288,7 @@ impl World {
         }
     }
 
-    /// As a search reads them now, or as eft itself.
+    /// As a search reads them now, or as axolet itself.
     fn access(&self, host: bool) -> Access {
         let placed = |(c, window): &(String, Window)| train::Placed {
             id: ConversationId(c.clone()),
@@ -593,7 +593,7 @@ fn only_a_case_whose_check_can_be_trusted_is_listed_and_it_is_tried_once() {
     assert_eq!(replays.find(TRAIN, Task).unwrap().len(), 2);
 }
 
-/// The one secret that there is, if `eft.toml` names it.
+/// The one secret that there is, if `axolet.toml` names it.
 struct Own;
 
 impl Secrets for Own {
@@ -859,7 +859,7 @@ fn a_sampler_gets_nothing_that_has_a_secret_in_it() {
 fn a_case_with_a_secret_of_the_owner_is_left_out() {
     let mut w = World::new();
     w.sampler(None);
-    let manifest = w.source.join("eft.toml");
+    let manifest = w.source.join("axolet.toml");
     let docs = "[mcp.docs]\nurl = \"https://a.example/mcp\"\nkey = \"docs\"\n";
     let text = fs::read_to_string(&manifest).unwrap() + docs;
     fs::write(&manifest, text).unwrap();

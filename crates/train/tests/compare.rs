@@ -125,7 +125,7 @@ fn opened() -> tempfile::TempDir {
 /// it was an outage, the grade and the tokens.
 struct Made<'a> {
     does: &'a dyn Fn(Paired) -> (RunEnd, bool, Option<bool>, u64),
-    /// How many it carries out before eft is stopped.
+    /// How many it carries out before axolet is stopped.
     most: usize,
     /// Whether the agent had begun in the one that was stopped.
     began: bool,
@@ -271,7 +271,7 @@ fn a_candidate_that_fixes_enough_is_accepted_and_all_of_it_is_on_record() {
     assert_eq!(record(dir.path()), lines);
 }
 
-/// Whatever line was the last one when eft was stopped.
+/// Whatever line was the last one when axolet was stopped.
 #[test]
 fn a_comparison_that_was_stopped_goes_on_and_repeats_no_run_that_began() {
     let (whole, mut r) = (opened(), recipe());
@@ -370,7 +370,7 @@ fn a_comparison_that_does_not_go_on_is_a_query_without_an_answer() {
     assert_eq!(lines[3..], ["query Stopped", "closed Queries"]);
 }
 
-/// eft was stopped after the gate had rejected it, and before the ledger had
+/// axolet was stopped after the gate had rejected it, and before the ledger had
 /// that. Without its answer the next submit would pay for all of it again.
 #[test]
 fn a_rejection_that_nobody_heard_is_the_answer() {

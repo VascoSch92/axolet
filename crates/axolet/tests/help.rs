@@ -36,14 +36,14 @@ fn the_help_of_each_command() {
     ];
     let mut all = Vec::new();
     for args in commands {
-        let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+        let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
             .args(args)
             .arg("--help")
             .env_remove("COLUMNS")
             .env_remove("CLICOLOR_FORCE")
             .output()
             .unwrap();
-        let line = ["eft"]
+        let line = ["axolet"]
             .iter()
             .chain(args.iter())
             .copied()
@@ -74,7 +74,7 @@ fn the_help_of_each_command() {
     insta::assert_snapshot!(all.join("\n\n"));
 }
 
-/// With colours, as in a terminal: those of eft's screen, also in the text
+/// With colours, as in a terminal: those of axolet's screen, also in the text
 /// after the options, with 24 bits where the terminal has them.
 #[test]
 fn the_help_has_colours() {
@@ -83,7 +83,7 @@ fn the_help_has_colours() {
         ("", "38;5;168", "38;5;175"),
     ] {
         let help = |args: &[&str]| {
-            let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+            let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
                 .args(args)
                 .env("CLICOLOR_FORCE", "1")
                 .env("COLORTERM", colorterm)
@@ -97,14 +97,14 @@ fn the_help_has_colours() {
         let shown = help(&["--help"]);
         for text in [
             // The first letter of its name.
-            heading("e"),
+            heading("a"),
             heading("Commands:"),
             heading("Examples:"),
             heading("Exit codes:"),
             literal("bump"),
-            literal("eft run 'Why does the build fail?'"),
+            literal("axolet run 'Why does the build fail?'"),
             format!("  {}  usage error", literal("2")),
-            format!("`{}`", literal("eft help <command>")),
+            format!("`{}`", literal("axolet help <command>")),
         ] {
             assert!(shown.contains(&text), "{text:?} is not in {shown:?}");
         }

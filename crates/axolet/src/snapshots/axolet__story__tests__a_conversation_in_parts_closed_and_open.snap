@@ -1,5 +1,5 @@
 ---
-source: crates/eft/src/story.rs
+source: crates/axolet/src/story.rs
 expression: "shown.join(\"\\n\")"
 ---
  Workspace  /w/app                                                              ┊

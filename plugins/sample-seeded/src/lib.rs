@@ -3,7 +3,7 @@
 //! example is the replay of a recorded trajectory or a fresh run of an
 //! admitted case.
 //!
-//! eft does not ship it: it is the baseline for `sample-failures`.
+//! axolet does not ship it: it is the baseline for `sample-failures`.
 
 wit_bindgen::generate!({ path: "../../wit", world: "harness:api/sampler" });
 

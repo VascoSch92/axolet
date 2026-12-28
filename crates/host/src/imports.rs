@@ -31,7 +31,7 @@ pub struct Ctx {
     /// What answers a tool's questions to the model and runs its sub-agents,
     /// for `invoke`.
     pub(crate) side_model: Option<Arc<dyn SideModel>>,
-    /// What a tool may read of `eft.toml`.
+    /// What a tool may read of `axolet.toml`.
     pub(crate) settings: ToolSettings,
     /// What answers the imports of a training plugin.
     pub(crate) training: Option<Arc<dyn Training>>,

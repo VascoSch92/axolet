@@ -1,4 +1,4 @@
-//! `eft init`: create the source, `~/.eft/source/`, and the store.
+//! `axolet init`: create the source, `~/.axolet/source/`, and the store.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,20 +20,20 @@ const SECRET: &str = "openai";
 #[derive(Args)]
 #[command(after_help = concat!(
     "Examples:\n",
-    "  eft init\n",
-    "  eft init --model llama3.2 --url http://localhost:11434/v1/chat/completions",
+    "  axolet init\n",
+    "  axolet init --model llama3.2 --url http://localhost:11434/v1/chat/completions",
 ))]
 pub struct InitArgs {
     /// The model's name at the provider.
     #[arg(long, value_name = "NAME", default_value = MODEL)]
     model: String,
     /// The full chat-completions URL of an OpenAI-compatible server, which
-    /// needs --model too. Without it, eft uses OpenAI's Responses API.
+    /// needs --model too. Without it, axolet uses OpenAI's Responses API.
     /// `http` only to this machine, which needs no key.
     #[arg(long, value_name = "URL", value_parser = parse_url, requires = "model")]
     url: Option<Url>,
-    /// Where conversations are logged [default: ~/.eft/store]. Secrets stay
-    /// in ~/.eft/secrets.toml.
+    /// Where conversations are logged [default: ~/.axolet/store]. Secrets stay
+    /// in ~/.axolet/secrets.toml.
     #[arg(long, value_name = "DIR")]
     store: Option<PathBuf>,
 }
@@ -69,7 +69,7 @@ pub fn run(args: InitArgs) -> ExitCode {
     match init(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(m) => {
-            eprintln!("eft: {m}");
+            eprintln!("axolet: {m}");
             ExitCode::FAILURE
         }
     }
@@ -77,8 +77,8 @@ pub fn run(args: InitArgs) -> ExitCode {
 
 fn init(args: &InitArgs) -> Result<(), String> {
     let plugins = PLUGINS.ok_or(
-        "this eft was built without its plugins, or before a change to them was built: \
-         run plugins/build.sh, then build eft again",
+        "this axolet was built without its plugins, or before a change to them was built: \
+         run plugins/build.sh, then build axolet again",
     )?;
     let source = harness::default_source().ok_or("HOME is not set")?;
     let dir = source.parent().unwrap();
@@ -89,7 +89,7 @@ fn init(args: &InitArgs) -> Result<(), String> {
         ));
     }
 
-    // The secrets will live in ~/.eft too, so only you may read it.
+    // The secrets will live in ~/.axolet too, so only you may read it.
     let mut mkdir = fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut mkdir, 0o700);
@@ -117,7 +117,7 @@ fn init(args: &InitArgs) -> Result<(), String> {
         })?;
 
     eprintln!(
-        "Made {}, the agent: eft.toml and {} plugins, at commit {}.",
+        "Made {}, the agent: axolet.toml and {} plugins, at commit {}.",
         source.display(),
         plugins.len(),
         &commit[..commit.len().min(12)]
@@ -125,13 +125,13 @@ fn init(args: &InitArgs) -> Result<(), String> {
     eprintln!("Made {}, where conversations are logged.", made.display());
     eprintln!("\nNext:");
     if !args.url.as_ref().is_some_and(|u| u.local) {
-        eprintln!("  eft secret set {SECRET}    # your API key");
+        eprintln!("  axolet secret set {SECRET}    # your API key");
     }
-    eprintln!("  eft run");
+    eprintln!("  axolet run");
     Ok(())
 }
 
-/// Writes the source into `dir` and commits it: `eft.toml`, the crate of
+/// Writes the source into `dir` and commits it: `axolet.toml`, the crate of
 /// each plugin, and what a crate is built with. Returns the commit.
 fn make(dir: &Path, manifest: &str, plugins: &[Plugin]) -> Result<String, String> {
     let write = |path: PathBuf, bytes: &[u8]| {
@@ -139,7 +139,7 @@ fn make(dir: &Path, manifest: &str, plugins: &[Plugin]) -> Result<String, String
             .and_then(|()| fs::write(&path, bytes))
             .map_err(|e| format!("{}: {e}", path.display()))
     };
-    write(dir.join("eft.toml"), manifest.as_bytes())?;
+    write(dir.join("axolet.toml"), manifest.as_bytes())?;
     for (name, krate, _) in plugins {
         for (file, bytes) in *krate {
             write(dir.join("plugins").join(name).join(file), bytes)?;
@@ -157,18 +157,24 @@ fn make(dir: &Path, manifest: &str, plugins: &[Plugin]) -> Result<String, String
     git(dir, &["init", "-q", "--template=", "-b", "main"])?;
     let config = [
         "-c",
-        "user.name=eft",
+        "user.name=axolet",
         "-c",
-        "user.email=eft@localhost",
+        "user.email=axolet@localhost",
         "-c",
         "commit.gpgSign=false",
         "-c",
         "core.hooksPath=/dev/null",
     ];
-    let files = [".gitignore", "eft.toml", "plugins", "wit", TOOLCHAIN_FILE];
+    let files = [
+        ".gitignore",
+        "axolet.toml",
+        "plugins",
+        "wit",
+        TOOLCHAIN_FILE,
+    ];
     let add = [&["add", "-f"][..], &files].concat();
     git(dir, &[&config[..], &add].concat())?;
-    let commit = ["commit", "-q", "-m", "eft init"];
+    let commit = ["commit", "-q", "-m", "axolet init"];
     git(dir, &[&config[..], &commit].concat())?;
     let out = git(dir, &["rev-parse", "HEAD"])?;
     Ok(out.trim().to_string())
@@ -196,7 +202,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// `eft.toml`, with `store` if it is not the default.
+/// `axolet.toml`, with `store` if it is not the default.
 fn manifest(args: &InitArgs, store: Option<&Path>) -> String {
     let quote = |s: &str| toml::Value::String(s.into()).to_string();
     let store = match store {
@@ -225,8 +231,8 @@ fn manifest(args: &InitArgs, store: Option<&Path>) -> String {
         ),
     };
     format!(
-        r#"# The agent, made by `eft init`. eft reads this file and the plugins from
-# the last commit, so commit each change with git before eft uses it:
+        r#"# The agent, made by `axolet init`. axolet reads this file and the plugins from
+# the last commit, so commit each change with git before axolet uses it:
 #   git commit -am "Say what changed"
 
 {store}[plugins]                          # each name is the crate plugins/<name>/, or a built plugins/<name>.wasm
@@ -234,7 +240,7 @@ messages = "context-basic"         # what the model sees: the chat, from the log
 context = ["context-agents-md"]    # adds the workspace's AGENTS.md to the system prompt
 policies = ["policy-base"]         # allows reads in the workspace, asks you about the rest
 tools = ["tool-fs", "tool-shell", "tool-fetch"]  # read and write files, run commands, read web pages
-                                   # `eft mcp add` adds an MCP server
+                                   # `axolet mcp add` adds an MCP server
 {models:<34} # {speaks}
 
 [model]

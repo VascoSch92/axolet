@@ -1,6 +1,6 @@
 [package]
 name = "versions"
-description = "The agent's source: its commits, and the eft.toml and plugins of each."
+description = "The agent's source: its commits, and the axolet.toml and plugins of each."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

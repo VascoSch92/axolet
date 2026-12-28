@@ -1,4 +1,4 @@
-//! How `--help` looks: in the colours of eft's screen, also in what is
+//! How `--help` looks: in the colours of axolet's screen, also in what is
 //! written after the options. Where there is no terminal, or `NO_COLOR` is
 //! set, it is plain text.
 
@@ -41,11 +41,11 @@ pub fn styles() -> Styles {
         .invalid(look(tui::Style::Ask))
 }
 
-/// `eft`, with its name as on its screen, and colours in what comes after
+/// `axolet`, with its name as on its screen, and colours in what comes after
 /// the options of each command.
 pub fn colored(command: Command) -> Command {
     let mut about = String::new();
-    for (style, letter) in gradient("eft") {
+    for (style, letter) in gradient("axolet") {
         let style = look(style).bold();
         about.push_str(&format!("{style}{letter}{style:#}"));
     }

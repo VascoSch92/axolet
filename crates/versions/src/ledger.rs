@@ -22,7 +22,7 @@ use types::{Body, By, CandId, CandState, CandStateChange, Commit, ConversationId
 
 use crate::Error;
 
-/// How long a write waits for another eft that writes the ledger.
+/// How long a write waits for another axolet that writes the ledger.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// How long a candidate waits for your review: a week.
@@ -147,7 +147,7 @@ impl Ledger {
         Ok(all)
     }
 
-    /// Takes the ledger: until what it returns is dropped, no other eft
+    /// Takes the ledger: until what it returns is dropped, no other axolet
     /// writes it.
     pub(crate) fn hold(&self) -> Result<Held<'_>, Error> {
         let start = Instant::now();
@@ -163,7 +163,7 @@ impl Ledger {
                     sleep(Duration::from_millis(20));
                 }
                 Err(event_log::Error::Leased) => {
-                    return Err(Error::Ledger("another eft is writing it".into()));
+                    return Err(Error::Ledger("another axolet is writing it".into()));
                 }
                 Err(e) => return Err(failed(e)),
             }
@@ -222,13 +222,13 @@ impl Held<'_> {
 
     /// The state of the candidate `id`, whose last line must be `last`:
     /// the one that the caller left it at. With another, the candidate
-    /// was stopped, or another eft took it up, and the caller's run of it
+    /// was stopped, or another axolet took it up, and the caller's run of it
     /// is over.
     pub(crate) fn state(&self, id: &CandId, last: Option<Seq>) -> Result<Option<CandState>, Error> {
         let found = self.last(id)?;
         if found.as_ref().map(|e| e.seq) != last {
             let why = format!(
-                "candidate `{}` is not where this eft left it: it was stopped, or \
+                "candidate `{}` is not where this axolet left it: it was stopped, or \
                  submitted again",
                 id.0
             );

@@ -1,4 +1,4 @@
-//! The `eft` command-line interface.
+//! The `axolet` command-line interface.
 
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
@@ -65,18 +65,18 @@ mod view;
 /// A plugin-based agent harness.
 #[derive(Parser)]
 #[command(
-    name = "eft",
+    name = "axolet",
     version,
     args_conflicts_with_subcommands = true,
     styles = help::styles(),
     max_term_width = help::WIDTH,
     after_help = "\
 Examples:
-  eft
-  eft run 'Why does the build fail?'
-  eft log show conv_01JE7Q --inline-blobs
+  axolet
+  axolet run 'Why does the build fail?'
+  axolet log show conv_01JE7Q --inline-blobs
 
-With no command, `eft` opens its screen: your conversations, the data they
+With no command, `axolet` opens its screen: your conversations, the data they
 give, the versions of the agent and its plugins. The last row there says what
 the keys do.
 
@@ -84,26 +84,26 @@ Exit codes:
   0  ok
   1  error
   2  usage error
-  3  stopped by you: Ctrl-C left `eft run`
-  4  `eft log verify` found the log broken
+  3  stopped by you: Ctrl-C left `axolet run`
+  4  `axolet log verify` found the log broken
 
-For help with a specific command, see: `eft help <command>`."
+For help with a specific command, see: `axolet help <command>`."
 )]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    /// With no command: the store to show [default: ~/.eft/store].
+    /// With no command: the store to show [default: ~/.axolet/store].
     #[arg(long, value_name = "DIR")]
     store: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Take what this eft ships into the agent's source.
+    /// Take what this axolet ships into the agent's source.
     Bump(cand_cli::BumpArgs),
     /// Make, check and remove candidates: changes to the agent.
     Cand(cand_cli::CandArgs),
-    /// Make the agent's source, ~/.eft/source, and the store.
+    /// Make the agent's source, ~/.axolet/source, and the store.
     Init(init::InitArgs),
     /// List the conversations.
     List(list_cli::ListArgs),
@@ -149,7 +149,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// `eft` with no command: its screen, or its help where there is no
+/// `axolet` with no command: its screen, or its help where there is no
 /// terminal to show it on.
 fn alone(store: Option<PathBuf>) -> ExitCode {
     #[cfg(unix)]

@@ -1,6 +1,6 @@
 //! The names you gave conversations, in a file of the store. Not in their
 //! logs: a name says nothing of what happened, and one can be given while
-//! another eft writes to the log.
+//! another axolet writes to the log.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -21,7 +21,7 @@ pub fn read(store: &Path) -> io::Result<Names> {
 }
 
 /// Names the conversation `id`, and returns the name as it is kept: on one
-/// line. The file is read again first: another eft may have changed it.
+/// line. The file is read again first: another axolet may have changed it.
 pub fn set(store: &Path, id: &str, name: &str) -> io::Result<String> {
     let mut all = read(store)?;
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");

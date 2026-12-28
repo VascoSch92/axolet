@@ -1,10 +1,10 @@
 ---
-source: crates/eft/src/control_cli.rs
+source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
                                                                                           ┊
                                                                                           ┊
-  eft                                                                                     ┊
+  axolet                                                                                  ┊
                                                                                      [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
@@ -13,12 +13,12 @@ expression: "all.join(\"\\n\")"
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
  ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
  │ 2 versions                               ││ 3 plugins                                │ ┊
- │ eft 0.1.0 · yours aaaaaaaa               ││ 2 active                                 │ ┊
+ │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
  │ 1 fork · not all committed               ││ 1 missing                                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
- │ ❯ What should eft do?                                                                │ ┊
+ │ ❯ What should axolet do?                                                             │ ┊
  ╰ /w/app ──────────────────────────────────────────────────────────────────────────────╯ ┊
                                                                                           ┊
    Pinned                        Needs you                     Recent                     ┊
@@ -31,7 +31,7 @@ expression: "all.join(\"\\n\")"
 
                                                                                           ┊
                                                                                           ┊
-  eft                                                                                     ┊
+  axolet                                                                                  ┊
                                                                                      [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
@@ -40,12 +40,12 @@ expression: "all.join(\"\\n\")"
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
  ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
  │ 2 versions                               ││ 3 plugins                                │ ┊
- │ eft 0.1.0 · yours aaaaaaaa               ││ 2 active                                 │ ┊
+ │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
  │ 1 fork · not all committed               ││ 1 missing                                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
- │ ❯ What should eft do?                                                                │ ┊
+ │ ❯ What should axolet do?                                                             │ ┊
  ╰ /w/app ──────────────────────────────────────────────────────────────────────────────╯ ┊
                                                                                           ┊
    Pinned                        Needs you                     Recent                     ┊
@@ -58,7 +58,7 @@ expression: "all.join(\"\\n\")"
 
                                                                                           ┊
                                                                                           ┊
-  eft                                                                                     ┊
+  axolet                                                                                  ┊
                                                                                      [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
@@ -67,12 +67,12 @@ expression: "all.join(\"\\n\")"
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
  ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
  │ 2 versions                               ││ 3 plugins                                │ ┊
- │ eft 0.1.0 · yours aaaaaaaa               ││ 2 active                                 │ ┊
+ │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
  │ 1 fork · not all committed               ││ 1 missing                                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
- │ ❯ What should eft do?                                                                │ ┊
+ │ ❯ What should axolet do?                                                             │ ┊
  ╰ /w/app ──────────────────────────────────────────────────────────────────────────────╯ ┊
                                                                                           ┊
    Pinned                        Needs you                     Recent                     ┊
@@ -83,7 +83,7 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
             ←→↑↓ choose   enter open   p pin   R rename   n new chat   q leave            ┊
 
- eft › Archive                                                                            ┊
+ axolet › Archive                                                                         ┊
 ╭ 4 conversations ───────────────╮╭ Date parser q ───────────────────────────────────────╮┊
 │  Sort the photos               ││ Workspace  /w/app                                    │┊
 │  2026-12-04 10:15 · 9 calls ·… ││                                                      │┊

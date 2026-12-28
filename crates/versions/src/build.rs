@@ -4,8 +4,8 @@
 //! `plugins/<name>/`. It is built into a component against the commit's
 //! `wit/`, by the compiler that the commit's `rust-toolchain.toml` pins.
 //! Those three decide what is built, so the component is kept under their
-//! hashes, and a crate is built once. A crate that eft ships is not built
-//! at all while the three are as eft ships them: eft has its component.
+//! hashes, and a crate is built once. A crate that axolet ships is not built
+//! at all while the three are as axolet ships them: axolet has its component.
 //!
 //! Building runs `cargo`, twice. First it fetches the crates that the
 //! crate's `Cargo.lock` names. Then it builds, and that runs the crate's
@@ -52,7 +52,8 @@ const TOOLCHAIN: &str = "rust-toolchain.toml";
 const TARGET: &str = "wasm32-unknown-unknown";
 
 /// Changes when the way a crate is built does, so that nothing built
-/// another way is taken for what this way builds.
+/// another way is taken for what this way builds. It says `eft`, as axolet was
+/// called: with another name every plugin that was built would be built again.
 const RECIPE: &str = "eft build 2";
 
 /// The start of the name of a directory that a crate is built in.
@@ -74,7 +75,7 @@ const STOPPED: Duration = Duration::from_secs(24 * 60 * 60);
 /// The files of a directory: the path of each in it, and its bytes.
 pub type Files<'a> = &'a [(&'a str, &'a [u8])];
 
-/// A crate that is built already, as eft ships its default plugins.
+/// A crate that is built already, as axolet ships its default plugins.
 pub struct Shipped<'a> {
     /// What it was built with: `rust-toolchain.toml` and `wit/`.
     pub toolchain: &'a [u8],
@@ -86,8 +87,8 @@ pub struct Shipped<'a> {
 }
 
 /// The component that `module` is wrapped as: what `cargo` built of a
-/// plugin's crate. `plugins/build.sh` wraps eft's own plugins with it, so
-/// that eft ships what a build here gives.
+/// plugin's crate. `plugins/build.sh` wraps axolet's own plugins with it, so
+/// that axolet ships what a build here gives.
 pub fn component(module: &[u8]) -> Result<Vec<u8>, String> {
     wit_component::ComponentEncoder::default()
         .validate(true)
@@ -235,7 +236,7 @@ fn named(path: &str) -> String {
     path.strip_prefix("plugins/").unwrap_or(path).into()
 }
 
-/// Whether the files of a commit are those that eft ships, no more and no
+/// Whether the files of a commit are those that axolet ships, no more and no
 /// fewer.
 fn same(files: &[(String, Vec<u8>)], shipped: Files<'_>) -> bool {
     let has = |(path, bytes): &(&str, &[u8])| files.iter().any(|(p, b)| p == path && b == bytes);
@@ -290,7 +291,7 @@ impl Drop for Removed {
 }
 
 /// Keeps `component` as `file` in `kept`. It is written whole or not at
-/// all: another eft may be reading it, and the machine may stop.
+/// all: another axolet may be reading it, and the machine may stop.
 fn keep(kept: &Path, file: &Path, component: &[u8]) -> Result<(), String> {
     let keep = |e: std::io::Error| format!("{}: {e}", kept.display());
     fs::create_dir_all(kept).map_err(keep)?;
@@ -339,7 +340,7 @@ fn write(file: &Path, bytes: &[u8]) -> Result<(), String> {
 fn sysroot(root: &Path) -> Result<PathBuf, String> {
     let out = Command::new("rustc")
         .args(["--print", "sysroot"])
-        // The commit decides the compiler, not a cargo that runs eft.
+        // The commit decides the compiler, not a cargo that runs axolet.
         .env_remove("RUSTUP_TOOLCHAIN")
         .current_dir(root)
         .stdin(Stdio::null())
@@ -356,7 +357,7 @@ fn sysroot(root: &Path) -> Result<PathBuf, String> {
 /// module.
 fn cargo(root: &Path, krate: &Path, bounds: &Bounds) -> Result<Vec<u8>, String> {
     gateway::confine::check().map_err(|why| {
-        format!("{why}. A plugin that is as eft ships it is not built, and still works")
+        format!("{why}. A plugin that is as axolet ships it is not built, and still works")
     })?;
     let sysroot = sysroot(root)?;
     let bin = sysroot.join("bin");

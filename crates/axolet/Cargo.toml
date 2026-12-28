@@ -1,5 +1,5 @@
 [package]
-name = "eft"
+name = "axolet"
 description = "The CLI: the commands, the chat and the screens."
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [[bin]]
-name = "eft"
+name = "axolet"
 path = "src/main.rs"
 
 [dependencies]

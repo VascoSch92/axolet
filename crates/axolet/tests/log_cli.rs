@@ -1,4 +1,4 @@
-//! `eft log show`, `verify` and `tail`, run as the real binary on logs
+//! `axolet log show`, `verify` and `tail`, run as the real binary on logs
 //! written by the real `JsonlStore` in a temp dir.
 
 use std::fs;
@@ -133,14 +133,14 @@ fn segment(root: &Path) -> PathBuf {
         .join("log/00000000000000000001.jsonl")
 }
 
-fn eft(root: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_eft"));
+fn axolet(root: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
     cmd.args(args).arg("--store").arg(root);
     cmd
 }
 
 fn run(root: &Path, args: &[&str]) -> Output {
-    eft(root, args).output().unwrap()
+    axolet(root, args).output().unwrap()
 }
 
 fn stdout(out: &Output) -> Vec<String> {
@@ -206,7 +206,7 @@ fn show_warns_about_a_kind_it_does_not_know() {
     let err = String::from_utf8(out.stderr).unwrap();
     assert_eq!(
         err,
-        "eft: `inptu.user` is not a kind this version of eft knows\n"
+        "axolet: `inptu.user` is not a kind this version of axolet knows\n"
     );
 }
 
@@ -421,7 +421,7 @@ fn a_conversation_that_does_not_exist_is_an_error() {
 #[test]
 fn tail_prints_the_log_then_follows_it() {
     let (dir, store, fence) = build();
-    let mut child = eft(dir.path(), &["log", "tail", CONV])
+    let mut child = axolet(dir.path(), &["log", "tail", CONV])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -471,7 +471,7 @@ fn tail_waits_for_the_head_file_to_name_a_line() {
     let line = event.to_string();
     fs::write(&path, format!("{text}{line}\n")).unwrap();
 
-    let mut child = eft(dir.path(), &["log", "tail", CONV])
+    let mut child = axolet(dir.path(), &["log", "tail", CONV])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -511,12 +511,12 @@ fn help_and_version() {
     let out = run(dir.path(), &["--version"]);
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().trim(),
-        format!("eft {}", env!("CARGO_PKG_VERSION"))
+        format!("axolet {}", env!("CARGO_PKG_VERSION"))
     );
     let out = run(dir.path(), &["--help"]);
     let help = String::from_utf8(out.stdout).unwrap();
     assert!(
-        help.contains("4  `eft log verify` found the log broken"),
+        help.contains("4  `axolet log verify` found the log broken"),
         "{help}"
     );
     assert_eq!(run(dir.path(), &["log", "show"]).status.code(), Some(2));
@@ -525,7 +525,7 @@ fn help_and_version() {
 #[test]
 fn the_commands_that_use_no_store_flag_refuse_it() {
     for args in [["run", "--store", "x"], ["secret", "--store", "x"]] {
-        let out = Command::new(env!("CARGO_BIN_EXE_eft"))
+        let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
             .args(args)
             .output()
             .unwrap();
@@ -617,7 +617,7 @@ fn verify_names_the_event_whose_blob_was_changed_or_is_missing() {
     assert_eq!(verdict["problem"], "blob_changed");
     assert_eq!(verdict["blob"], line_digest(b"hello world").0);
 
-    // Also in a field that only a newer eft knows.
+    // Also in a field that only a newer axolet knows.
     fs::write(path(b"hello world"), "hello world").unwrap();
     fs::write(path(&output), output).unwrap();
     let gone = line_digest(b"gone").0;
@@ -662,7 +662,7 @@ fn verify_exits_4_on_a_broken_log_even_when_stdout_is_closed() {
     fs::write(&path, text.replacen("fs.read", "fs.wipe", 1)).unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let status = eft(dir.path(), &["log", "verify", CONV])
+    let status = axolet(dir.path(), &["log", "verify", CONV])
         .stdout(writer)
         .status()
         .unwrap();
@@ -743,7 +743,7 @@ fn show_prints_the_lines_before_a_bad_last_line() {
 #[test]
 fn tail_stops_when_its_reader_goes_away_while_the_log_is_idle() {
     let (dir, _store, _) = build();
-    let mut child = eft(dir.path(), &["log", "tail", CONV])
+    let mut child = axolet(dir.path(), &["log", "tail", CONV])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();

@@ -3,7 +3,7 @@
 //! task, so a long one costs nothing until then.
 //!
 //! A skill is a directory with a `SKILL.md`, which begins with its `name`
-//! and `description` between two lines `---`. eft reads the skills once in a
+//! and `description` between two lines `---`. axolet reads the skills once in a
 //! conversation and logs them, so a new one counts in the next conversation.
 //! To load those of another directory, change `DIRS`.
 
@@ -24,7 +24,7 @@ const DIRS: [&str; 2] = [".agents/skills", "~/.agents/skills"];
 /// also at most a quarter of the budget.
 const MAX_BYTES: usize = 16 << 10;
 
-/// The most bytes read of one file. eft logs no more of it.
+/// The most bytes read of one file. axolet logs no more of it.
 const HEAD_BYTES: u32 = 8 << 10;
 
 /// Events read at a time.
@@ -95,7 +95,7 @@ fn section(files: &[Value], most: usize, text: impl Fn(&str) -> String) -> Strin
                     (&mut list, entry)
                 }
                 Err(why) => {
-                    let entry = format!("\n[eft did not load the skill {path}: {why}]");
+                    let entry = format!("\n[axolet did not load the skill {path}: {why}]");
                     (&mut notes, entry)
                 }
             };
@@ -107,7 +107,7 @@ fn section(files: &[Value], most: usize, text: impl Fn(&str) -> String) -> Strin
         }
     }
     if left_out > 0 {
-        notes += &format!("\n[eft left out {left_out} more: the list is too long]");
+        notes += &format!("\n[axolet left out {left_out} more: the list is too long]");
     }
     if list.is_empty() {
         return notes.trim_start().into();
@@ -157,11 +157,11 @@ mod tests {
         let said = section(&files, 1000, str::to_string);
         let list = "\n- a: work (.agents/skills/a/SKILL.md)\
                     \n- b: other (/home/me/.agents/skills/b/SKILL.md)\
-                    \n[eft did not load the skill .agents/skills/c/SKILL.md: no]";
+                    \n[axolet did not load the skill .agents/skills/c/SKILL.md: no]";
         assert_eq!(said, format!("{INTRO}{list}"));
         let said = section(&files, 60, str::to_string);
         assert!(
-            said.ends_with("\n[eft left out 1 more: the list is too long]"),
+            said.ends_with("\n[axolet left out 1 more: the list is too long]"),
             "{said}"
         );
         assert_eq!(section(&[], 1000, str::to_string), "");

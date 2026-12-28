@@ -1,4 +1,4 @@
-//! `eft train`: the agent trains itself, with the plugins that the source's
+//! `axolet train`: the agent trains itself, with the plugins that the source's
 //! `train.toml` names.
 
 use std::process::ExitCode;
@@ -17,7 +17,7 @@ pub struct TrainArgs {
     /// Train one step, and end.
     #[arg(long, required = true)]
     once: bool,
-    /// Build what the agent wrote without a sandbox, where eft has none
+    /// Build what the agent wrote without a sandbox, where axolet has none
     /// for a build. It has one on macOS and Linux, and does nothing there.
     #[arg(long)]
     unconfined: bool,
@@ -42,7 +42,7 @@ fn train(args: TrainArgs) -> Result<(), String> {
         Trained::Waits { has, needs } if has >= needs => println!(
             "Nothing is trained yet: the gate has the conversations it needs, and not their \
              cases. They have to be made, or made again after a change, and one conversation at \
-             least has to give one. The next `eft train` goes on. On a terminal it says more."
+             least has to give one. The next `axolet train` goes on. On a terminal it says more."
         ),
         Trained::Waits { has, needs } => println!(
             "Nothing is trained yet: the gate has {has} of the {needs} conversations it needs. \
@@ -66,7 +66,7 @@ fn train(args: TrainArgs) -> Result<(), String> {
                 match t.tag {
                     Some(tag) => {
                         landed(&versions, &ledger, &t.id.0, &tag)?;
-                        println!("`eft rollback {tag}^` goes back to the version before it.");
+                        println!("`axolet rollback {tag}^` goes back to the version before it.");
                     }
                     None => {
                         let state = match t.state {

@@ -1,8 +1,8 @@
 ---
-source: crates/eft/src/control_cli/tests.rs
+source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
-               eft › Settings                                                                       ┊
+               axolet › Settings                                                                    ┊
                                                                                                     ┊
               ╭──────────────────────────────────────────────────────────────────────╮              ┊
               │▌ Model             small-model                                       │              ┊
@@ -14,8 +14,11 @@ expression: "all.join(\"\\n\")"
               ╰──────────────────────────────────────────────────────────────────────╯              ┊
                                                                                                     ┊
                             ↑↓ choose   enter open   esc back   q leave                             ┊
-0 #d65480+1|e
-0 #e288a4+1|f
+0 #d65480+1|a
+0 #db698e+1|x
+0 #e07e9d+1|o
+0 #e790ab+1|l
+0 #f0a1ba+1|e
 0 #fab2c8+1|t
 0 dim| › 
 0 1|Settings
@@ -51,7 +54,7 @@ expression: "all.join(\"\\n\")"
 11 1|q
 11 dim| leave
 
-     eft › Settings                                                             ┊
+     axolet › Settings                                                          ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  Model             small-model · its key is not set                  │    ┊
@@ -64,7 +67,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                   ↑↓ choose   enter open   esc back   q leave                   ┊
 
-     eft › Settings › Model                                                     ┊
+     axolet › Settings › Model                                                  ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │▌ Model             small-model                                       │    ┊
@@ -77,7 +80,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                  ↑↓ choose   enter change   esc back   q leave                  ┊
 
-     eft › Settings › Limits                                                    ┊
+     axolet › Settings › Limits                                                 ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │▌ Calls per turn    50                                                │    ┊
@@ -90,7 +93,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                  ↑↓ choose   enter change   esc back   q leave                  ┊
 
-     eft › Settings › Model                                                     ┊
+     axolet › Settings › Model                                                  ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  Model             small-model                                       │    ┊
@@ -103,14 +106,14 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                             enter save   esc cancel                             ┊
 
- eft › Settings › Model                           ┊
+ axolet › Settings › Model                        ┊
 ╭────────────────────────────────────────────────╮┊
 │  Longest reply     16,000 tokens               │┊
 │▌ Context           64,000 tokens               │┊
 ╰────────────────────────────────────────────────╯┊
   ↑↓ choose   enter change   esc back   q leave   ┊
 
-     eft › Settings › Permissions                                               ┊
+     axolet › Settings › Permissions                                            ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │▌ Permissions       ‹ edits › · files in the workspace without asking │    ┊
@@ -123,7 +126,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                       ←→ choose   enter save   esc cancel                       ┊
 
-     eft › Settings › Skills                                                    ┊
+     axolet › Settings › Skills                                                 ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │▌ Skills            ‹ on › · 2 found                                  │    ┊
@@ -136,7 +139,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                       ←→ choose   enter save   esc cancel                       ┊
 
-     eft › Settings › Skills                                                    ┊
+     axolet › Settings › Skills                                                 ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  skill-4           Use it for the task 4                             │    ┊
@@ -149,7 +152,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                   ↑↓ choose   enter read   esc back   q leave                   ┊
 
-     eft › Settings                                                             ┊
+     axolet › Settings                                                          ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  Model             small-model · its key is not set                  │    ┊
@@ -162,7 +165,7 @@ expression: "all.join(\"\\n\")"
                                                                                 ┊
                   ↑↓ choose   enter open   esc back   q leave                   ┊
 
-     eft › Settings › Skills › skill-1                                          ┊
+     axolet › Settings › Skills › skill-1                                       ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  ~/.agents/skills/skill-1/SKILL.md                                   │    ┊
@@ -183,7 +186,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                          ↑↓ scroll   esc back   q leave                         ┊
 
-     eft › Settings › Skills › skill-2                                          ┊
+     axolet › Settings › Skills › skill-2                                       ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  ~/.agents/skills/skill-2/SKILL.md                                   │    ┊
@@ -204,7 +207,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                          ↑↓ scroll   esc back   q leave                         ┊
 
-     eft › Settings › Skills › skill-3                                          ┊
+     axolet › Settings › Skills › skill-3                                       ┊
                                                                                 ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │    1. Read a.txt.                                                    │    ┊
@@ -215,7 +218,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                          ↑↓ scroll   esc back   q leave                         ┊
 
-     eft › Settings › Secrets                                                   ┊
+     axolet › Settings › Secrets                                                ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │▌ openai            •••••••• · the model's key · the key of docs      │    ┊
     │  New secret                                                          │    ┊
@@ -226,7 +229,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                    Delete it for good?   y delete   esc keep                    ┊
 
-     eft › Settings › Secrets                                                   ┊
+     axolet › Settings › Secrets                                                ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  openai            •••••••• · the model's key · the key of docs      │    ┊
     │▌ New secret        github                                            │    ┊
@@ -237,7 +240,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                           enter its value   esc cancel                          ┊
 
-     eft › Settings › Secrets                                                   ┊
+     axolet › Settings › Secrets                                                ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  openai            •••••••• · the model's key · the key of docs      │    ┊
     │▌ github            •••••••                                           │    ┊
@@ -248,7 +251,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                             enter save   esc cancel                             ┊
 
-     eft › Settings › MCP servers                                               ┊
+     axolet › Settings › MCP servers                                            ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  docs              https://a.example/mcp · with a key                │    ┊
     │▌ Its URL           https://b.example/mcp                             │    ┊
@@ -259,7 +262,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                            enter its key   esc cancel                           ┊
 
-     eft › Settings › MCP servers                                               ┊
+     axolet › Settings › MCP servers                                            ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  docs              https://a.example/mcp · with a key                │    ┊
     │▌ Its key           •••••••                                           │    ┊
@@ -270,7 +273,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
           enter save, or leave it empty if it needs none   esc cancel           ┊
 
-     eft › Settings › Secrets                                                   ┊
+     axolet › Settings › Secrets                                                ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  github            •••••••• · To open pull requests                  │    ┊
     │▌ openai            •••••••• · the model's key · For work · the key … │    ┊
@@ -281,7 +284,7 @@ expression: "all.join(\"\\n\")"
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
      ↑↓ choose   enter change   e describe   D delete   esc back   q leave      ┊
 
-     eft › Settings › Secrets                                                   ┊
+     axolet › Settings › Secrets                                                ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
     │  github            •••••••• · To open pull requests                  │    ┊
     │▌ openai            For work!                                         │    ┊
