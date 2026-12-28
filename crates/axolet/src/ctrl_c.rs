@@ -133,6 +133,10 @@ fn leave() -> ! {
     if !hint.is_empty() {
         raw_say(&hint);
     }
+    // SAFETY: a second Ctrl-C ends the process at once, as an engine that
+    // hangs takes its time.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+    gateway::remove_all();
     // SAFETY: ends the process; nothing runs after it.
     unsafe { libc::_exit(STOPPED) }
 }

@@ -257,13 +257,18 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
 
 /// Fails if the key of the model of `harness` is not among `secrets`.
 fn keyed(harness: &Harness, secrets: &FileSecrets) -> Result<(), String> {
-    match &harness.model().key {
-        Some(key) if secrets.resolve(&key.secret).is_none() => {
-            let name = &key.secret;
-            Err(format!(
-                "the model's key, the secret `{name}`, is not set; run `axolet secret set {name}`"
-            ))
-        }
+    has_key(
+        harness.model().key.as_ref().map(|key| &*key.secret),
+        secrets,
+    )
+}
+
+/// The same of a model whose key is the secret `name`.
+pub fn has_key(name: Option<&str>, secrets: &FileSecrets) -> Result<(), String> {
+    match name {
+        Some(name) if secrets.resolve(name).is_none() => Err(format!(
+            "the model's key, the secret `{name}`, is not set; run `axolet secret set {name}`"
+        )),
         _ => Ok(()),
     }
 }

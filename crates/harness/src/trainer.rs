@@ -506,16 +506,28 @@ impl Asks {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
         let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
-        let model = versions.manifest(&main)?.model;
-        let (host, kept) = loader(source, &versions)?;
-        let (_, bytes) = versions.plugin(&main, &model.adapter, &kept, &shipped::built())?;
+        let most = recipe.budget.map_or(0, |budget| budget.model_calls);
+        Asks::of(source, &versions, &main, secrets, most)
+    }
+
+    /// The model of the version `commit`, `most` times.
+    pub(crate) fn of(
+        source: &Path,
+        versions: &Versions,
+        commit: &Commit,
+        secrets: Box<dyn Secrets>,
+        most: u32,
+    ) -> Result<Asks, Error> {
+        let model = versions.manifest(commit)?.model;
+        let (host, kept) = loader(source, versions)?;
+        let (_, bytes) = versions.plugin(commit, &model.adapter, &kept, &shipped::built())?;
         let adapter = host.model_adapter(&bytes);
         let adapter = adapter.map_err(|e| Error::Plugin(model.adapter.clone(), e))?;
         Ok(Asks {
             gateway: Gateway::new(Box::new(UnconfinedBackend), secrets)?,
             model,
             adapter,
-            most: recipe.budget.map_or(0, |budget| budget.model_calls),
+            most,
             calls: AtomicU32::new(0),
         })
     }
@@ -556,6 +568,20 @@ impl Asks {
             }
         };
         there().map_err(Error::Unanswered)
+    }
+
+    /// The server that the model is asked at, as `https://api.example.com`. A
+    /// name and a password in the URL are left out.
+    pub(crate) fn server(&self) -> Result<String, String> {
+        let request = Request {
+            messages: "[]".into(),
+            max_tokens: 1,
+        };
+        let url = self.request(&request)?.url;
+        let url = &url[..server(&url)];
+        let (scheme, host) = url.split_once("://").unwrap_or(("https", url));
+        let host = host.rsplit('@').next().unwrap_or_default();
+        Ok(format!("{scheme}://{host}"))
     }
 
     /// The request to the model that the adapter makes of `request`.

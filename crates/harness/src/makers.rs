@@ -10,7 +10,9 @@
 //! writes all that one call made or nothing of it. Nothing here admits a
 //! case or decides on a candidate, whatever a verifier says of itself.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -61,8 +63,13 @@ struct Loaded {
     build: Digest,
     /// What the recipe tells it.
     settings: Map<String, Value>,
+    /// Whether it asks for them at all.
+    reads_settings: bool,
     plugin: Kind,
 }
+
+/// What a generator imports that reads its settings.
+const SETTINGS: &[u8] = b"harness:api/generator-settings";
 
 enum Kind {
     Transformer(Transformer),
@@ -106,6 +113,25 @@ impl Makers {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
         let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
+        let (transformers, generators) = match &recipe.plugins {
+            Some(all) => (&all.transformers[..], &all.generators[..]),
+            None => (&[][..], &[][..]),
+        };
+        let all = [transformers, generators];
+        Makers::named(source, asks, contents, all, &recipe.settings)
+    }
+
+    /// The transformers and the generators with these names, with what
+    /// `settings` tells each.
+    pub(crate) fn named(
+        source: &Path,
+        asks: Arc<Asks>,
+        contents: Arc<Contents>,
+        [transformers, generators]: [&[String]; 2],
+        settings: &BTreeMap<String, Map<String, Value>>,
+    ) -> Result<Makers, Error> {
+        let versions = Versions::open(source)?;
+        let main = versions.resolve("refs/heads/main")?;
         let manifest = versions.manifest(&main)?;
         let root = store(source, manifest.store)?;
         let (host, kept) = loader(source, &versions)?;
@@ -121,27 +147,48 @@ impl Makers {
                 Ok::<_, Error>(Loaded {
                     name: name.clone(),
                     build,
-                    settings: recipe.settings.get(name).cloned().unwrap_or_default(),
+                    settings: settings.get(name).cloned().unwrap_or_default(),
+                    reads_settings: bytes.windows(SETTINGS.len()).any(|at| at == SETTINGS),
                     plugin: plugin.map_err(|e| bad(name, e))?,
                 })
             };
             names.iter().map(load).collect::<Result<Vec<_>, _>>()
         };
-        let (transformers, generators) = match &recipe.plugins {
-            Some(all) => (
-                load(&all.transformers, true)?,
-                load(&all.generators, false)?,
-            ),
-            None => (vec![], vec![]),
-        };
         Ok(Makers {
             registry: Arc::new(Registry::open(&root)),
-            transformers,
-            generators,
+            transformers: load(transformers, true)?,
+            generators: load(generators, false)?,
             asks,
             root,
             contents,
         })
+    }
+
+    /// The first generator that makes `kind` alone and reads its settings.
+    pub(crate) fn told(&self, kind: ArtifactKind) -> Option<&str> {
+        let mut all = self.generators.iter();
+        let told = all.find(|maker| maker.makes() == [kind] && maker.reads_settings);
+        told.map(|maker| &*maker.name)
+    }
+
+    /// Has it make one of `kind` from `input`, with these settings.
+    pub(crate) fn tell(
+        &mut self,
+        access: &Access,
+        (kind, settings): (ArtifactKind, Value),
+        input: &ArtifactRef,
+        seed: u64,
+    ) -> Result<ArtifactRef, Error> {
+        let name = self.told(kind).unwrap_or_default().to_string();
+        if let (Some(maker), Value::Object(settings)) = (
+            self.generators.iter_mut().find(|m| m.name == name),
+            settings,
+        ) {
+            maker.settings = settings;
+        }
+        let made = self.make(access, &name, slice::from_ref(input), seed)?;
+        let nothing = || Error::Makes(name, "it proposed nothing".into());
+        made.into_iter().next_back().ok_or_else(nothing)
     }
 
     /// The build of each, by its name.

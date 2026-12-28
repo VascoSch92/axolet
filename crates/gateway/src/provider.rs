@@ -7,6 +7,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernel::Capabilities;
@@ -91,7 +92,33 @@ impl From<Stuck> for GatewayError {
 pub(crate) type Reaped = std::result::Result<(), Stuck>;
 /// Stops what runs in the workspace of a name. The flag is whether one of this
 /// round did not answer.
-pub(crate) type Reap = Box<dyn Fn(&str, &mut bool) -> Reaped + Send + Sync>;
+pub(crate) type Reap = Arc<dyn Fn(&str, &mut bool) -> Reaped + Send + Sync>;
+
+/// The workspaces that this axolet has open: the name, the directory and the
+/// lock of each. While it is held no other is opened, and no container is
+/// made.
+type Open = Vec<(String, PathBuf, PathBuf, Reap)>;
+static OPEN: Mutex<Open> = Mutex::new(Vec::new());
+
+pub(crate) fn open() -> MutexGuard<'static, Open> {
+    OPEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Stops what runs in the workspaces of this axolet and removes them, as well
+/// as it can. It opens no other after that, and starts nothing: whoever calls
+/// this ends the process next.
+pub fn remove_all() {
+    let open = open();
+    for (name, dir, lock, reap) in &*open {
+        // The files go in any case. The lock stays for the next axolet if a
+        // container does.
+        match reap(name, &mut false) {
+            Ok(()) => drop(remove(dir, lock)),
+            Err(_) => drop(clear(dir)),
+        }
+    }
+    std::mem::forget(open);
+}
 
 /// Takes the lock of all workspaces in `root`. While it is held, nobody takes
 /// a lock that is not locked yet for one whose axolet is gone.
@@ -185,7 +212,7 @@ impl Dir {
         let _turn = all(&root)?;
         // One that can't be removed keeps its lock, for the next to open. It
         // is in nobody's way.
-        reclaim(&root, &reap).map_err(|e| at(&root, e))?;
+        reclaim(&root, &*reap).map_err(|e| at(&root, e))?;
 
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
@@ -212,6 +239,11 @@ impl Dir {
             reap,
             _held: held,
         };
+        // Until its files are there, so that none is written after all are
+        // removed.
+        let mut open = open();
+        let reap = dir.reap.clone();
+        open.push((dir.name.clone(), path.clone(), dir.lock.clone(), reap));
         fs::create_dir(&path).map_err(|e| at(&path, e))?;
         for file in spec.files {
             write(&path, file, opened)?
@@ -240,6 +272,7 @@ impl Drop for Dir {
         if self.lock.exists() {
             let _ = self.remove();
         }
+        open().retain(|(name, ..)| *name != self.name);
     }
 }
 

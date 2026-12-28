@@ -22,7 +22,7 @@ pub const MAKES: u64 = 16 << 20;
 /// The most that the bodies of one call may have, in bytes, as the plugin
 /// gives them: room for a page of events, which has up to 1 MiB. Once
 /// parsed, small objects take some hundred times that.
-pub(crate) const BODIES: usize = 2 << 20;
+pub const BODIES: usize = 2 << 20;
 
 /// What [`MAKES`] is counted for.
 pub(crate) const TOO_LARGE: &str = "it makes too much, with what axolet fills in";

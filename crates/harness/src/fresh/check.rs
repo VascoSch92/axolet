@@ -14,13 +14,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gateway::{CUT, Command, File, WorkspaceSpec, left_in};
-use host::{Artifact, CommandReport, TaskVerifier};
+use host::{Artifact, CommandReport, GradingCommand, TaskVerifier};
 use kernel::{Exclusion, Grade};
 use serde::Deserialize;
 use train::Access;
 use types::{ArtifactKind, ArtifactRef, ConversationId, Digest, GateCase, RunEnd};
 
-use super::{Agent, ExecutionPlan, Input, Run, Runs, TaskBody, fits, no_secrets_in};
+use super::{Agent, ExecutionPlan, Input, Limits, Run, Runs, TaskBody, fits, no_secrets_in};
 use crate::Error;
 use crate::harness::new_id;
 use crate::snapshot::{git, output};
@@ -86,6 +86,31 @@ pub struct Admission {
     /// The wrong fixes that the check was tried on.
     pub wrong: Vec<String>,
     pub case: Result<Case, Exclusion>,
+}
+
+/// Where a workspace is opened, and what its commands may take.
+#[derive(Clone, Copy)]
+pub(crate) struct On<'a> {
+    pub(crate) runtime: &'a str,
+    pub(crate) limits: Limits,
+}
+
+impl<'a> On<'a> {
+    fn of(plan: &'a ExecutionPlan) -> On<'a> {
+        On {
+            runtime: &plan.runtime,
+            limits: plan.limits,
+        }
+    }
+
+    pub(crate) fn spec(self) -> WorkspaceSpec<'a> {
+        WorkspaceSpec {
+            files: &[],
+            under: &[],
+            runtime: self.runtime,
+            memory_mb: self.limits.memory_mb.get(),
+        }
+    }
 }
 
 impl Case {
@@ -221,7 +246,8 @@ impl Runs {
                 if self.planned(environment, version, &plan.runtime)? != *plan {
                     return Err(super::other_plan());
                 }
-                let fixed = |patch: &[u8]| self.patched(&case, patch);
+                let fixed =
+                    |patch: &[u8]| self.patched(On::of(&case.plan), &case.environment.files, patch);
                 let grade = |files: &[File]| self.grade(&case, Some(files));
                 try_check(&environment.files, known, &wrong, repeats, &fixed, &grade)
             }
@@ -324,17 +350,35 @@ impl Runs {
             let n = commands.len();
             return Err(none(format!("it has {n} commands, not 1 to {COMMANDS}")));
         }
-        let spec = WorkspaceSpec {
-            files: &case.tests,
+        let reports = self.reports(On::of(&case.plan), &case.tests, files, commands)?;
+        let grade = grader.grade(&check, &reports);
+        let grade = grade.map_err(|crash| none(crash.to_string()))?;
+        let grade = grade.map_err(none)?;
+        Ok(Grade {
+            passed: grade.passed,
+            checks: grade.checks,
+        })
+    }
+
+    /// What `commands` do one after the other in a new workspace with `files`,
+    /// and with those of `tests` over them. Without `files` each never ends.
+    pub(crate) fn reports(
+        &self,
+        on: On,
+        tests: &[File],
+        files: Option<&[File]>,
+        commands: Vec<GradingCommand>,
+    ) -> Result<Vec<CommandReport>, Exclusion> {
+        let none = Exclusion::NoGrade;
+        let workspace = self.provider.open(&WorkspaceSpec {
+            files: tests,
             under: files.unwrap_or_default(),
-            runtime: &case.plan.runtime,
-            memory_mb: case.plan.limits.memory_mb.get(),
-        };
-        let workspace = self.provider.open(&spec);
+            ..on.spec()
+        });
         let workspace = workspace.map_err(|e| Exclusion::NotSetUp(e.to_string()))?;
         // One time for all of them, as a run has it. It goes on only while
         // a program runs: an engine that is slow is nobody's failed task.
-        let mut left = Duration::from_secs(case.plan.limits.seconds.get().into());
+        let mut left = Duration::from_secs(on.limits.seconds.get().into());
         let most = (GRADED / (2 * commands.len())).min(OUTPUT);
         let mut reports = Vec::new();
         for command in commands {
@@ -375,39 +419,19 @@ impl Runs {
             });
             left = left.saturating_sub(took.get());
         }
-        let grade = grader.grade(&check, &reports);
-        let grade = grade.map_err(|crash| none(crash.to_string()))?;
-        let grade = grade.map_err(none)?;
-        Ok(Grade {
-            passed: grade.passed,
-            checks: grade.checks,
-        })
+        Ok(reports)
     }
 
-    /// The initial files with a patch applied to them, by git.
-    fn patched(&self, case: &Case, patch: &[u8]) -> Patched {
-        let spec = WorkspaceSpec {
-            files: &case.environment.files,
-            under: &[],
-            runtime: &case.plan.runtime,
-            memory_mb: case.plan.limits.memory_mb.get(),
-        };
+    /// `files` with a patch applied to them, by git.
+    pub(crate) fn patched(&self, on: On, files: &[File], patch: &[u8]) -> Patched {
         let none = Exclusion::NoGrade;
-        let workspace = self.provider.open(&spec);
+        let workspace = self.provider.open(&WorkspaceSpec { files, ..on.spec() });
         let workspace = workspace.map_err(|e| Exclusion::NotSetUp(e.to_string()))?;
         let dir = Path::new(workspace.dir());
         let (stdin, mut to) = io::pipe().map_err(|e| none(format!("git: {e}")))?;
-        let mut git = git();
-        // The files are not yours, and git runs programs that the settings
-        // of a repo name. So it looks for none, and reads no settings of
-        // yours either. It refuses a patch that leads out, also by a link.
-        git.env("GIT_DIR", "/dev/null")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_ATTR_NOSYSTEM", "1")
-            .current_dir(dir)
-            .args(["-c", "core.attributesFile=/dev/null", "apply", "-"])
-            .stdin(stdin);
+        // It refuses a patch that leads out, also by a link.
+        let mut git = git_in(dir);
+        git.args(["apply", "-"]).stdin(stdin);
         let patch = patch.to_vec();
         // It ends when git does, which may not read all of it.
         thread::spawn(move || to.write_all(&patch));
@@ -419,6 +443,20 @@ impl Runs {
         let left = left_in(dir).map_err(|e| none(e.to_string()))?;
         left.ok_or_else(|| none(TOO_MUCH.into()))
     }
+}
+
+/// A git in a workspace. The files are not yours, and git runs programs that
+/// the settings of a repo name. So it looks for none, and reads no settings of
+/// yours either.
+pub(crate) fn git_in(dir: &Path) -> std::process::Command {
+    let mut git = git();
+    git.env("GIT_DIR", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .current_dir(dir)
+        .args(["-c", "core.attributesFile=/dev/null"]);
+    git
 }
 
 const TOO_MUCH: &str = "the workspace holds more than 256 MiB or 100,000 files";
@@ -434,14 +472,14 @@ fn cut(mut bytes: Vec<u8>, most: usize) -> Vec<u8> {
 }
 
 /// A patch, by its name in the check.
-type Named<'a> = (String, &'a [u8]);
+pub(crate) type Named<'a> = (String, &'a [u8]);
 
 /// The files that a patch makes, or why it makes none.
-type Patched = Result<Vec<File>, Exclusion>;
+pub(crate) type Patched = Result<Vec<File>, Exclusion>;
 
 /// Whether a check can be trusted: `grade` says what it gives for a result,
 /// and `fixed` makes one from a patch.
-fn try_check(
+pub(crate) fn try_check(
     start: &[File],
     known: Named,
     wrong: &[Named],

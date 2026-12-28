@@ -68,6 +68,8 @@ mod compare;
 mod contents;
 mod conversation;
 #[cfg(unix)]
+pub mod env;
+#[cfg(unix)]
 mod fresh;
 mod harness;
 #[cfg(unix)]
@@ -155,6 +157,9 @@ pub enum Error {
     Left(String),
     /// The ledger can't be read or written, or it refused a step.
     Ledger(String),
+    /// A conversation makes no environment, or one that there is can't be
+    /// run: why, and what to do.
+    Environment(String),
     /// Another axolet is at the gate of training.
     GateBusy,
     /// The gate of training can't read a conversation of the store.
@@ -235,6 +240,7 @@ impl fmt::Display for Error {
                 "a workspace that a run left can't be removed, so remove it yourself: {why}"
             ),
             Error::Ledger(why) => write!(f, "the ledger: {why}"),
+            Error::Environment(why) => f.write_str(why),
             Error::GateBusy => write!(f, "{}", train::Error::Busy),
             Error::GateUnread => write!(f, "{}", train::Error::Unread),
             Error::Gate(e) => write!(f, "{e}"),

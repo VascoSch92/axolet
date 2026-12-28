@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 
 use kernel::Capabilities;
@@ -105,7 +106,7 @@ impl Provider for Fixture {
         }
         let answers = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
         Ok(Box::new(Played {
-            dir: Dir::new(&self.root, spec, Box::new(|_, _| Ok(())))?,
+            dir: Dir::new(&self.root, spec, Arc::new(|_, _| Ok(())))?,
             answers,
         }))
     }

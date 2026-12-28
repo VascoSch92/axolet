@@ -929,6 +929,29 @@ runs_programs! {
     podman => Engine::Podman, "needs Podman";
 }
 
+/// A name is pinned to what it is now, and what has a digest stays as it is.
+#[test]
+#[ignore = "needs Docker"]
+fn an_image_is_pinned_by_its_name() {
+    let runtime = format!("oci:{PYTHON}");
+    Real::new(Engine::Docker).open(&[], 64);
+    assert_eq!(Engine::Docker.pin(PYTHON).unwrap(), runtime);
+    let name = format!("axolet-pin-{}:test", process::id());
+    let docker = |args: &[&str]| {
+        let out = process::Command::new("docker").args(args).output();
+        assert!(out.unwrap().status.success(), "{args:?}");
+    };
+    docker(&["tag", PYTHON, &name]);
+    let pinned = Engine::Docker.pin(&name);
+    // The image has other names, so this removes the name alone.
+    docker(&["rmi", &name]);
+    let (_, digest) = PYTHON.split_once('@').unwrap();
+    assert!(pinned.unwrap().ends_with(digest));
+    for bad in ["", "--help", "python@sha256:12"] {
+        assert!(Engine::Docker.pin(bad).is_err(), "{bad}");
+    }
+}
+
 /// The proxies that you set for Docker may have a password in them.
 #[test]
 #[ignore = "needs Docker"]

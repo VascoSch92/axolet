@@ -67,7 +67,7 @@ pub use container::{Container, Engine};
 #[cfg(unix)]
 pub use fixture::Fixture;
 #[cfg(unix)]
-pub use provider::{File, Provider, Workspace, WorkspaceSpec};
+pub use provider::{File, Provider, Workspace, WorkspaceSpec, remove_all};
 #[cfg(unix)]
 pub use walk::{files_in, left_in, remove};
 
