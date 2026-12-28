@@ -265,6 +265,9 @@ impl Control {
 
     /// A key that only the page of data takes: to go to another column.
     fn data_key(&mut self, key: &Key) -> Option<Then> {
+        if let Some(parts) = self.parts_mut() {
+            return parts.key(key).then_some(Then::Stay);
+        }
         if self.inside() {
             return None;
         }
@@ -334,15 +337,20 @@ impl Control {
                 Key::End => story.ends(true),
                 _ => {}
             },
-            Some((.., Open::Lines(_, top))) => match key {
-                Key::Up => *top = top.saturating_sub(1),
-                Key::Down => *top = top.saturating_add(1),
-                Key::PageUp => *top = top.saturating_sub(PAGE),
-                Key::PageDown => *top = top.saturating_add(PAGE),
-                Key::Home => *top = 0,
-                Key::End => *top = usize::MAX,
-                _ => {}
-            },
+            Some((.., open)) => {
+                let Some(top) = open.top() else {
+                    return;
+                };
+                match key {
+                    Key::Up => *top = top.saturating_sub(1),
+                    Key::Down => *top = top.saturating_add(1),
+                    Key::PageUp => *top = top.saturating_sub(PAGE),
+                    Key::PageDown => *top = top.saturating_add(PAGE),
+                    Key::Home => *top = 0,
+                    Key::End => *top = usize::MAX,
+                    _ => {}
+                }
+            }
             None => {}
         }
     }
@@ -427,6 +435,12 @@ impl Control {
                     ("q", "leave"),
                 ],
             },
+            Focus::Inside if self.parts().is_some_and(|p| !p.reading) => &[
+                ("↑↓", "choose"),
+                ("enter", "scroll"),
+                ("esc", "data"),
+                ("q", "leave"),
+            ],
             Focus::Inside if !story => &[("↑↓", "scroll"), ("esc", "list"), ("q", "leave")],
             Focus::Inside if self.page == Page::Data => &[
                 ("↑↓", "part"),

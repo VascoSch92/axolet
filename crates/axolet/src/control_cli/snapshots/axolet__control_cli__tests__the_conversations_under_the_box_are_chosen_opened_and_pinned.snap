@@ -8,7 +8,7 @@ expression: "all.join(\"\\n\")"
                                                                               [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env                                    │ ┊
+ │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
  │                                          ││ 0 RL envs                                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
  ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
@@ -49,7 +49,7 @@ expression: "all.join(\"\\n\")"
 6 border|│
 6 dim|4 this week
 6 border|││
-6 dim|1 env
+6 dim|1 env · 0 ready to run
 6 border|│
 7 border|│
 7 border|││
@@ -115,7 +115,7 @@ expression: "all.join(\"\\n\")"
                                                                               [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env                                    │ ┊
+ │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
  │                                          ││ 0 RL envs                                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
  ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊

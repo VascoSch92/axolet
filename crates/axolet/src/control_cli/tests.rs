@@ -1,8 +1,10 @@
 use ::versions::{FileChange, Installed, Version};
+use harness::env::{Check, Env, Is, RanIn};
 use tui::buffer::snapshot;
 use tui::keys::{Key, Mouse, MouseDid};
-use types::{Commit, ConversationId, ConversationState, Snapshot, Timestamp};
+use types::{Commit, ConversationId, ConversationState, RunEnd, RunEnded, Snapshot, Timestamp};
 
+use super::data::ENVS;
 use super::home::{DOCS, GEAR};
 use super::plugins::OFF;
 use super::versions::changed;
@@ -89,6 +91,7 @@ fn opened() -> Control {
         },
     };
     let seen = Overview {
+        envs: Ok(Vec::new()),
         conversations: vec![
             big,
             talk("conv_full", 3, 'b', &[task, "Now run them"]),
@@ -224,6 +227,117 @@ fn what_one_of_each_page_opens_on() {
     insta::assert_snapshot!(all.join("\n"));
 }
 
+/// An env that was made of the second conversation, with two tests and two
+/// runs, and one that training holds back.
+fn envs() -> Vec<Env> {
+    let test = |command: &str, prints: &str| Check {
+        command: command.into(),
+        prints: prints.into(),
+    };
+    let ended = RunEnded {
+        end: RunEnd::Finished,
+        tokens: 12_345,
+        wall_ms: 65_000,
+    };
+    let run = |day, ended| RanIn {
+        began: at(day),
+        version: commit('b'),
+        ended,
+    };
+    let is = Is {
+        prompt: "Write a parser for dates\n\nUse no \x1b[2J crate.".into(),
+        image: format!(
+            "docker.io/library/python:3.13-slim@sha256:{}",
+            "6".repeat(64)
+        ),
+        seconds: 900,
+        memory_mb: 2048,
+        leave_out: vec!["notes".into()],
+        tests: vec![
+            test("python3 leap.py", "366\n\x1b[2J365\n"),
+            test("python3 empty.py", "none\n"),
+        ],
+        runs: vec![run(5, None), run(4, Some(ended))],
+    };
+    let env = |id: &str, is| Env {
+        id: id.into(),
+        conversation: ConversationId("conv_full".into()),
+        is,
+    };
+    vec![env("env_3f9a1c2e5b70", Some(is)), env("env_held", None)]
+}
+
+/// The one at `k` of them, open.
+fn open_env(k: usize) -> Control {
+    let mut c = control();
+    c.seen.envs = Ok(envs());
+    c.go(Page::Data as usize);
+    c.go_to_column(ENVS);
+    c.chosen[Page::Data as usize] = k;
+    let parts = c.all_parts(c.column(ENVS)[k]);
+    c.open = Some((Page::Data, k, Open::Env(parts)));
+    c.focus = Focus::Inside;
+    c
+}
+
+#[test]
+fn an_env_opens_in_parts_with_a_window_on_the_chosen_one() {
+    let mut c = open_env(0);
+    let mut all = vec![after(&mut c, &[], 100, 26)];
+    for _ in 0..4 {
+        all.push(after(&mut c, &[Key::Down], 100, 26));
+    }
+    // There is no other below, and with less room the window is below.
+    all.push(after(&mut c, &[Key::Down, Key::Up], 44, 16));
+    all.push(after(&mut open_env(1), &[], 100, 12));
+    // The columns, and its card.
+    c = control();
+    c.seen.envs = Ok(envs());
+    all.push(after(&mut c, &[Key::Char('2'), Key::Right], 110, 14));
+    c.go_home();
+    all.push(after(&mut c, &[Key::Up], 100, 14));
+    c.seen.envs = Err("training is at work".into());
+    all.push(after(&mut c, &[Key::Char('2')], 110, 10));
+    insta::assert_snapshot!(all.join("\n"));
+}
+
+#[test]
+fn the_keys_and_the_mouse_go_through_the_parts_of_an_env() {
+    let mut c = open_env(0);
+    let at = |c: &Control| c.parts().map(|p| (p.at, p.reading, p.top));
+    drawn(&mut c, &[Key::Up, Key::Down, Key::Down, Key::Down], 100, 14);
+    assert_eq!(at(&c), Some((3, false, 0)));
+    // Enter gives the keys to the window, which scrolls no further than its end.
+    drawn(&mut c, &[Key::Enter, Key::End], 100, 14);
+    let (_, reading, top) = at(&c).unwrap();
+    assert!(reading && top > 0);
+    // Each back is one step: to the parts, to the columns, and home.
+    c.key(Key::Escape);
+    assert_eq!(at(&c), Some((3, false, top)));
+    c.key(Key::Escape);
+    assert_eq!((at(&c), c.home(), c.column), (None, false, ENVS));
+    c.key(Key::Escape);
+    assert!(c.home());
+
+    let mut c = open_env(0);
+    drawn(&mut c, &[], 100, 14);
+    let (list, inner) = (c.list, c.inner);
+    c.key(press(list.x + 2, list.y + 6));
+    assert_eq!(at(&c), Some((3, false, 0)));
+    drawn(&mut c, &[], 100, 14);
+    // Over the window the wheel scrolls it, and else it goes to another part.
+    c.key(mouse(MouseDid::WheelDown, inner.x, inner.y));
+    assert_eq!(at(&c), Some((3, false, 3)));
+    c.key(mouse(MouseDid::WheelUp, list.x, list.y));
+    assert_eq!(at(&c), Some((2, false, 0)));
+    // What is dragged over in the window is copied.
+    drawn(&mut c, &[Key::Up, Key::Up], 100, 14);
+    c.key(press(inner.x, inner.y));
+    c.key(mouse(MouseDid::Drag, inner.x + 40, inner.y));
+    let copied = c.key(mouse(MouseDid::Release, inner.x + 40, inner.y));
+    assert_eq!(copied, Then::Copy("Write a parser for dates".into()));
+}
+
 #[test]
 fn the_columns_of_data_mark_the_same_conversation() {
     let mut c = control();
@@ -300,7 +414,7 @@ fn a_click_in_a_column_of_data_opens_one() {
     });
     let shown = after(&mut c, &[press(45, env.unwrap() as u16)], 110, 16);
     assert!(c.inside() && c.column == 1);
-    assert!(shown.contains(&"5".repeat(40)), "{shown}");
+    assert!(shown.contains("Data › Env"), "{shown}");
     // Left goes back to the column, and then to the one before.
     c.key(Key::Left);
     assert_eq!((c.column, c.inside()), (1, false));

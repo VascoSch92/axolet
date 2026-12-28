@@ -7,7 +7,7 @@ expression: "all.join(\"\\n\")"
                                                                                              [docs] [⚙]                 ┊
             ▀▄█ ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮                ┊
              ▄▄▄│ 4 conversations                          ││ 3 trajectories                           │                ┊
-            ██▀▀│ 4 this week                              ││ 1 env                                    │                ┊
+            ██▀▀│ 4 this week                              ││ 1 env · 0 ready to run                   │                ┊
             ████│                                          ││ 0 RL envs                                │                ┊
             ██▀▀╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯                ┊
             ▀███╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮                ┊
@@ -53,7 +53,7 @@ expression: "all.join(\"\\n\")"
 5 dim|4 this week
 5 you|│
 5 border|│
-5 dim|1 env
+5 dim|1 env · 0 ready to run
 5 border|│
 6 #fab2c8|████
 6 you|│
@@ -122,7 +122,7 @@ expression: "all.join(\"\\n\")"
  axolet                                                              [docs] [⚙] ┊
 ╭ Archive ─────────────────────────────╮╭ Data ────────────────────────────────╮┊
 │ 4 conversations                      ││ 3 trajectories                       │┊
-│ 4 this week                          ││ 1 env                                │┊
+│ 4 this week                          ││ 1 env · 0 ready to run               │┊
 ╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
 ╭ Versions ────────────────────────────╮╭ Plugins ─────────────────────────────╮┊
 │ 2 versions                           ││ 3 plugins                            │┊
@@ -140,7 +140,7 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────────╯┊
 ╭ Data ────────────────────────────────────╮┊
 │ 3 trajectories                           │┊
-│ 1 env                                    │┊
+│ 1 env · 0 ready to run                   │┊
 │ 0 RL envs                                │┊
 ╰──────────────────────────────────────────╯┊
 ╭ Versions ────────────────────────────────╮┊
@@ -172,7 +172,7 @@ n new chat   ←→↑↓ choose   enter open   s se┊
  axolet                                                                      [docs] [⚙] ┊
 ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮┊
 │ 4 conversations                          ││ 3 trajectories                           │┊
-│ 4 this week                              ││ 1 env                                    │┊
+│ 4 this week                              ││ 1 env · 0 ready to run                   │┊
 │ 1 log can't be read                      ││ 0 RL envs                                │┊
 ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯┊
 ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮┊
