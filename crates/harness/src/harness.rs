@@ -30,7 +30,7 @@ const PLUGIN_LIMITS: host::Limits = host::Limits {
 /// The kernel's own decision on a call, before any policy votes.
 pub(crate) const BASE: Decision = Decision::Allow;
 
-/// How long an ask waits for you, unless `eft.toml` says otherwise.
+/// How long an ask waits for you, unless `axolet.toml` says otherwise.
 pub const ASK_MS: u64 = 5 * 60 * 1000;
 
 /// A failed model call is tried again after about 1, 2, 4, 8 and 16 s: long
@@ -40,12 +40,12 @@ const RETRY: kernel::RetrySettings = kernel::RetrySettings {
     first_ms: 1000,
 };
 
-/// `~/.eft/source`, or `None` if `HOME` is not set.
+/// `~/.axolet/source`, or `None` if `HOME` is not set.
 pub fn default_source() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".eft").join("source"))
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".axolet").join("source"))
 }
 
-/// The log store that `eft.toml` names, or the default one.
+/// The log store that `axolet.toml` names, or the default one.
 pub(crate) fn store(source: &Path, named: Option<PathBuf>) -> Result<PathBuf, Error> {
     match named {
         Some(store) => Ok(source.join(store)),
@@ -54,10 +54,10 @@ pub(crate) fn store(source: &Path, named: Option<PathBuf>) -> Result<PathBuf, Er
     }
 }
 
-/// The plugins that eft ships: what is eft's in a source, and not the
+/// The plugins that axolet ships: what is axolet's in a source, and not the
 /// loop's.
 pub(crate) fn own() -> Result<&'static [shipped::Plugin], Error> {
-    let why = "this eft was built without its plugins, and can't tell them from yours";
+    let why = "this axolet was built without its plugins, and can't tell them from yours";
     shipped::PLUGINS.ok_or_else(|| Error::Source(why.into()))
 }
 
@@ -120,7 +120,7 @@ pub fn submit(
     tell: &mut dyn FnMut(String),
 ) -> Result<String, Error> {
     let versions = Versions::open(source)?;
-    // A candidate may not change any plugin that eft ships, nor what the
+    // A candidate may not change any plugin that axolet ships, nor what the
     // recipe freezes (T1). Without a recipe, a plugin's tier says alone
     // whether a candidate changes it.
     let upstream: Vec<&str> = own()?.iter().map(|plugin| plugin.0).collect();
@@ -265,7 +265,7 @@ pub fn windows(source: &Path) -> Result<Vec<train::Placed>, Error> {
     )?)
 }
 
-/// Takes what this eft ships into the agent at `source`, as one commit on
+/// Takes what this axolet ships into the agent at `source`, as one commit on
 /// `main`: the compiler pin, `wit/` and the default plugins. A plugin of
 /// yours that no longer works with them is bound no more. `None` if the
 /// source has it all.
@@ -276,7 +276,7 @@ pub fn bump(source: &Path) -> Result<Option<Bumped>, Error> {
         .map(|(name, krate, _)| (*name, *krate))
         .collect();
     let upstream = Upstream {
-        by: concat!("eft ", env!("CARGO_PKG_VERSION")),
+        by: concat!("axolet ", env!("CARGO_PKG_VERSION")),
         toolchain: shipped::TOOLCHAIN,
         wit: shipped::WIT,
         plugins: &plugins,
@@ -298,7 +298,7 @@ pub fn delete(root: &Path, id: &ConversationId) -> Result<(), Error> {
     let log = JsonlStore::new(root);
     let registry = train::Registry::open(root);
     // Without a log there may still be what was made from it: a deletion that
-    // was cut short leaves that, and so did one of an older eft.
+    // was cut short leaves that, and so did one of an older axolet.
     let there = log.exists(id)?;
     if !there && !registry.holds(id)? {
         return Err(Error::NotFound(id.clone()));
@@ -413,7 +413,7 @@ impl Harness {
         check(&budget)?;
 
         // A plugin that is a crate is built once, and kept with the log.
-        // One that eft ships is not built.
+        // One that axolet ships is not built.
         let root = store(source, m.store)?;
         let kept = root.join("artifacts");
         let root = logs(root);
@@ -490,12 +490,12 @@ impl Harness {
         )?)
     }
 
-    /// The model its conversations call, as `eft.toml` sets it.
+    /// The model its conversations call, as `axolet.toml` sets it.
     pub fn model(&self) -> &Model {
         &self.shared.config.model
     }
 
-    /// What a new conversation may do without asking you, as `eft.toml` sets
+    /// What a new conversation may do without asking you, as `axolet.toml` sets
     /// it. It is for the caller to say so to the conversation, with
     /// [`Conversation::allow`].
     pub fn allow(&self) -> Allow {
@@ -677,7 +677,7 @@ mod tests {
         assert_eq!(blobs.get(&reply.blob).unwrap(), Content::Missing);
     }
 
-    /// eft may make the first artifact of a store while its conversation is
+    /// axolet may make the first artifact of a store while its conversation is
     /// being deleted: once the files that it started from go, and before its
     /// log does.
     #[test]

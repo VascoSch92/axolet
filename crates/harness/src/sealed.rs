@@ -4,7 +4,7 @@
 //! The cases of a conversation are made once it can be in the next gate
 //! window, and none of the test window are. What came of each is in the gate's
 //! record, so that no conversation is tried twice with the same plugins, also
-//! if eft is stopped. Once enough of them have a case, the window opens with
+//! if axolet is stopped. Once enough of them have a case, the window opens with
 //! the cases that it has, and nothing of it is made or admitted again.
 
 use std::collections::HashMap;

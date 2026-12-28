@@ -181,7 +181,7 @@ proptest! {
     ///
     /// It says this of the model above and not of the kernel's `gate`,
     /// whose bits it takes as they are: no fault of `gate` makes it fail.
-    /// That a search of eft sees no more than the bits is up to what its
+    /// That a search of axolet sees no more than the bits is up to what its
     /// submit tells it.
     #[test]
     fn run_eq_replay((params, (cap, queries), search, rule, steps) in any_run()) {

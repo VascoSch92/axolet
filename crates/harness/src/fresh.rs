@@ -43,7 +43,7 @@ use crate::{Error, Harness, shipped};
 pub use check::{Admission, Case};
 
 /// The version of the schema of a task, of an environment and of a verifier
-/// that this eft reads.
+/// that this axolet reads.
 const SCHEMA: u32 = 1;
 
 /// A task, an environment or a verifier, as it is stored: the digest is that
@@ -82,7 +82,7 @@ impl Input {
         })
     }
 
-    /// The body, if it is of the schema that this eft reads.
+    /// The body, if it is of the schema that this axolet reads.
     fn read<'a, T: Deserialize<'a>>(&'a self, what: &str) -> Result<T, Error> {
         let wrong = |why: String| Error::Refused(format!("the {what} {}: {why}", self.digest.0));
         if self.schema != SCHEMA {
@@ -157,7 +157,7 @@ fn files(
             files
         }
         Files::Unknown => {
-            let why = "it is not known which files this trajectory started from: eft keeps those \
+            let why = "it is not known which files this trajectory started from: axolet keeps those \
                        of the start of a conversation alone";
             return Err(no(why.into()));
         }
@@ -422,7 +422,7 @@ impl Ran {
             let log = JsonlStore::new(&dir);
             let began = match log.read(&id, 1, 2) {
                 Ok(events) => events,
-                // Another eft deletes it.
+                // Another axolet deletes it.
                 Err(event_log::Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(event_log::Error::Io(e)) => return Err(failed(&dir, e)),
                 Err(_) => continue,
@@ -488,7 +488,7 @@ pub(crate) fn sweep(
     }
 }
 
-/// Removes the workspaces that a run left when its eft was stopped, whatever
+/// Removes the workspaces that a run left when its axolet was stopped, whatever
 /// it was of. [`Error::Left`] names those that can't be.
 pub(crate) fn clean(store: &Path) -> Result<(), Error> {
     let of = |name| provider(name, &runs(store.into()), store).clean().err();

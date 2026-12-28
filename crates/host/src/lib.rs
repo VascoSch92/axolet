@@ -784,7 +784,7 @@ pub struct ToolOutput {
 /// keeps the spec it returned when it was loaded.
 pub type Tool = Plugin<(ToolPre<Ctx>, ToolSpec, ToolSettings)>;
 
-/// What tools may read of `eft.toml`: tables as JSON, by name.
+/// What tools may read of `axolet.toml`: tables as JSON, by name.
 pub type ToolSettings = Arc<BTreeMap<String, String>>;
 
 /// What answers a tool's questions to the model, the `side-model` import, and

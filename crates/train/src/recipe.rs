@@ -2,9 +2,9 @@
 //! It is yours alone: the gate refuses a candidate with a commit that
 //! changes it (C4).
 //!
-//! It holds only what eft reads so far. A key that eft does not know is an
-//! error, as in `eft.toml`: a limit that is spelt wrong must not be passed
-//! over in silence.
+//! It holds only what axolet reads so far. A key that axolet does not know is
+//! an error, as in `axolet.toml`: a limit that is spelt wrong must not be
+//! passed over in silence.
 
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
@@ -26,7 +26,7 @@ pub struct Recipe {
     pub params: Params,
     #[serde(default)]
     pub validators: Validators,
-    /// What `eft train` runs. A candidate of yours needs neither this nor
+    /// What `axolet train` runs. A candidate of yours needs neither this nor
     /// the budget.
     pub plugins: Option<Trainers>,
     pub budget: Option<TrainBudget>,
@@ -209,7 +209,7 @@ impl Params {
     }
 }
 
-/// `[validators]`: your checks of a candidate, besides eft's own (C2).
+/// `[validators]`: your checks of a candidate, besides axolet's own (C2).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Validators {
@@ -286,7 +286,7 @@ pub struct Fresh {
     pub runtimes: BTreeMap<String, Vec<String>>,
 }
 
-/// The providers that eft has.
+/// The providers that axolet has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderName {
@@ -415,7 +415,7 @@ impl Recipe {
     /// The recipe that `text` is, the content of a `train.toml`.
     pub fn parse(text: &str) -> Result<Recipe, Error> {
         let wrong = |e: toml::de::Error| Error::Recipe(e.to_string());
-        // What it lacks is said at once: a recipe of an older eft may lack
+        // What it lacks is said at once: a recipe of an older axolet may lack
         // several keys.
         let has: toml::Table = toml::from_str(text).map_err(wrong)?;
         let lacks =

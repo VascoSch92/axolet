@@ -224,7 +224,7 @@ pub enum CandState {
     Rejected,
     /// `main` moved under it. It is rebased and built again.
     Superseded,
-    /// It no longer works with what a new eft ships, and is bound no more.
+    /// It no longer works with what a new axolet ships, and is bound no more.
     Unbound,
     /// The gate window is spent. It waits for the next one.
     Deferred,
@@ -240,7 +240,7 @@ impl CandState {
         matches!(self, Kept | RolledBack | Rejected | Unbound | Cancelled)
     }
 
-    /// Its name, as eft shows it.
+    /// Its name, as axolet shows it.
     pub fn name(self) -> &'static str {
         use CandState::*;
         match self {
@@ -266,7 +266,7 @@ impl CandState {
 }
 
 /// What a plugin is: the WIT world that its component fills (docs/17).
-/// These are the kinds that a slot of `eft.toml` takes.
+/// These are the kinds that a slot of `axolet.toml` takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PluginKind {
@@ -380,7 +380,7 @@ pub struct ContextFile {
     /// How many bytes after `content` are left out.
     #[serde(default)]
     pub left_out: u64,
-    /// Why eft did not read it.
+    /// Why axolet did not read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -494,7 +494,7 @@ pub struct AgentStarted {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentEnded {
     pub conversation: ConversationId,
-    /// `Failed` too if eft crashed while it ran.
+    /// `Failed` too if axolet crashed while it ran.
     pub reason: EndReason,
     pub model_calls: u64,
     pub tokens: Tokens,
@@ -600,7 +600,7 @@ pub struct GateCase {
 /// another, the window is closed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateInputs {
-    /// The hash of `eft.toml` on `main` without `[plugins]`.
+    /// The hash of `axolet.toml` on `main` without `[plugins]`.
     pub settings: Digest,
     /// The build of the plugin that grades.
     pub grader: Digest,
@@ -620,7 +620,7 @@ pub struct GateOpened {
     pub inputs: Option<GateInputs>,
 }
 
-/// Body of `gate.cases`: eft tried to make cases from a conversation that is
+/// Body of `gate.cases`: axolet tried to make cases from a conversation that is
 /// held back, for the gate window. The last one of a conversation holds. It is
 /// for you.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -728,7 +728,7 @@ pub enum Missing {
     Ungraded,
     /// The tokens of the decision were spent.
     Tokens,
-    /// eft was stopped during the run, or did not go on with the comparison.
+    /// axolet was stopped during the run, or did not go on with the comparison.
     Stopped,
     /// Something that the gate window froze changed, or is gone.
     Changed,
@@ -742,7 +742,7 @@ impl Missing {
             Missing::Outage => "the model's provider failed in a run",
             Missing::Ungraded => "a run got no grade",
             Missing::Tokens => "gate.max_tokens was spent",
-            Missing::Stopped => "eft was stopped before it was done",
+            Missing::Stopped => "axolet was stopped before it was done",
             Missing::Changed => "what the gate window froze changed",
         }
     }
@@ -863,7 +863,7 @@ pub enum ArtifactKind {
 }
 
 /// Names one version of a training artifact for good: `digest` is that of
-/// the manifest that eft wrote. It is no permission to read it.
+/// the manifest that axolet wrote. It is no permission to read it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ArtifactRef {
     pub kind: ArtifactKind,
@@ -983,7 +983,7 @@ macro_rules! kinds {
         pub enum Body {
             $($variant($ty),)*
             /// A kind this reader does not know, kept as it was read. Also any
-            /// body to write as given, as `eft log` does with inlined blobs.
+            /// body to write as given, as `axolet log` does with inlined blobs.
             Unknown { kind: String, body: Value },
         }
 

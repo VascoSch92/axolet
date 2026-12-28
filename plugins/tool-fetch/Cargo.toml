@@ -20,5 +20,5 @@ wit-bindgen = "0.64.1"
 opt-level = "s"
 strip = true
 
-# A crate of its own, as `eft init` writes it into the agent's source.
+# A crate of its own, as `axolet init` writes it into the agent's source.
 [workspace]

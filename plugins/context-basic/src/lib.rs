@@ -29,7 +29,7 @@ use harness::api::log_read::{self, Event};
 use serde_json::{Value, json};
 
 /// Short on purpose: each tool's description goes with every request.
-const SYSTEM: &str = "You are eft, a coding agent. \
+const SYSTEM: &str = "You are axolet, a coding agent. \
 Help the user with the code in their workspace. \
 Read files with the file tool, not the shell. \
 Be concise.";
@@ -45,7 +45,7 @@ const OUTPUTS_SHARE: u64 = 4;
 /// About what a message adds to its text.
 const OVERHEAD: u64 = 40;
 
-/// About the size of a line eft writes, such as why a call has no output.
+/// About the size of a line axolet writes, such as why a call has no output.
 const LINE: u64 = 200;
 
 /// The tool a model call is logged under.
@@ -352,7 +352,7 @@ fn output(o: &Blob, share: u64) -> String {
     };
     let cut = o.size - head.len() as u64 - tail.len() as u64;
     format!(
-        "{head}\n[eft cut {cut} of {} bytes here. To see them, ask for less at a time, \
+        "{head}\n[axolet cut {cut} of {} bytes here. To see them, ask for less at a time, \
          such as a range of lines, or write long output to a file and read it in parts.]\n{tail}",
         o.size
     )
@@ -364,7 +364,7 @@ fn gone() -> String {
 
 /// The text that answers a call: how it ended.
 fn answer(c: Option<&Call>, share: u64) -> String {
-    let not_run = "[eft stopped before this call ran. It did not run.]".to_string();
+    let not_run = "[axolet stopped before this call ran. It did not run.]".to_string();
     let Some(c) = c else { return not_run };
     let reason = c.end.as_ref().and_then(|(_, r)| r.clone());
     let text = match c.end.as_ref().map(|(s, _)| s.as_str()) {
@@ -392,9 +392,9 @@ fn answer(c: Option<&Call>, share: u64) -> String {
             (false, true) => {
                 "[The user stopped the turn while this call ran. It may have done part of its work.]"
             }
-            (true, false) => "[eft stopped before this call ran. It did not run.]",
+            (true, false) => "[axolet stopped before this call ran. It did not run.]",
             (true, true) => {
-                "[eft stopped while this call ran. It may have done part or all of its work.]"
+                "[axolet stopped while this call ran. It may have done part or all of its work.]"
             }
         }
         .into(),
@@ -475,7 +475,7 @@ impl Guest for ContextBasic {
             return Err(format!(
                 "what must stay in the context (the system prompt, your messages of this \
                  turn and the last step) is about {} tokens, more than context_tokens = \
-                 {budget_tokens}: raise it in eft.toml, or send a shorter message",
+                 {budget_tokens}: raise it in axolet.toml, or send a shorter message",
                 (total + prompt.len() as u64).div_ceil(4)
             ));
         }

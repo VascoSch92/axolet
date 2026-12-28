@@ -1,0 +1,23 @@
+---
+source: crates/axolet/src/control_cli/tests.rs
+expression: "[list, asks].join(\"\\n\")"
+---
+ axolet › Archive                                                                         ┊
+╭ 4 conversations ───────────────╮╭ Write a parser for dates, with tests for leap yea… ──╮┊
+│  Sort the photos               ┃│ Workspace  /w/app                                    │┊
+│  2026-12-04 10:15 · 9 calls ·… ┃│                                                      │┊
+│                                ┃│ ── Turn 1 · 2026-12-03 10:15 · 0s · 0 tokens ─────── │┊
+│▌ Write a parser for dates, wi… ││ ▸ User  Now run them                                 │┊
+│▌ pinned · 2026-12-03 10:15 · … ││                                                      │┊
+╰────────────────────────────────╯╰──────────────────────────────────────────────────────╯┊
+  ↑↓ choose   enter continue   → read   p pin   R rename   D delete   esc home   q leave  ┊
+
+ axolet › Archive                                                                         ┊
+╭ 4 conversations ───────────────╮╭ Write a parser for dates, with tests for leap yea… ──╮┊
+│  Sort the photos               ┃│ Workspace  /w/app                                    │┊
+│  2026-12-04 10:15 · 9 calls ·… ┃│                                                      │┊
+│                                ┃│ ── Turn 1 · 2026-12-03 10:15 · 0s · 0 tokens ─────── │┊
+│▌ Write a parser for dates, wi… ││ ▸ User  Now run them                                 │┊
+│▌ pinned · 2026-12-03 10:15 · … ││                                                      │┊
+╰────────────────────────────────╯╰──────────────────────────────────────────────────────╯┊
+                        Delete it for good?   y delete   esc keep                         ┊

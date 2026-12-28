@@ -51,7 +51,7 @@ fn the_recipe_is_read_whole_or_not_at_all() {
         assert!(matches!(e, Error::Recipe(_)), "{e}");
         e.to_string()
     };
-    // A key that eft does not read is an error, and so is one spelt wrong:
+    // A key that axolet does not read is an error, and so is one spelt wrong:
     // no limit is passed over in silence.
     for (old, new) in [
         ("cap = 1", "cap = 1\nquorum = 1"),
@@ -119,7 +119,7 @@ fn the_recipe_is_read_whole_or_not_at_all() {
         let e = why("cap = 1", &format!("cap = 1\nevidence = {evidence}"));
         assert!(e.contains(says), "{e}");
     }
-    // An outcome is a check that eft can make.
+    // An outcome is a check that axolet can make.
     let e = why("\"denied_refused\"", "\"tests_pass\"");
     assert!(e.contains("no check is named `tests_pass`"), "{e}");
     assert!(e.contains("denied_not_allowed, denied_refused, allowed_not_refused"));
@@ -805,8 +805,9 @@ fn two_gates_at_once_spend_one_accept() {
     assert_eq!(events.unwrap().iter().filter(|e| query(e)).count(), 1);
 }
 
-/// eft was stopped before the ledger had the rejection. With the replay alone
-/// too the same submit gets it from the record, and another one asks again.
+/// axolet was stopped before the ledger had the rejection. With the replay
+/// alone too the same submit gets it from the record, and another one asks
+/// again.
 #[test]
 fn a_rejection_answers_the_submit_that_it_is_of_and_no_other() {
     let r = recipe(1, 2, 1, &["denied_refused"]);
@@ -819,7 +820,7 @@ fn a_rejection_answers_the_submit_that_it_is_of_and_no_other() {
     assert_eq!(submits(9, &|_, _| Ok(Some(FIX))), Accept);
 }
 
-/// The record of an eft that wrote no line of the ledger in it.
+/// The record of an axolet that wrote no line of the ledger in it.
 #[test]
 fn a_rejection_without_its_line_was_heard() {
     let r = recipe(1, 2, 1, &["denied_refused"]);
@@ -920,7 +921,7 @@ fn a_window_that_is_spent_is_closed_also_if_its_line_is_not_there() {
     let s = store_of(3);
     assert_eq!(s.judge(&r, 1, &|_, _| Some(SAME)), Reject);
     assert_eq!(s.windows(&r, 1), [Gate, Gate, Test]);
-    // As if eft was stopped after the last query and before the line: a
+    // As if axolet was stopped after the last query and before the line: a
     // window that may be asked once was.
     let mut one = r.clone();
     one.gate.queries = 1.try_into().unwrap();

@@ -36,7 +36,7 @@ pub enum CandStep {
     Wait,
     /// A turn begins with it.
     Run,
-    /// It no longer works with what a new eft ships.
+    /// It no longer works with what a new axolet ships.
     Unbind,
     /// You stop it.
     Stop,

@@ -1,6 +1,6 @@
 //! MCP tool: lists and calls the tools of remote MCP servers, those that
-//! `eft.toml` names under `[mcp]`. `eft mcp add` and the settings of `eft`
-//! add one.
+//! `axolet.toml` names under `[mcp]`. `axolet mcp add` and the settings of
+//! `axolet` add one.
 //!
 //! Arguments: `{"server": "…", "action": "list"}`, with a `tool` to see only
 //! that one, or `{"server": "…", "action": "call", "tool": "…",
@@ -32,7 +32,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use url::Url;
 
-/// An MCP server, as `eft.toml` has it.
+/// An MCP server, as `axolet.toml` has it.
 #[derive(Deserialize)]
 struct Server {
     /// Its MCP endpoint.
@@ -54,7 +54,7 @@ struct Key {
 /// By name: what the agent calls each.
 type Servers = BTreeMap<String, Server>;
 
-/// The servers of `eft.toml`.
+/// The servers of `axolet.toml`.
 fn servers() -> Servers {
     let set = settings::get("mcp").unwrap_or_default();
     serde_json::from_str(&set).unwrap_or_default()
@@ -84,7 +84,7 @@ const PAGES: usize = 20;
 const HEADER_MISMATCH: i64 = -32020;
 
 /// The gateway's header on a body that it cut.
-const CUT_HEADER: &str = "eft-cut";
+const CUT_HEADER: &str = "axolet-cut";
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -231,11 +231,11 @@ fn result(r: &HttpResponse) -> Result<Value, Failure> {
     let text = match r.status {
         401 | 403 => format!(
             "the server answered with status {}: it needs a key, or the key it got may not do this. \
-             The user sets the keys of servers in the settings of eft",
+             The user sets the keys of servers in the settings of axolet",
             r.status
         ),
         300..=399 => format!(
-            "the server moved to {}. The user sets the URLs of servers in the settings of eft",
+            "the server moved to {}. The user sets the URLs of servers in the settings of axolet",
             header(r, "location").unwrap_or("another place")
         ),
         _ if !ok => format!("the server answered with status {}", r.status),
@@ -311,7 +311,10 @@ impl<F: FnMut(HttpRequest) -> Result<HttpResponse, String>> Client<'_, F> {
         let mut all: Vec<(String, String)> = [
             ("content-type", "application/json"),
             ("accept", "application/json, text/event-stream"),
-            ("user-agent", concat!("eft-mcp/", env!("CARGO_PKG_VERSION"))),
+            (
+                "user-agent",
+                concat!("axolet-mcp/", env!("CARGO_PKG_VERSION")),
+            ),
         ]
         .map(|(name, value)| (name.into(), value.into()))
         .into();
@@ -437,7 +440,7 @@ impl<F: FnMut(HttpRequest) -> Result<HttpResponse, String>> Client<'_, F> {
 }
 
 fn client_info() -> Value {
-    json!({"name": "eft", "version": env!("CARGO_PKG_VERSION")})
+    json!({"name": "axolet", "version": env!("CARGO_PKG_VERSION")})
 }
 
 /// A JSON-RPC request. Each HTTP request has one, so all have one id.
@@ -559,7 +562,7 @@ impl Guest for ToolMcp {
         let mut server = json!({"type": "string"});
         // An empty list would let nothing match, and some providers refuse it.
         if servers.is_empty() {
-            description.push_str(" none. The user adds one in the settings of eft.");
+            description.push_str(" none. The user adds one in the settings of axolet.");
         } else {
             server["enum"] = servers.keys().cloned().collect();
         }

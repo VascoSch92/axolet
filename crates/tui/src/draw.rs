@@ -125,7 +125,7 @@ pub fn indexed(r: u8, g: u8, b: u8) -> u8 {
     16 + 36 * level(r) + 6 * level(g) + level(b)
 }
 
-/// `text` with a gradient in the pinks of the axolotl of `eft` alone: its
+/// `text` with a gradient in the pinks of the axolotl of `axolet` alone: its
 /// gills, its eyelids, its skin.
 pub fn gradient(text: &str) -> Vec<(Style, String)> {
     const STOPS: [(f32, f32, f32); 3] = [(214., 84., 128.), (226., 136., 164.), (250., 178., 200.)];
@@ -1321,12 +1321,15 @@ mod tests {
 
     #[test]
     fn the_title_goes_from_deep_to_light_pink() {
-        let title = gradient("eft");
+        let title = gradient("axolet");
         assert_eq!(
             title,
             [
-                (Style::Rgb(214, 84, 128), "e".into()),
-                (Style::Rgb(226, 136, 164), "f".into()),
+                (Style::Rgb(214, 84, 128), "a".into()),
+                (Style::Rgb(219, 105, 142), "x".into()),
+                (Style::Rgb(224, 126, 157), "o".into()),
+                (Style::Rgb(231, 144, 171), "l".into()),
+                (Style::Rgb(240, 161, 186), "e".into()),
                 (Style::Rgb(250, 178, 200), "t".into()),
             ]
         );
@@ -1335,7 +1338,7 @@ mod tests {
             .filter_map(|(s, _)| s.rgb())
             .map(|(r, g, b)| indexed(r, g, b))
             .collect();
-        assert_eq!(idx, [168, 175, 218]);
+        assert_eq!(idx, [168, 168, 175, 175, 217, 218]);
         assert_eq!(indexed(138, 138, 138), 245);
     }
 

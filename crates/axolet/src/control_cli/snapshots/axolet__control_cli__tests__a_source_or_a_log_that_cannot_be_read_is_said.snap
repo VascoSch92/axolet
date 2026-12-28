@@ -1,0 +1,33 @@
+---
+source: crates/axolet/src/control_cli/tests.rs
+expression: "all.join(\"\\n\")"
+---
+ axolet › Archive                                           ┊
+╭ 4 conversations ─────────────────────────────────────────╮┊
+│ 1 log can't be read: conv_x: corrupt                     ┃┊
+│                                                          │┊
+│▌ Sort the photos                                         │┊
+│▌ 2026-12-04 10:15 · 9 calls · /w/app                     │┊
+│                                                          │┊
+╰──────────────────────────────────────────────────────────╯┊
+↑↓ choose   enter continue   → read   p pin   R rename   D d┊
+
+ axolet › Versions                                          ┊
+╭ versions ────────────────────────────────────────────────╮┊
+│ The agent's source can't be read: /no/source is not a git│┊
+│ repo                                                     │┊
+│                                                          │┊
+│                                                          │┊
+│                                                          │┊
+╰──────────────────────────────────────────────────────────╯┊
+↑↓ choose   enter scroll   esc home   r read again   q leave┊
+
+ axolet › Plugins                                           ┊
+╭ plugins ─────────────────────────────────────────────────╮┊
+│ The plugins can't be read: /no/source is not a git repo  │┊
+│                                                          │┊
+│                                                          │┊
+│                                                          │┊
+│                                                          │┊
+╰──────────────────────────────────────────────────────────╯┊
+      ←→↑↓ choose   esc home   r read again   q leave       ┊

@@ -2,11 +2,11 @@
 //! verifier of schema 1 (docs/17), as `grade-tests` grades it.
 //!
 //! The tests, the known fix and the wrong ones are in the crate, in
-//! `src/chosen.rs`: a generator has no settings. As eft ships it there are
+//! `src/chosen.rs`: a generator has no settings. As axolet ships it there are
 //! none. Copy its directory to a name of your own, such as
 //! `plugins/my-tests`, choose them there, name that in `generators` of
 //! `train.toml`, and commit both. Leave the `name` in its `Cargo.toml` as it
-//! is, which the lock file has too. `eft bump` would write over a change to
+//! is, which the lock file has too. `axolet bump` would write over a change to
 //! this one.
 //!
 //! What is in the crate is private: no search is shown it. Leave it out of
@@ -15,7 +15,7 @@
 //! be made into a task.
 //!
 //! What it makes is a proposal. Whether the check can be trusted is found
-//! out when eft admits the case.
+//! out when axolet admits the case.
 
 wit_bindgen::generate!({ path: "../../wit", world: "harness:api/generator" });
 
@@ -43,7 +43,7 @@ pub struct Test {
 /// The check of one task.
 pub struct Case {
     /// The prompt of the task, to the letter. It is no digest: another seed
-    /// or another eft gives the same task another one.
+    /// or another axolet gives the same task another one.
     pub prompt: &'static str,
     /// What the tests need of the environment.
     pub needs: &'static [&'static str],

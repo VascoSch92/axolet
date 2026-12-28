@@ -1,5 +1,5 @@
 //! What a skill says of itself: the start of its `SKILL.md`. The settings of
-//! eft read this file too, so that they list what the prompt does.
+//! axolet read this file too, so that they list what the prompt does.
 
 /// The most characters of one description.
 const MAX_DESCRIPTION: usize = 1024;

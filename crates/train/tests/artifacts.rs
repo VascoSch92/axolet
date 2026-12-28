@@ -44,7 +44,7 @@ impl Store {
         self.dir.path()
     }
 
-    /// As another eft opens it, with nothing kept from before.
+    /// As another axolet opens it, with nothing kept from before.
     fn registry(&self) -> Arc<Registry> {
         Arc::new(Registry::open(self.root()))
     }
@@ -237,7 +237,7 @@ fn unknown(kind: ArtifactKind) -> ArtifactRef {
     ArtifactRef { kind, digest }
 }
 
-/// eft keeps the files of the start alone. The agent may have changed them
+/// axolet keeps the files of the start alone. The agent may have changed them
 /// before a later event.
 #[test]
 fn a_later_part_of_a_conversation_does_not_say_that_it_has_the_files_of_the_start() {
@@ -274,7 +274,7 @@ fn an_artifact_is_the_same_after_a_restart_and_says_what_it_was_made_from() {
         json!({"prompt": "fix it", "needs": []}).to_string()
     );
     assert_eq!(task.manifest.maker, Some(maker(1)));
-    assert_eq!(task.manifest.eft, env!("CARGO_PKG_VERSION"));
+    assert_eq!(task.manifest.axolet, env!("CARGO_PKG_VERSION"));
     // The one event that the call read, and not all that it could.
     let parents = |a: &ArtifactRef| r.get(&access, a).unwrap().manifest.parents;
     assert_eq!(parents(&made.task)[0].artifact, made.trajectory);
@@ -702,7 +702,7 @@ fn a_redaction_revokes_all_that_was_made_from_it() {
     let host = s.host(&place);
     let [a, b, c] = ["a", "b", "c"].map(|c| Case::of(&s, &host, c, c));
     let revoked = |made: &Case| {
-        // Another eft, and nothing was told to it.
+        // Another axolet, and nothing was told to it.
         let r = s.registry();
         for artifact in made.all() {
             assert_eq!(
@@ -728,13 +728,13 @@ fn a_redaction_revokes_all_that_was_made_from_it() {
     let again = r.record(&id("a"), 1, 3);
     assert!(matches!(again, Err(ArtifactError::Unavailable)));
 
-    // eft was stopped after the line, and before the blob was deleted.
+    // axolet was stopped after the line, and before the blob was deleted.
     let blob = event_log::line_digest(b"only c");
     let reason = "a key".into();
     s.append("c", 900, Body::Redacted(Redacted { blob, reason }));
     revoked(&c);
 
-    // Their bytes go too, the next time that eft cleans up.
+    // Their bytes go too, the next time that axolet cleans up.
     assert!(!s.kept().is_empty());
     r.revoke(&id("none")).unwrap();
     assert_eq!(s.kept(), Vec::<PathBuf>::new());
@@ -800,7 +800,7 @@ fn a_path_that_no_system_opens_is_refused() {
     assert!(matches!(long, Err(ArtifactError::Refused(_))));
 }
 
-/// What eft fills in counts too: a draft of a few bytes can stand for a lot.
+/// What axolet fills in counts too: a draft of a few bytes can stand for a lot.
 #[test]
 fn a_short_draft_does_not_make_much() {
     let s = Store::new();
@@ -854,7 +854,7 @@ fn a_short_draft_does_not_make_much() {
     assert!(why.contains("2 MiB"), "{why}");
 }
 
-/// An event of a later eft can have anything next to a hash.
+/// An event of a later axolet can have anything next to a hash.
 #[test]
 fn an_event_that_is_not_known_is_kept_as_it_is() {
     let s = Store::new();
@@ -928,7 +928,7 @@ fn a_deletion_revokes_also_if_it_is_cut_short() {
     left.put(&left.hold().unwrap(), b"no line names it")
         .unwrap();
 
-    // eft is stopped before the conversation itself is deleted.
+    // axolet is stopped before the conversation itself is deleted.
     s.registry().revoke(&id("a")).unwrap();
     assert!(s.log().exists(&id("a")).unwrap());
     let r = s.registry();
@@ -995,7 +995,7 @@ fn a_broken_log_does_not_stop_the_deletion_of_another() {
     fs::write(&path, was).unwrap();
     a.all().iter().for_each(|a| r.verify(a).unwrap());
 
-    // An event of a later eft, whose `blob` is no digest.
+    // An event of a later axolet, whose `blob` is no digest.
     let body = json!({ "blob": "later" });
     let kind = "new.kind".to_string();
     s.append("a", 300, Body::Unknown { kind, body });
@@ -1177,7 +1177,7 @@ fn what_is_made_of_something_lost_and_something_revoked_is_revoked() {
     assert!(s.kept().is_empty());
 }
 
-/// A conversation that an older eft deleted left what was made from it.
+/// A conversation that an older axolet deleted left what was made from it.
 #[test]
 fn what_is_still_there_of_a_conversation_is_known() {
     let s = Store::new();
@@ -1220,7 +1220,7 @@ fn what_is_made_during_a_deletion_goes_with_the_next_call() {
     assert!(r.verify(&made).is_err());
 }
 
-/// Each thread is an eft of its own. Half of them delete what they had.
+/// Each thread is an axolet of its own. Half of them delete what they had.
 #[test]
 fn two_that_write_at_once_do_not_harm_each_other() {
     let s = Store::new();
@@ -1576,7 +1576,7 @@ fn a_fresh_run_goes_with_what_its_case_was_made_from() {
     redact(&s, "a", "a secret");
     assert_eq!((there(&of_a), there(&of_b)), (false, true));
     assert!(matches!(ran("r3", &a), Err(ArtifactError::Unavailable)));
-    // The run was deleted first, as eft does it. Its manifest goes too.
+    // The run was deleted first, as axolet does it. Its manifest goes too.
     fs::remove_dir_all(run_store(s.root(), &id("r1"))).unwrap();
     r.revoke(&id("b")).unwrap();
     assert!(!there(&of_b));
@@ -1631,4 +1631,18 @@ fn a_family_of_many_generations_is_read_in_no_time() {
     });
     let ended = ended.recv_timeout(std::time::Duration::from_secs(60));
     ended.expect("it takes no time");
+}
+
+/// An artifact is named by the hash of its manifest. One that was made when
+/// axolet was called eft is read, and made again it has the same name.
+#[test]
+fn a_manifest_from_before_the_name_axolet_is_read_and_written_the_same() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let blob = json!({"blob": digest, "size": 2});
+    let old = format!(
+        r#"{{"v":1,"kind":"task","schema":1,"body":{blob},"files":[],"parents":[],"eft":"0.1.0"}}"#
+    );
+    let read: train::Manifest = serde_json::from_str(&old).unwrap();
+    assert_eq!(read.axolet, "0.1.0");
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
 }

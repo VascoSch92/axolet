@@ -1,4 +1,4 @@
-//! Changing a value of `eft.toml`, as one commit on `main`.
+//! Changing a value of `axolet.toml`, as one commit on `main`.
 
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
 use types::Commit;
@@ -7,9 +7,7 @@ use crate::bump::{Index, take_out};
 use crate::gate::{MAIN, said};
 use crate::{Error, KeyEntry, McpServer, Versions, git};
 
-const FILE: &str = "eft.toml";
-
-/// The plugin that uses the MCP servers of `eft.toml`.
+/// The plugin that uses the MCP servers of `axolet.toml`.
 pub const MCP_TOOL: &str = "tool-mcp";
 
 /// The plugin that tells the agent of your skills.
@@ -27,7 +25,7 @@ pub fn check_server(name: &str, url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What a value of `eft.toml` becomes.
+/// What a value of `axolet.toml` becomes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     Text(String),
@@ -75,7 +73,7 @@ fn parse(text: &str) -> Result<DocumentMut, Error> {
 
 /// `text` with the server `name`, and with [`MCP_TOOL`] among the tools.
 fn with_server(text: &str, name: &str, server: &McpServer) -> Result<String, Error> {
-    let odd = |what: &str| Error::Manifest(format!("{what} is not as eft writes it"));
+    let odd = |what: &str| Error::Manifest(format!("{what} is not as axolet writes it"));
     let mut all = parse(text)?;
     let servers = all.entry("mcp").or_insert_with(|| {
         let mut table = Table::new();
@@ -113,7 +111,7 @@ fn with_server(text: &str, name: &str, server: &McpServer) -> Result<String, Err
 /// Puts the plugin `name` in the list `slot` of `[plugins]`, if it is not
 /// there.
 fn bind(all: &mut DocumentMut, slot: &str, name: &str) -> Result<(), Error> {
-    let odd = |what: &str| Error::Manifest(format!("{what} is not as eft writes it"));
+    let odd = |what: &str| Error::Manifest(format!("{what} is not as axolet writes it"));
     let plugins = all.get_mut("plugins").and_then(Item::as_table_like_mut);
     let names = plugins
         .ok_or_else(|| odd("[plugins]"))?
@@ -158,7 +156,7 @@ fn without_server(text: &str, name: &str) -> Result<String, Error> {
 }
 
 impl Versions {
-    /// Adds the MCP server `name` to `eft.toml`, and [`MCP_TOOL`] to its
+    /// Adds the MCP server `name` to `axolet.toml`, and [`MCP_TOOL`] to its
     /// tools, as [`set`](Self::set) changes a value.
     pub fn add_mcp(&self, name: &str, server: &McpServer) -> Result<Commit, Error> {
         check_server(name, &server.url).map_err(Error::Source)?;
@@ -168,7 +166,7 @@ impl Versions {
         Ok(added.expect("a server more is a change"))
     }
 
-    /// Takes the MCP server `name` out of `eft.toml`, in the same way.
+    /// Takes the MCP server `name` out of `axolet.toml`, in the same way.
     pub fn remove_mcp(&self, name: &str) -> Result<Commit, Error> {
         let message = format!("Remove the MCP server {name}");
         let removed = self.edit(&message, |text| without_server(text, name))?;
@@ -185,26 +183,26 @@ impl Versions {
         self.edit(&message, |text| with_skills(text, on))
     }
 
-    /// Fails if `commit` has no plugin `name`, one that eft ships.
+    /// Fails if `commit` has no plugin `name`, one that axolet ships.
     pub fn has(&self, commit: &Commit, name: &str) -> Result<(), Error> {
         if self.installed(commit)?.iter().any(|p| p.name == name) {
             return Ok(());
         }
-        let why = format!("the source has no plugin `{name}`; `eft bump` brings it");
+        let why = format!("the source has no plugin `{name}`; `axolet bump` brings it");
         Err(Error::Source(why))
     }
 
-    /// Changes the value at `path` of `eft.toml`, as one commit on `main`
+    /// Changes the value at `path` of `axolet.toml`, as one commit on `main`
     /// that says `message`. `None` if it has that value.
     ///
     /// Fails, and changes nothing, if the version that runs is not the
-    /// last of `main`, if `eft.toml` has changes that are not committed,
+    /// last of `main`, if `axolet.toml` has changes that are not committed,
     /// or if it would no longer be read.
     pub fn set(&self, path: &[&str], to: &Setting, message: &str) -> Result<Option<Commit>, Error> {
         self.edit(message, |text| change(text, path, to))
     }
 
-    /// Makes `eft.toml` what `to` makes of it, as `set` says.
+    /// Makes `axolet.toml` what `to` makes of it, as `set` says.
     fn edit(
         &self,
         message: &str,
@@ -213,23 +211,22 @@ impl Versions {
         let mut head = git(&self.git_dir);
         head.args(["symbolic-ref", "-q", "HEAD"]);
         if !said(head, "symbolic-ref").is_ok_and(|head| head == MAIN) {
-            let why = "an earlier version runs; `eft rollback main` runs the latest again";
+            let why = "an earlier version runs; `axolet rollback main` runs the latest again";
             return Err(Error::Source(why.into()));
         }
-        if self.changed(&self.source)?.iter().any(|f| f == FILE) {
+        let base = self.resolve(MAIN)?;
+        let (file, was) = self.manifest_file(&base)?;
+        if self.changed(&self.source)?.iter().any(|f| f == file) {
             let why = "it has changes that are not committed; commit them first";
             return Err(Error::Manifest(why.into()));
         }
-        let base = self.resolve(MAIN)?;
-        let was = String::from_utf8(self.read(&base, FILE)?)
-            .map_err(|e| Error::Manifest(e.to_string()))?;
         let text = to(&was)?;
         if text == was {
             return Ok(None);
         }
         let index = Index::new(self, "set");
         index.read(&base)?;
-        index.add(FILE, text.as_bytes())?;
+        index.add(file, text.as_bytes())?;
         let commit = self.commit(&index.tree()?, &base, message)?;
         self.manifest(&commit)?;
         if !self.land(&commit, &base)? {

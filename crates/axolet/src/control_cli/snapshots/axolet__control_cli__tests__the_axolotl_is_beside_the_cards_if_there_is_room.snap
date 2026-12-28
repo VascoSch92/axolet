@@ -1,0 +1,48 @@
+---
+source: crates/axolet/src/control_cli/tests.rs
+expression: "all.join(\"\\n\")"
+---
+            ▀▄█ ╭ Archive ────
+             ▄▄▄│ 4 conversati
+            ██▀▀│ 4 this week 
+            ████│             
+            ██▀▀╰─────────────
+            ▀███╭ Versions ───
+             ▄▄ │ 2 versions  
+            ▀ ▀ │ axolet 0.1.0
+
+            ▀▄█ ╭ Archive ────
+             ▄▄▄│ 4 conversati
+            ██▀▀│ 4 this week 
+            ████│             
+            ██▀▀╰─────────────
+            ▀███╭ Versions ───
+             ▄▄ │ 2 versions  
+            ▀ ▀ │ axolet 0.1.0
+
+             ▀▄█╭ Archive ────
+             ▄▄▄│ 4 conversati
+            ██▀▀│ 4 this week 
+            ████│             
+            ██▀▀╰─────────────
+            ▀███╭ Versions ───
+              ▄▄│ 2 versions  
+             ▀ ▀│ axolet 0.1.0
+
+▀▄█ ╭ Archive ────────────────
+ ▄▄▄│ 4 conversations         
+██▀▀│ 4 this week             
+████│                         
+██▀▀╰─────────────────────────
+▀███╭ Versions ───────────────
+ ▄▄ │ 2 versions              
+▀ ▀ │ axolet 0.1.0 · yours aaa
+
+
+            ▀▄█ ╭ Archive ────
+             ▄▄▄│ 4 conversati
+            ██▀▀│ 4 this week 
+            ████╰─────────────
+            ██▀▀╭ Versions ───
+            ▀███│ 2 versions  
+             ▄▄ ╰─────────────

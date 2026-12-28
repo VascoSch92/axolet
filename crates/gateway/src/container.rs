@@ -37,7 +37,7 @@ const ASKS: Duration = Duration::from_millis(200);
 const PROCESSES: u32 = 1024;
 
 /// The label of a container, with the name of its workspace.
-const LABEL: &str = "eft.workspace";
+const LABEL: &str = "axolet.workspace";
 
 /// What runs the containers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,8 +150,8 @@ impl Provider for Container {
     /// for another processor, under the same digest.
     fn version(&self) -> Result<String> {
         let engine = self.engine.about()?;
-        let (eft, program) = (env!("CARGO_PKG_VERSION"), self.engine.program());
-        Ok(format!("{eft} ({program} {engine})"))
+        let (axolet, program) = (env!("CARGO_PKG_VERSION"), self.engine.program());
+        Ok(format!("{axolet} ({program} {engine})"))
     }
 
     fn capabilities(&self) -> Capabilities {

@@ -40,7 +40,7 @@ pub(crate) fn compare(
                      what it does. Nothing runs again.",
                     why.words()
                 ),
-                None => "The gate rejected the candidate before eft was stopped. Nothing runs \
+                None => "The gate rejected the candidate before axolet was stopped. Nothing runs \
                          again."
                     .into(),
             });

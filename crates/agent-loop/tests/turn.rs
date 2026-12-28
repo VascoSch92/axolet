@@ -567,7 +567,12 @@ fn every_effect_follows_its_granted_event_and_every_call_ends_once() {
     assert_eq!(messages[5]["tool_call_id"], "call_1_1_3");
     let output = messages[5]["content"].as_str().unwrap();
     assert!(output.contains("hello from the model"), "{output}");
-    assert_eq!(bodies[1].matches("You are eft").count(), 1, "{}", bodies[1]);
+    assert_eq!(
+        bodies[1].matches("You are axolet").count(),
+        1,
+        "{}",
+        bodies[1]
+    );
 }
 
 #[test]

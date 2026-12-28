@@ -1,7 +1,7 @@
 //! The files a conversation starts from, kept so that its task can be done
 //! again from the same place.
 //!
-//! They are a commit in a git repo of eft's own, `snapshots.git` in the
+//! They are a commit in a git repo of axolet's own, `snapshots.git` in the
 //! store, under `refs/snapshots/<conversation>`. A file that was kept
 //! before is not stored again. Nothing is written in the workspace, nor in
 //! its repo.
@@ -58,7 +58,7 @@ fn keep(root: &Path, id: &ConversationId, workspace: &Path) -> Result<(Commit, u
     let deadline = Instant::now() + MAX_TIME;
     // A home directory, for one: it would hold the snapshots themselves.
     if fs::canonicalize(root).is_ok_and(|root| root.starts_with(workspace)) {
-        return Err("the workspace holds eft's own store".into());
+        return Err("the workspace holds axolet's own store".into());
     }
     let repo = root.join("snapshots.git");
     if !repo.join("HEAD").exists() {
@@ -164,7 +164,7 @@ pub(crate) fn list(root: &Path, commit: &Commit) -> Result<Vec<Kept>, Lost> {
             let path = String::from_utf8_lossy(path);
             format!(
                 "the name of `{path}`, which the conversation started from, is not UTF-8, so \
-                     eft can't give its files to a run: use another conversation"
+                     axolet can't give its files to a run: use another conversation"
             )
         })?;
         let odd = || format!("git: `{line}` is no file");
@@ -250,7 +250,7 @@ pub(crate) fn forget(root: &Path, id: &ConversationId) -> Result<(), String> {
         }
     };
     run(&["update-ref", "-d", &format!("refs/snapshots/{}", id.0)])?;
-    // Not what is newer: another eft may be keeping files now, and it names
+    // Not what is newer: another axolet may be keeping files now, and it names
     // them only once they are all there.
     let old = format!("--prune={}.seconds.ago", 2 * MAX_TIME.as_secs());
     run(&["gc", "--quiet", &old])
@@ -286,7 +286,8 @@ fn send(
     left_out: &mut u64,
 ) -> Result<(), Failed> {
     let mut to = BufWriter::new(stdin);
-    // No time in it: the same files are the same commit.
+    // No time in it: the same files are the same commit. So the name stays
+    // `eft`, as axolet was called: whether a case was seen before goes by it.
     write!(
         to,
         "commit refs/snapshots/{}\nmark :1\ncommitter eft <eft@localhost> 0 +0000\ndata 0\n",
@@ -338,7 +339,7 @@ fn open(dir: impl AsFd, name: &[u8], also: OFlags) -> io::Result<fs::File> {
 }
 
 /// How many directories stay open from one file to the next. Each holds a
-/// descriptor, and a tree can be deeper than eft may have of them.
+/// descriptor, and a tree can be deeper than axolet may have of them.
 const HELD: usize = 32;
 
 /// The mode that git has for the file `path` below the open directory `top`,
@@ -859,7 +860,7 @@ mod tests {
         let (_tmp, root, work) = dirs();
         let s = snap(&root, "conv_1", root.parent().unwrap());
         assert_eq!(s.commit, None);
-        assert_eq!(s.error.unwrap(), "the workspace holds eft's own store");
+        assert_eq!(s.error.unwrap(), "the workspace holds axolet's own store");
         // A file with a hole: it takes no room on the disk.
         let big = fs::File::create(work.join("big")).unwrap();
         big.set_len(MAX_BYTES + 1).unwrap();

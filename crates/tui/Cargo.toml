@@ -1,6 +1,6 @@
 [package]
 name = "tui"
-description = "The terminal UI of eft run: an input box under the conversation."
+description = "The terminal UI of axolet run: an input box under the conversation."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

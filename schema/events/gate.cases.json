@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "gate.cases",
-  "description": "eft tried to make cases from a conversation that is held back, for the gate window, in the gate's record. The last one of a conversation holds. It was read up to the event head, and with is the hash of all else that decides what is made and admitted: with another of the two, it is tried again. Each of the cases has the digests of its task, environment and verifier, and the execution plan that it was admitted on. not_set_up has the digests of what no workspace could be set up for: only that is tried again the next time. left_out says why there is no other case, and plugin which one made nothing. No words of a plugin are in it, since they can have some of the conversation.",
+  "description": "axolet tried to make cases from a conversation that is held back, for the gate window, in the gate's record. The last one of a conversation holds. It was read up to the event head, and with is the hash of all else that decides what is made and admitted: with another of the two, it is tried again. Each of the cases has the digests of its task, environment and verifier, and the execution plan that it was admitted on. not_set_up has the digests of what no workspace could be set up for: only that is tried again the next time. left_out says why there is no other case, and plugin which one made nothing. No words of a plugin are in it, since they can have some of the conversation.",
   "$ref": "envelope.json",
   "required": ["kind", "body"],
   "properties": {

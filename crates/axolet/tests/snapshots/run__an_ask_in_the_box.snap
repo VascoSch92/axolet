@@ -1,0 +1,18 @@
+---
+source: crates/axolet/tests/run.rs
+expression: screen
+---
+ [#d65480|a][#db698e|x][#e07e9d|o][#e790ab|l][#f0a1ba|e][#fab2c8|t]                                                                                                                           ┊
+ [d|model: scripted · /help for help]                                                                                                                                                         ┊
+                                                                                                                                                                                              ┊
+ [you|❯ Copy a.txt to b.txt, in capitals.]                                                                                                                                                    ┊
+                                                                                                                                                                                              ┊
+[d| ▸ 2 tool calls]                                                                                                                                                                           ┊
+                                                                                                                                                                                              ┊
+[border|╭][ask| Create b.txt? ][border|─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮]                                    ┊
+[border|│ ][m|+ HELLO]                                                                                                                       [border| │]                                      ┊
+[border|│ ]                                                                                                                              [border| │]                                          ┊
+[border|│ ][b|❯ Yes]                                                                                                                         [border| │]                                      ┊
+[border|│ ]  Yes, and don't ask again for files in this workspace                                                                        [border| │]                                          ┊
+[border|│ ]  No                                                                                                                          [border| │]                                          ┊
+[border|╰][d| [work] ][border|

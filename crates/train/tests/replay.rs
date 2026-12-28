@@ -1,6 +1,6 @@
 //! What `train` reads out of a log, and how it scores a replay, on a log
 //! written by hand and with no policy. Real policies vote again in the
-//! tests of `eft`, on conversations that it ran.
+//! tests of `axolet`, on conversations that it ran.
 
 use std::fs;
 use std::sync::Arc;

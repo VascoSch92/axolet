@@ -363,7 +363,7 @@ pub fn remove(root: &Path) -> io::Result<()> {
                     // A program may have taken the name, also for `dir`.
                     loop {
                         moved += 1;
-                        let to = format!(".eft-{moved}");
+                        let to = format!(".axolet-{moved}");
                         match rustix::fs::renameat(&dir, &inside, &top, to) {
                             Err(Errno::NOTEMPTY | Errno::EXIST) => in_time()?,
                             moved => break moved?,
@@ -552,7 +552,7 @@ mod tests {
         remove(&dir).unwrap();
         // Nor do the names that `remove` itself gives keep it.
         for n in 1..4 {
-            fs::create_dir_all(dir.join(format!(".eft-{n}/a/b"))).unwrap();
+            fs::create_dir_all(dir.join(format!(".axolet-{n}/a/b"))).unwrap();
         }
         remove(&dir).unwrap();
         assert!(!dir.exists());

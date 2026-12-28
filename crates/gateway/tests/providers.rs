@@ -267,7 +267,7 @@ fn the_fixture_starts_and_ends_a_workspace_as_the_others_do() {
     assert!(e.to_string().contains("is now sha256:"), "{e}");
 }
 
-/// More directories in each other than eft may open files, or than a path
+/// More directories in each other than axolet may open files, or than a path
 /// has room for. It is made on this machine: no container gets to see it,
 /// since one of those may bring down what the engine runs in.
 #[test]
@@ -654,7 +654,7 @@ fn checks(ws: &dyn Workspace) -> Vec<(String, bool)> {
 
 /// The containers of the workspace `name`.
 fn containers(engine: &str, name: &str) -> String {
-    let label = format!("label=eft.workspace={name}");
+    let label = format!("label=axolet.workspace={name}");
     let out = process::Command::new(engine)
         .args(["ps", "--all", "--quiet", "--filter", &label])
         .output()
@@ -813,9 +813,9 @@ impl Real {
         assert!(matches!(given, Err(GatewayError::SandboxRefused(_))));
     }
 
-    /// An eft that was killed left a workspace, and a command that runs in
+    /// An axolet that was killed left a workspace, and a command that runs in
     /// it. The next one to open removes both.
-    fn cleans_up_after_an_eft_that_was_killed(&self) {
+    fn cleans_up_after_an_axolet_that_was_killed(&self) {
         drop(self.open(&[], 64));
         let name = format!("run-dead-{}", process::id());
         fs::write(self.root.join(format!("{name}.lock")), "").unwrap();
@@ -823,7 +823,7 @@ impl Real {
         fs::write(self.root.join(&name).join("f"), "x").unwrap();
         let ran = process::Command::new(self.engine)
             .args(["run", "--detach", "--network=none"])
-            .arg(format!("--label=eft.workspace={name}"))
+            .arg(format!("--label=axolet.workspace={name}"))
             .args([PYTHON, "sleep", "300"])
             .output()
             .unwrap();
@@ -908,8 +908,8 @@ macro_rules! runs_programs {
 
             #[test]
             #[ignore = $needs]
-            fn cleans_up_after_an_eft_that_was_killed() {
-                Real::new($engine).cleans_up_after_an_eft_that_was_killed();
+            fn cleans_up_after_an_axolet_that_was_killed() {
+                Real::new($engine).cleans_up_after_an_axolet_that_was_killed();
             }
 
             #[test]

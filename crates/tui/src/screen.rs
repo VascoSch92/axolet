@@ -69,7 +69,7 @@ mod tests {
     /// `turns` times what you sent, the tool call it took, and the reply.
     fn conversation(turns: usize) -> Transcript {
         let mut t = Transcript::new();
-        t.end(Logged::Title("eft".into()));
+        t.end(Logged::Title("axolet".into()));
         t.text(Style::Dim, "model: anthropic/claude · /help for help");
         t.end(Logged::End);
         t.end(Logged::End);

@@ -14,7 +14,7 @@ The architecture repo explains them at length.
 
 ## C: checks and control
 
-- **C2** A check may live outside eft, but eft calls it and records the answer. No answer is a failed check.
+- **C2** A check may live outside axolet, but axolet calls it and records the answer. No answer is a failed check.
 - **C4** The agent can't change the checks, nor your settings for training. You change them, and every change is a commit.
 - **C5** You can always stop the agent.
 

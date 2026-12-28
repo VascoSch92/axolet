@@ -1,14 +1,14 @@
-//! Taking a new eft into the source.
+//! Taking a new axolet into the source.
 //!
-//! What eft ships is upstream's: the compiler pin, `wit/` and the default
-//! plugins. A new eft comes into the source as one commit on `main` that
+//! What axolet ships is upstream's: the compiler pin, `wit/` and the default
+//! plugins. A new axolet comes into the source as one commit on `main` that
 //! replaces them (U2). `main` is never rebased, so every earlier commit
 //! stays the one that ran.
 //!
 //! The commit does not wait on the gate, and not on the agent (U3). The
-//! plugins that are not eft's are checked against what came: one that no
+//! plugins that are not axolet's are checked against what came: one that no
 //! longer builds or loads is bound no more, in the same commit, and the
-//! slot for the messages gets eft's own plugin back.
+//! slot for the messages gets axolet's own plugin back.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,12 +19,12 @@ use toml_edit::{Array, DocumentMut, RawString, Value};
 use types::Commit;
 
 use crate::gate::{MAIN, brief, plain, said};
-use crate::{Error, Files, Shipped, Versions, git};
+use crate::{Error, Files, MANIFEST, OLD_MANIFEST, Shipped, Versions, git};
 
-/// What an eft ships for the source: what `eft init` writes, but for
-/// `eft.toml`.
+/// What an axolet ships for the source: what `axolet init` writes, but for
+/// `axolet.toml`.
 pub struct Upstream<'a> {
-    /// Who ships it, as `eft 0.1.0`.
+    /// Who ships it, as `axolet 0.1.0`.
     pub by: &'a str,
     /// `rust-toolchain.toml`.
     pub toolchain: &'a [u8],
@@ -53,7 +53,7 @@ fn refused(said: &str) -> bool {
     said.lines().any(compiler)
 }
 
-/// `eft.toml` without the plugins of `failed`, each with the slot that it
+/// `axolet.toml` without the plugins of `failed`, each with the slot that it
 /// fails in. The slot for the messages gets `messages`. The rest stays as
 /// it was written, with its comments.
 fn unbind(text: &str, failed: &[(&str, &String)], messages: &str) -> Result<String, Error> {
@@ -191,8 +191,9 @@ impl Drop for Index<'_> {
 impl Versions {
     /// Takes what `upstream` ships into the source, as one commit on
     /// `main`: the compiler pin, `wit/` and the default plugins, each as
-    /// its crate. A plugin that is not eft's and no longer builds or loads
-    /// with them is bound no more. `None` if the source has it all.
+    /// its crate. A plugin that is not axolet's and no longer builds or loads
+    /// with them is bound no more. An `eft.toml` becomes `axolet.toml`.
+    /// `None` if the source has it all.
     ///
     /// Fails, and moves nothing, if the model's adapter is such a plugin:
     /// `[model]` is yours. And if what would be left does not load.
@@ -224,6 +225,10 @@ impl Versions {
                 index.add(&format!("plugins/{name}/{path}"), bytes)?;
             }
         }
+        if let (OLD_MANIFEST, text) = self.manifest_file(&base)? {
+            index.remove(&[OLD_MANIFEST.into()])?;
+            index.add(MANIFEST, text.as_bytes())?;
+        }
         let tree = index.tree()?;
         let mut had = git(&self.git_dir);
         had.args(["rev-parse", &format!("{}^{{tree}}", base.0)]);
@@ -233,7 +238,7 @@ impl Versions {
         let took = format!("Take what {} ships", upstream.by);
         let first = self.commit(&tree, &base, &took)?;
 
-        // What is not eft's, against what came (U3).
+        // What is not axolet's, against what came (U3).
         let manifest = self.manifest(&first)?;
         let slots = &manifest.plugins;
         let ours = |name: &str| upstream.plugins.iter().any(|(n, _)| *n == name);
@@ -289,9 +294,9 @@ impl Versions {
         let commit = if unbound.is_empty() {
             first
         } else {
-            let text = self.read(&first, "eft.toml")?;
-            let text = unbind(&String::from_utf8_lossy(&text), &failed, upstream.messages)?;
-            index.add("eft.toml", text.as_bytes())?;
+            let (file, text) = self.manifest_file(&first)?;
+            let text = unbind(&text, &failed, upstream.messages)?;
+            index.add(file, text.as_bytes())?;
             let mut said = took;
             for (name, why) in &unbound {
                 said.push_str(&format!("\n\nUnbound `{name}`: {why}"));
@@ -308,13 +313,13 @@ impl Versions {
             )));
         }
         if !self.land(&commit, &base)? {
-            let why = "main moved while eft looked at what it ships: run it again";
+            let why = "main moved while axolet looked at what it ships: run it again";
             return Err(Error::Source(why.into()));
         }
         Ok(Some(Bumped { commit, unbound }))
     }
 
-    /// A commit of `tree` after `parent`, by eft.
+    /// A commit of `tree` after `parent`, by axolet.
     pub(crate) fn commit(
         &self,
         tree: &str,
@@ -323,7 +328,12 @@ impl Versions {
     ) -> Result<Commit, Error> {
         let mut commit = git(&self.git_dir);
         commit
-            .args(["-c", "user.name=eft", "-c", "user.email=eft@localhost"])
+            .args([
+                "-c",
+                "user.name=axolet",
+                "-c",
+                "user.email=axolet@localhost",
+            ])
             .args(["commit-tree", tree, "-p", &parent.0, "-m", message]);
         Ok(Commit(said(commit, "commit-tree")?))
     }
@@ -359,7 +369,7 @@ mod tests {
         );
         // Nothing failed: nothing changes.
         assert_eq!(unbind(text, &[], "context-basic").unwrap(), text);
-        // The slot for the messages gets eft's, and keeps its comment. A
+        // The slot for the messages gets axolet's, and keeps its comment. A
         // name goes with the comment on its line, and from the slot it
         // fails in only.
         let failed = [("messages", &mine), ("policies", &guard), ("tools", &fs)];

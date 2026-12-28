@@ -1,0 +1,7 @@
+---
+source: crates/axolet/tests/run.rs
+expression: screen
+---
+[d| ▸ 2 tool calls]                                                                                                                   ┊
+                                                                                                                                      ┊
+ I wrote b.txt.                                                                                                                       ┊

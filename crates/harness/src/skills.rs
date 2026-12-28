@@ -11,7 +11,7 @@ use versions::{SKILLS, Versions};
 use crate::harness::loader;
 use crate::{Error, shipped};
 
-// One reader for the plugin and for eft: the plugin is another workspace.
+// One reader for the plugin and for axolet: the plugin is another workspace.
 #[path = "../../../plugins/context-skills/src/skill.rs"]
 mod skill;
 

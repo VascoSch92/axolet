@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
     # Not for a change to the docs alone. Only those at the root: tests read
-    # the .md files in crates/eft/tests/markdown/.
+    # the .md files in crates/axolet/tests/markdown/.
     paths-ignore: ["*.md"]
 
 permissions:
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install && rustc --version
-      # What eft depends on, compiled. Its own crates and the plugins are
+      # What axolet depends on, compiled. Its own crates and the plugins are
       # built in each run. One part keeps it for all.
       - name: Cache the dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

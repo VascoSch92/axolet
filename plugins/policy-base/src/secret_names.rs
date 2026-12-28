@@ -1,8 +1,8 @@
 //! The names that often hold secrets. The gateway is built from this file
 //! too (`crates/gateway/src/lib.rs`): what the policy asks about as one file,
 //! the gateway leaves out of a directory. The two can differ on a name while
-//! an agent has the policy of an older eft: its source has a copy of its own,
-//! and `eft bump` updates it.
+//! an agent has the policy of an older axolet: its source has a copy of its
+//! own, and `axolet bump` updates it.
 
 /// Whether a file or directory with this name often holds secrets.
 pub(crate) fn may_hold_secret(name: &str) -> bool {

@@ -21,8 +21,8 @@
 //! conversations of one repo, and `must_have` refuses the others. A path is
 //! written as `a/b`. A file that is put over the others is never executable.
 //!
-//! It looks at no content of a file. eft does, and refuses to open a workspace
-//! with a file whose name often holds secrets or that has one in it.
+//! It looks at no content of a file. axolet does, and refuses to open a
+//! workspace with a file whose name often holds secrets or that has one in it.
 
 wit_bindgen::generate!({ path: "../../wit", world: "harness:api/generator" });
 
@@ -78,7 +78,7 @@ impl Guest for EnvSnapshot {
 
 export!(EnvSnapshot);
 
-const NOT_WHOLE: &str = "no recorded trajectory has the start of its conversation. eft keeps the files of \
+const NOT_WHOLE: &str = "no recorded trajectory has the start of its conversation. axolet keeps the files of \
                          that moment alone, so those of a later one can't be made again: record \
                          the conversation from its first event";
 
@@ -139,7 +139,7 @@ impl Settings {
             let why = snapshot["error"].as_str();
             let why = why.unwrap_or("nothing says why");
             return Err(format!(
-                "eft did not keep the files that the conversation started from: {why}. Use \
+                "axolet did not keep the files that the conversation started from: {why}. Use \
                  another conversation"
             ));
         };
@@ -164,7 +164,7 @@ impl Settings {
             return Err(format!(
                 "{left_out} files or directories of the workspace were not kept when the \
                  conversation started: names that often hold secrets, other repos and what could \
-                 not be read. eft does not know which. If the task can do without, set \
+                 not be read. axolet does not know which. If the task can do without, set \
                  `accept_omissions = true` in [settings.env-snapshot], and give what it needs in \
                  [settings.env-snapshot.files]"
             ));

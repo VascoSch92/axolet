@@ -19,7 +19,7 @@ fn a_name_is_a_kind_and_a_plugin_or_every_plugin() {
         assert_eq!(param(&format!("{}.*", kind.name())).kind, kind);
     }
 
-    // A slot of eft.toml is no kind, and a tier is none.
+    // A slot of axolet.toml is no kind, and a tier is none.
     for none in [
         "",
         "policy",
@@ -37,7 +37,7 @@ fn a_name_is_a_kind_and_a_plugin_or_every_plugin() {
         assert_eq!(Param::parse(none), None, "{none}");
     }
 
-    // Whatever eft.toml can bind has a name here.
+    // Whatever axolet.toml can bind has a name here.
     for name in ["MyTool", "my.tool", "My tool", "**", "ünï"] {
         assert!(is_name(name));
         assert_eq!(param(&format!("tool.{name}")).name.as_deref(), Some(name));
