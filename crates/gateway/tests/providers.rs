@@ -1115,9 +1115,12 @@ fn the_files_of_a_program_are_the_same_on_both_sides() {
     // So it is where the work goes on: a grading has a workspace of its own.
     let left = ws.left().unwrap().unwrap();
     let next = real.open(&left, 64);
+    // `test -nt` of the shell there knows whole seconds alone.
+    let newer = "import os; at = lambda f: os.stat(f).st_mtime_ns; \
+                 print(at('built') > at('source'))";
     assert_eq!(
-        text(&sh(&*next, "test built -nt source && echo new").stdout),
-        "new"
+        text(&exec(&*next, &["python3", "-c", newer]).stdout),
+        "True"
     );
 }
 
