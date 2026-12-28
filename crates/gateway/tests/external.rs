@@ -522,11 +522,11 @@ fn what_was_left_goes_without_the_program() {
     since("run-1.lock", 9100);
     clear_left(&root, false).unwrap();
     assert_eq!(locks(), all);
-    clear_left(&root, true).unwrap();
+    assert_eq!(clear_left(&root, true).unwrap(), ["run-1"]);
     all.retain(|name| name != "run-1.lock");
     assert_eq!(locks(), all);
     since(&lock, lives + 30);
-    clear_left(&root, true).unwrap();
+    assert_eq!(clear_left(&root, true).unwrap().len(), 1);
     assert_eq!(locks(), ["run-2.lock"]);
 }
 

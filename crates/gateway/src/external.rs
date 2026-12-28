@@ -567,22 +567,24 @@ pub fn workspaces(root: &Path) -> io::Result<[usize; 2]> {
 
 /// Removes the files of the workspaces in `root` that a stopped axolet left. It
 /// needs no program. With `over` it also forgets those whose longest life is
-/// over: nothing is left of them elsewhere.
-pub fn clear_left(root: &Path, over: bool) -> Result<()> {
+/// over, and returns their names: the program should have ended them by then.
+pub fn clear_left(root: &Path, over: bool) -> Result<Vec<String>> {
+    let mut given_up = Vec::new();
     if !root.exists() {
-        return Ok(());
+        return Ok(given_up);
     }
     let _turn = all(root)?;
     for (name, lock) in dead(root).map_err(failed)? {
-        clear_all(&root.join(name)).map_err(failed)?;
+        clear_all(&root.join(&name)).map_err(failed)?;
         let lives = fs::read_to_string(&lock).ok().and_then(|s| s.parse().ok());
         let made = fs::metadata(&lock).and_then(|is| is.modified());
         let age = made.map_or(Duration::ZERO, |at| at.elapsed().unwrap_or_default());
         if over && lives.is_some_and(|lives| age > Duration::from_secs(lives)) {
             fs::remove_file(&lock).map_err(failed)?;
+            given_up.push(name);
         }
     }
-    Ok(())
+    Ok(given_up)
 }
 
 /// Makes `link` lead to a directory in `/tmp` that is yours alone. The path of a

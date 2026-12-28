@@ -1092,14 +1092,20 @@ fn a_provider_that_you_installed_runs_the_same_environment() {
     let id = w.make(&c, &tests);
     let run = ["env", "run", &id, "--yes", "--provider", "own"];
     w.refuses(&run, "y\n", "axolet secret set service");
-    let mut set = axolet(&w.home, &["secret", "set", "service"]);
-    let mut set = set.stdin(Stdio::piped()).spawn().unwrap();
-    set.stdin
-        .take()
-        .unwrap()
-        .write_all(b"k3y-of-the-service")
-        .unwrap();
-    assert!(set.wait().unwrap().success());
+    let set = |value: &str| {
+        let mut set = axolet(&w.home, &["secret", "set", "service"]);
+        let mut set = set.stdin(Stdio::piped()).spawn().unwrap();
+        let mut stdin = set.stdin.take().unwrap();
+        stdin.write_all(value.as_bytes()).unwrap();
+        drop(stdin);
+        assert!(set.wait().unwrap().success());
+    };
+    // Masked, it would change what a test compares.
+    set("3456789");
+    let short = "the secret `service` is too short for the provider `own`: it needs 8 bytes";
+    w.refuses(&run, "y\n", short);
+    w.refuses(&install, "y\n", short);
+    set("k3y-of-the-service");
 
     // `--yes` is not a yes to this, and neither is a pipe.
     *w.model.does.lock().unwrap() = vec![shell(FIX)];
@@ -1396,15 +1402,32 @@ fn a_provider_that_breaks_costs_no_more_and_is_not_silent() {
     let out = rm();
     assert!(text(&out.stderr).contains("`own` stays"), "{out:?}");
     // Not for ever: none lives longer than it may.
-    for lock in fs::read_dir(w.away()).unwrap() {
-        let lock = fs::File::options()
-            .write(true)
-            .open(lock.unwrap().path())
-            .unwrap();
-        lock.set_modified(SystemTime::now() - Duration::from_secs(86_400))
-            .unwrap();
-    }
+    // It says which it gives up, in a run as when the provider goes.
+    let old = || -> Vec<String> {
+        let locks = fs::read_dir(w.away()).unwrap();
+        let locks: Vec<_> = locks.map(|e| e.unwrap().path()).collect();
+        let runs = locks.iter().filter(|l| l.extension().is_some());
+        let name = |lock: &PathBuf| {
+            let open = fs::File::options().write(true).open(lock).unwrap();
+            let day = Duration::from_secs(86_400);
+            open.set_modified(SystemTime::now() - day).unwrap();
+            lock.file_stem().unwrap().to_str().unwrap().to_string()
+        };
+        runs.map(name).collect()
+    };
+    let gives_up = |said: &str, names: &[String]| {
+        assert!(
+            !names.is_empty() && said.contains("Look at the service"),
+            "{said}"
+        );
+        let said = said.split("Given up").nth(1).unwrap();
+        assert!(names.iter().all(|name| said.contains(name)), "{said}");
+    };
+    let names = old();
+    gives_up(&w.types(&run, "y\n", "Given up"), &names);
+    let names = old();
     let out = rm();
     assert!(out.status.success(), "{out:?}");
+    gives_up(&text(&out.stderr), &names);
     assert!(!w.home.join(".axolet/providers/own").exists());
 }

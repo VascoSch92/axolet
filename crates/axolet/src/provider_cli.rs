@@ -56,7 +56,11 @@ pub fn run(args: ProviderArgs) -> ExitCode {
             secret,
         } => install(&name, &program, &secret),
         ProviderCommand::List => list(),
-        ProviderCommand::Rm { name } => uninstall(&name).map_err(said),
+        ProviderCommand::Rm { name } => uninstall(&name).map_err(said).map(|left| {
+            if let Some(left) = left {
+                eprintln!("axolet: {left}");
+            }
+        }),
     })
 }
 

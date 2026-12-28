@@ -11,12 +11,12 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use gateway::{External, Provider, Secrets, clear_left, digest, workspaces};
+use gateway::{External, Provider, Secret, Secrets, clear_left, digest, workspaces};
 use serde::{Deserialize, Serialize};
 use train::ProviderName;
 
 use crate::fresh::runs;
-use crate::{Error, FileSecrets, agent_store, default_source};
+use crate::{Error, FileSecrets, agent_store, default_secrets, default_source};
 
 const PROGRAM: &str = "program";
 const RECORD: &str = "provider.toml";
@@ -97,6 +97,10 @@ impl Offered {
         }
         // What an axolet left that was stopped, the new one removes.
         idle(name)?;
+        let own = FileSecrets::open(&default_secrets().unwrap_or_default())?;
+        for of in secrets {
+            own.resolve(of).map_or(Ok(()), |s| long(name, of, &s))?;
+        }
         let home = home()?;
         let record = Installed {
             name: name.into(),
@@ -153,22 +157,30 @@ impl Installed {
         Ok(Installed { name, ..record })
     }
 
-    fn external(
-        &self,
-        dir: &Path,
-        root: PathBuf,
-        secrets: Vec<(String, gateway::Secret)>,
-    ) -> External {
+    fn external(&self, dir: &Path, root: PathBuf, secrets: Vec<(String, Secret)>) -> External {
         let (program, digest) = (dir.join(PROGRAM), self.digest.clone());
         External::new(&self.name, program, digest, secrets, root)
     }
+}
+
+/// Refuses a secret that could be a word: it is masked in what a test prints, so
+/// it would change what the test compares.
+fn long(name: &str, of: &str, secret: &Secret) -> Result<(), Error> {
+    if secret.expose().len() < Secret::SHORTEST {
+        let least = Secret::SHORTEST;
+        return no(format!(
+            "the secret `{of}` is too short for the provider `{name}`: it needs {least} bytes, \
+             since axolet masks it in what the tests print"
+        ));
+    }
+    Ok(())
 }
 
 /// The provider `name`, for the runs of the agent whose store is `store`.
 pub(crate) fn find(name: &str, store: &Path, secrets: &dyn Secrets) -> Result<External, Error> {
     let own = Installed::read(name)?;
     let secret = |of: &String| match secrets.resolve(of) {
-        Some(secret) => Ok((of.clone(), secret)),
+        Some(secret) => long(name, of, &secret).map(|()| (of.clone(), secret)),
         None => no(format!(
             "the provider `{name}` needs the secret `{of}`: axolet secret set {of}"
         )),
@@ -179,7 +191,8 @@ pub(crate) fn find(name: &str, store: &Path, secrets: &dyn Secrets) -> Result<Ex
 
 /// Removes what a stopped axolet left with the providers that you installed, of
 /// the runs of `store`: the files here in any case, and the workspaces of those
-/// that `asks` names. Returns an error for each that it can't.
+/// that `asks` names. Returns an error for each that it can't, also if it then
+/// gave up some.
 pub(crate) fn clean(store: &Path, asks: &dyn Fn(&str) -> bool) -> Vec<String> {
     let all = fs::read_dir(root(store, ""))
         .into_iter()
@@ -194,13 +207,20 @@ pub(crate) fn clean(store: &Path, asks: &dyn Fn(&str) -> bool) -> Vec<String> {
         if !asks(&name) || none() {
             return Ok(());
         }
-        let path = crate::default_secrets().unwrap_or_default();
+        let path = default_secrets().unwrap_or_default();
         let own = FileSecrets::open(&path).and_then(|secrets| find(&name, store, &secrets));
         let Err(e) = own.and_then(|own| Ok(own.clean()?)) else {
             return Ok(());
         };
-        clear_left(&root, true)?;
-        if none() { Ok(()) } else { Err(e) }
+        let names = clear_left(&root, true)?;
+        if names.is_empty() {
+            return Err(e);
+        }
+        no(format!(
+            "{e}. Given up, since their time is over: {}. Look at the service of `{name}` \
+             yourself: they may still be there",
+            names.join(", ")
+        ))
     };
     own.filter_map(|name| clean(name).err())
         .map(|e| e.to_string())
@@ -221,14 +241,17 @@ pub fn installed() -> Result<Vec<Installed>, Error> {
     names.iter().map(|name| Installed::read(name)).collect()
 }
 
-/// Removes the provider `name`, if none of its workspaces is left.
-pub fn uninstall(name: &str) -> Result<(), Error> {
+/// Removes the provider `name`, if none of its workspaces is left. Returns what
+/// to say of those that were given up.
+pub fn uninstall(name: &str) -> Result<Option<String>, Error> {
     Installed::read(name)?;
     let store = idle(name)?;
     let root = root(&store, name);
-    if workspaces(&root).map_err(|e| at(&root, e))? != [0, 0] {
-        let left = clean(&store, &|of| of == name).join("; ");
-        if !left.is_empty() {
+    let there = || workspaces(&root).map_err(|e| at(&root, e));
+    let mut left = String::new();
+    if there()? != [0, 0] {
+        left = clean(&store, &|of| of == name).join("; ");
+        if there()? != [0, 0] {
             return no(format!(
                 "`{name}` stays, since what it opened could not be removed: {left}"
             ));
@@ -239,7 +262,8 @@ pub fn uninstall(name: &str) -> Result<(), Error> {
         gone(&to)?;
         fs::remove_file(&root).map_err(|e| at(&root, e))?;
     }
-    gone(&home()?.join(name))
+    gone(&home()?.join(name))?;
+    Ok(Some(left).filter(|left| !left.is_empty()))
 }
 
 /// Fails if a workspace of `name` is open. Returns the store of your agent.
