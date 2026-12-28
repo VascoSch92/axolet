@@ -331,6 +331,14 @@ fn what_a_program_gives_back_stays_in_the_workspace() {
     let e = exec(&*ws, LONG).unwrap_err().to_string();
     assert!(e.contains("100,000 files"), "{e}");
     assert!(matches!(ws.left(), Ok(None)));
+    // One that is still the same counts too, though its bytes don't come.
+    let rest = json!({"file": {"path": "b", "mode": 0, "mtime_ns": 0, "size": 256 << 20}});
+    let both = format!("{}\n{rest}\n", json!({"same": {"path": "a"}}));
+    let mut played = Played::new(&[("exec", ended(&both))]);
+    played.provider.answers = Duration::from_millis(700);
+    let ws = played.open(&[file("a", "1")]).unwrap();
+    let e = exec(&*ws, LONG).unwrap_err().to_string();
+    assert!(e.contains("more than 256 MiB"), "{e}");
 }
 
 /// A file that comes back has its own bytes, mode and age. A `same` one is the
