@@ -133,40 +133,40 @@ expression: "all.join(\"\\n\")"
 ╰ /w/app ──────────────────────────────────────────────────────────────────────╯┊
  n new chat   ←→↑↓ choose   enter open   s settings   r read again   esc leave  ┊
 
- axolet                              [docs] ┊
-╭ Data ────────────────────────────────────╮┊
-│ 3 trajectories                           │┊
-│ 1 env · 0 ready to run                   │┊
-╰──────────────────────────────────────────╯┊
-╭ Versions ────────────────────────────────╮┊
-│ 2 versions                               │┊
-│ axolet 0.1.0 · yours aaaaaaaa            │┊
-│ 1 fork · not all committed               │┊
-╰──────────────────────────────────────────╯┊
-╭ Plugins ─────────────────────────────────╮┊
-│ 3 plugins                                │┊
-│ 1 missing                                │┊
-╰──────────────────────────────────────────╯┊
-╭ Settings ────────────────────────────────╮┊
-│ small-model                              │┊
-│ permissions: ask                         │┊
-╰──────────────────────────────────────────╯┊
+                                            ┊
+                                            ┊
+                                            ┊
+ axolet                                     ┊
+                                     [docs] ┊
+  Data      3 trajectories                  ┊
+▌ Versions  2 versions · 1 fork · not all c…┊
+  Plugins   3 plugins · 1 missing           ┊
+  Settings  small-model                     ┊
+                                            ┊
 ╭ New conversation ────────────────────────╮┊
 │ ❯ What should axolet do?                 │┊
 ╰ /w/app ──────────────────────────────────╯┊
+                                            ┊
+  Recent                                    ┊
+  Sort the photos                         3h┊
+  Write a parser for dates, with tests …  1d┊
+  Fix the \x1b[2J build                   3d┊
+                                            ┊
+                                            ┊
+                                            ┊
 n new chat   ←→↑↓ choose   enter open   s se┊
 
- axolet                              [docs] ┊
-╭ Data ────────────────────────────────────╮┊
-╰──────────────────────────────────────────╯┊
-╭ Versions ────────────────────────────────╮┊
-╰──────────────────────────────────────────╯┊
-╭ Plugins ─────────────────────────────────╮┊
-╭ Settings ────────────────────────────────╮┊
-╰──────────────────────────────────────────╯┊
+ axolet                                     ┊
+                                     [docs] ┊
+▌ Data      3 trajectories                  ┊
+  Versions  2 versions · 1 fork · not all c…┊
+  Plugins   3 plugins · 1 missing           ┊
+  Settings  small-model                     ┊
+                                            ┊
 ╭ New conversation ────────────────────────╮┊
 │ ❯ What should axolet do?                 │┊
 ╰ /w/app ──────────────────────────────────╯┊
+                                            ┊
 n new chat   ←→↑↓ choose   enter open   s se┊
 
  axolet                                                                          [docs] ┊

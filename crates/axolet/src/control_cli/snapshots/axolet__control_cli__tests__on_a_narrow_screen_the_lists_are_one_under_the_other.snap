@@ -1,0 +1,72 @@
+---
+source: crates/axolet/src/control_cli/tests.rs
+expression: "all.join(\"\\n\")"
+---
+                                            ┊
+                                            ┊
+                                            ┊
+ axolet                                     ┊
+                                     [docs] ┊
+  Data      9 trajectories                  ┊
+  Versions  2 versions · 1 fork · not all c…┊
+  Plugins   3 plugins · 1 missing           ┊
+  Settings  small-model                     ┊
+                                            ┊
+╭ New conversation ────────────────────────╮┊
+│ ❯  What should axolet do?                │┊
+╰ /w/app ────────────────────── tab folder ╯┊
+                                            ┊
+  Pinned                                    ┊
+  Task 8.                                 3h┊
+  Recent                                    ┊
+  Task 0.                                 3h┊
+  Task 1.                                 3h┊
+  Task 2.                                 3h┊
+  Task 3.                                 3h┊
+  Task 4.                                 3h┊
+  Task 5.                                 3h┊
+  Task 6.                                 3h┊
+  Task 7.                                 3h┊
+                                            ┊
+                                            ┊
+                                            ┊
+                                            ┊
+enter start   tab folder   ↑ cards   ↓ conve┊
+
+ axolet                                     ┊
+                                     [docs] ┊
+  Data      9 trajectories                  ┊
+  Versions  2 versions · 1 fork · not all c…┊
+  Plugins   3 plugins · 1 missing           ┊
+  Settings  small-model                     ┊
+                                            ┊
+╭ New conversation ────────────────────────╮┊
+│ ❯ What should axolet do?                 │┊
+╰ /w/app ──────────────────────────────────╯┊
+                                            ┊
+  Pinned                                    ┊
+  Task 8.                                 3h┊
+  Recent                                    ┊
+▌ Task 0.                                 3h┊
+  Task 1.                                 3h┊
+  Task 2.                                 3h┊
+←→↑↓ choose   enter open   p pin   R rename ┊
+
+ axolet                                     ┊
+                                     [docs] ┊
+  Data      9 trajectories                  ┊
+  Versions  2 versions · 1 fork · not all c…┊
+  Plugins   3 plugins · 1 missing           ┊
+  Settings  small-model                     ┊
+                                            ┊
+╭ New conversation ────────────────────────╮┊
+│ ❯ What should axolet do?                 │┊
+╰ /w/app ──────────────────────────────────╯┊
+                                            ┊
+  Task 2.                                 3h┊
+  Task 3.                                 3h┊
+  Task 4.                                 3h┊
+  Task 5.                                 3h┊
+  Task 6.                                 3h┊
+▌ Task 7.                                 3h┊
+←→↑↓ choose   enter open   p pin   R rename ┊
