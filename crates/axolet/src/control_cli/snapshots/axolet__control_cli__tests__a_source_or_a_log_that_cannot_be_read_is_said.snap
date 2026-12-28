@@ -20,7 +20,7 @@ expression: "all.join(\"\\n\")"
 │                                                          │┊
 │                                                          │┊
 ╰──────────────────────────────────────────────────────────╯┊
-↑↓ choose   enter scroll   esc home   r read again   q leave┊
+     ↑↓ choose   enter scroll   esc home   r read again     ┊
 
  axolet › Plugins                                           ┊
 ╭ plugins ─────────────────────────────────────────────────╮┊
@@ -30,4 +30,4 @@ expression: "all.join(\"\\n\")"
 │                                                          │┊
 │                                                          │┊
 ╰──────────────────────────────────────────────────────────╯┊
-      ←→↑↓ choose   esc home   r read again   q leave       ┊
+           ←→↑↓ choose   esc home   r read again            ┊

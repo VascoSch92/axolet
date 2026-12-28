@@ -13,7 +13,7 @@ expression: "all.join(\"\\n\")"
               │  Secrets           openai                                            │              ┊
               ╰──────────────────────────────────────────────────────────────────────╯              ┊
                                                                                                     ┊
-                            ↑↓ choose   enter open   esc back   q leave                             ┊
+                                 ↑↓ choose   enter open   esc back                                  ┊
 0 #d65480+1|a
 0 #db698e+1|x
 0 #e07e9d+1|o
@@ -51,8 +51,6 @@ expression: "all.join(\"\\n\")"
 11 dim| open
 11 1|esc
 11 dim| back
-11 1|q
-11 dim| leave
 
      axolet › Settings                                                          ┊
                                                                                 ┊
@@ -65,7 +63,7 @@ expression: "all.join(\"\\n\")"
     │▌ Secrets           none                                              │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                                                                                 ┊
-                  ↑↓ choose   enter open   esc back   q leave                   ┊
+                       ↑↓ choose   enter open   esc back                        ┊
 
      axolet › Settings › Model                                                  ┊
                                                                                 ┊
@@ -78,7 +76,7 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                                                                                 ┊
-                 ↑↓ choose   enter change   esc back   q leave                  ┊
+                      ↑↓ choose   enter change   esc back                       ┊
 
      axolet › Settings › Limits                                                 ┊
                                                                                 ┊
@@ -91,7 +89,7 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                                                                                 ┊
-                 ↑↓ choose   enter change   esc back   q leave                  ┊
+                      ↑↓ choose   enter change   esc back                       ┊
 
      axolet › Settings › Model                                                  ┊
                                                                                 ┊
@@ -111,7 +109,7 @@ expression: "all.join(\"\\n\")"
 │  Longest reply     16,000 tokens               │┊
 │▌ Context           64,000 tokens               │┊
 ╰────────────────────────────────────────────────╯┊
-  ↑↓ choose   enter change   esc back   q leave   ┊
+       ↑↓ choose   enter change   esc back        ┊
 
      axolet › Settings › Permissions                                            ┊
                                                                                 ┊
@@ -150,7 +148,7 @@ expression: "all.join(\"\\n\")"
     │▌ skill-9           Use it for the task 9                             │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                                                                                 ┊
-                  ↑↓ choose   enter read   esc back   q leave                   ┊
+                       ↑↓ choose   enter read   esc back                        ┊
 
      axolet › Settings                                                          ┊
                                                                                 ┊
@@ -163,7 +161,7 @@ expression: "all.join(\"\\n\")"
     │  Secrets           none                                              │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
                                                                                 ┊
-                  ↑↓ choose   enter open   esc back   q leave                   ┊
+                       ↑↓ choose   enter open   esc back                        ┊
 
      axolet › Settings › Skills › skill-1                                       ┊
                                                                                 ┊
@@ -184,7 +182,7 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                         ↑↓ scroll   esc back   q leave                         ┊
+                              ↑↓ scroll   esc back                              ┊
 
      axolet › Settings › Skills › skill-2                                       ┊
                                                                                 ┊
@@ -205,7 +203,7 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                         ↑↓ scroll   esc back   q leave                         ┊
+                              ↑↓ scroll   esc back                              ┊
 
      axolet › Settings › Skills › skill-3                                       ┊
                                                                                 ┊
@@ -216,7 +214,7 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     │  … 1.2k more bytes in the file                                       │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-                         ↑↓ scroll   esc back   q leave                         ┊
+                              ↑↓ scroll   esc back                              ┊
 
      axolet › Settings › Secrets                                                ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊
@@ -282,7 +280,7 @@ expression: "all.join(\"\\n\")"
     │                                                                      │    ┊
     │                                                                      │    ┊
     ╰──────────────────────────────────────────────────────────────────────╯    ┊
-     ↑↓ choose   enter change   e describe   D delete   esc back   q leave      ┊
+          ↑↓ choose   enter change   e describe   D delete   esc back           ┊
 
      axolet › Settings › Secrets                                                ┊
     ╭──────────────────────────────────────────────────────────────────────╮    ┊

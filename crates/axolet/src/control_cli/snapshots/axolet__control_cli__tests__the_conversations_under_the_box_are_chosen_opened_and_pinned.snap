@@ -27,7 +27,7 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
                                                                                           ┊
                                                                                           ┊
-            ←→↑↓ choose   enter open   p pin   R rename   n new chat   q leave            ┊
+           ←→↑↓ choose   enter open   p pin   R rename   n new chat   esc leave           ┊
 2 #d65480+1|a
 2 #db698e+1|x
 2 #e07e9d+1|o
@@ -104,7 +104,7 @@ expression: "all.join(\"\\n\")"
 25 dim| rename
 25 1|n
 25 dim| new chat
-25 1|q
+25 1|esc
 25 dim| leave
 
                                                                                           ┊
@@ -132,7 +132,7 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
                                                                                           ┊
                                                                                           ┊
-            ←→↑↓ choose   enter open   p pin   R rename   n new chat   q leave            ┊
+           ←→↑↓ choose   enter open   p pin   R rename   n new chat   esc leave           ┊
 
  axolet › Archive                                                                         ┊
 ╭ 4 conversations ───────────────╮╭ Write a parser for dates, with tests for leap yea… ──╮┊
@@ -159,4 +159,4 @@ expression: "all.join(\"\\n\")"
 │                                ││                                                      │┊
 │                                ││                                                      │┊
 ╰────────────────────────────────╯╰──────────────────────────────────────────────────────╯┊
-  ↑↓ choose   enter continue   → read   p pin   R rename   D delete   esc home   q leave  ┊
+       ↑↓ choose   enter continue   → read   p pin   R rename   D delete   esc home       ┊

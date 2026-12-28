@@ -24,7 +24,7 @@
                                                                   Write a parser for da…  1d
                                                                   Fix the build           3d
 
-          n new chat   ←→↑↓ choose   enter open   s settings   r read again   q leave</code></pre></div>
+         n new chat   ←→↑↓ choose   enter open   s settings   r read again   esc leave</code></pre></div>
 
 The box is ready to type in. `Enter` starts the conversation, and `Tab`
 changes the folder it works in. The last row always says which keys work now,
@@ -55,7 +55,8 @@ Each conversation is in one list only:
 
 ## Keys
 
-These work when you are not typing in the box:
+These work when you are not typing in the box, and `Esc` always does. With
+something typed, it goes to the cards first:
 
 | Key | What it does |
 |---|---|
@@ -65,8 +66,7 @@ These work when you are not typing in the box:
 | `R` | rename a conversation |
 | `s` | open the [settings](settings.md), as a click on `[⚙]` does |
 | `r` | read everything again |
-| `Esc` | go back |
-| `q` | leave |
+| `Esc` | go back, and leave on the first page |
 
 ## Archive
 
