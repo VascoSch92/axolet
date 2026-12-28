@@ -2,15 +2,15 @@
 source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
- axolet › Archive                                           ┊
-╭ 4 conversations ─────────────────────────────────────────╮┊
-│ 1 log can't be read: conv_x: corrupt                     ┃┊
-│                                                          │┊
-│▌ Sort the photos                                         │┊
-│▌ 2026-12-04 10:15 · 9 calls · /w/app                     │┊
-│                                                          │┊
+ axolet › Data                                              ┊
+                                                            ┊
+╭ Trajectories 3 ──────────────────────────────────────────╮┊
+│ ◉ Sort the photos                                        ┃┊
 ╰──────────────────────────────────────────────────────────╯┊
-↑↓ choose   enter continue   → read   p pin   R rename   D d┊
+╭ Sort the photos ─────────────────────────────────────────╮┊
+│ 1 log can't be read: conv_x: corrupt                     │┊
+╰──────────────────────────────────────────────────────────╯┊
+←→↑↓ choose   enter continue   v read   p pin   R rename   D┊
 
  axolet › Versions                                          ┊
 ╭ versions ────────────────────────────────────────────────╮┊

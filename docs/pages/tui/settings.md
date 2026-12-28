@@ -1,8 +1,8 @@
 # Settings
 
-Press `s` on the screen of `axolet`, or click `[⚙]`. There is a window for each
-group below: `Enter` opens one, and `Esc` goes back. To change a value, press
-`Enter` on it, type the new one and press `Enter` again.
+Open the **Settings** card on the screen of `axolet`, or press `s`. There is a
+window for each group below: `Enter` opens one, and `Esc` goes back. To change a
+value, press `Enter` on it, type the new one and press `Enter` again.
 
 Each change is saved in `~/.axolet/source/axolet.toml` as a git commit, so you can
 [go back](../harness/versions.md#go-back). A chat that is open has it from its next turn.

@@ -5,7 +5,6 @@ use tui::buffer::{look, spans};
 use tui::draw::one_row;
 use tui::ratatui::buffer::Buffer;
 use tui::ratatui::layout::{Constraint, Layout, Rect};
-use tui::ratatui::style::{Modifier, Style as Look};
 use tui::ratatui::text::{Line, Span};
 use tui::ratatui::widgets::StatefulWidget;
 use tui::ratatui::widgets::Widget;
@@ -15,14 +14,10 @@ use tui::ratatui::widgets::{
 use tui::{Printed, Selection, Spans, Style};
 use types::{Commit, Timestamp};
 
-use super::{Control, Open, Page};
+use super::{Control, Open};
 use crate::copy;
 use crate::graph::ROWS;
 use crate::text::clean_line;
-
-/// The rows of one in the list: its name, what it says of it, and an empty
-/// one.
-pub(super) const TALL: usize = 3;
 
 /// The list of a page.
 pub(super) struct List {
@@ -41,54 +36,6 @@ pub(super) struct Item {
 }
 
 impl Control {
-    /// A list, with the chosen one in sight. The keys go to it if it is
-    /// `lit`, and `top` is the first one it showed. Says where its rows are,
-    /// and the first one it shows now.
-    pub(super) fn draw_list(
-        &self,
-        list: List,
-        chosen: Option<usize>,
-        lit: bool,
-        top: usize,
-        area: Rect,
-        buffer: &mut Buffer,
-    ) -> (Rect, usize) {
-        let List { title, note, items } = list;
-        let inner = framed(&title, lit, area, buffer);
-        let inner = noted(note, inner, buffer);
-        let (top, fit) = in_sight(chosen, top, items.len(), TALL, inner);
-        let width = usize::from(inner.width).saturating_sub(3);
-        for (k, item) in items.iter().enumerate().skip(top).take(fit) {
-            let y = inner.y + ((k - top) * TALL) as u16;
-            let on = chosen == Some(k);
-            let name = one_row(&vec![(Style::Plain, item.name.clone())], width);
-            let mut name = Line::from(spans(&name));
-            let talk = self.seen.conversations.get(k);
-            if self.page == Page::Archive
-                && let Some(renaming) = talk.and_then(|t| self.renaming(&t.id, width))
-            {
-                name = renaming;
-            }
-            let about = Line::from(spans(&one_row(&item.about, width)));
-            let bar = if lit { Style::You } else { Style::Border };
-            for (line, y) in [(name, y), (about, y + 1)] {
-                if y >= inner.bottom() {
-                    break;
-                }
-                if on {
-                    buffer.set_string(inner.x, y, "▌", look(bar));
-                }
-                buffer.set_line(inner.x + 2, y, &line, width as u16);
-            }
-            if on {
-                let row = Rect::new(inner.x, y, inner.width, 1).intersection(inner);
-                buffer.set_style(row, Look::new().add_modifier(Modifier::BOLD));
-            }
-        }
-        scrollbar(area, items.len(), top, fit, buffer);
-        (inner, top)
-    }
-
     /// What is chosen.
     pub(super) fn draw_pane(&mut self, area: Rect, buffer: &mut Buffer) {
         self.pane = area;
@@ -159,8 +106,10 @@ pub(super) fn in_sight(
     tall: usize,
     inner: Rect,
 ) -> (usize, usize) {
-    // The last row of each is empty, or leads to the next.
-    let fit = ((usize::from(inner.height) + 1) / tall).max(1);
+    // The last row of each is empty, or leads to the next, if it has more than
+    // one.
+    let spare = usize::from(tall > 1);
+    let fit = ((usize::from(inner.height) + spare) / tall).max(1);
     let top = chosen.map_or(top, |c| top.min(c).max((c + 1).saturating_sub(fit)));
     // No empty room under the last while there are more above.
     (top.min(all.saturating_sub(fit)), fit)

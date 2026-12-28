@@ -4631,25 +4631,24 @@ fn control() -> (Home, Session) {
 #[test]
 fn control_goes_through_its_pages_and_gives_the_terminal_back() {
     let (h, mut s) = control();
-    // The cards, then the list, and beside it the conversation.
+    // The cards, then the columns, and under them what the conversation is.
     s.shows("0 envs");
     s.shows("enter start");
     s.send("\x1b[A");
     s.shows("enter open");
     s.send("\r");
-    s.shows("Workspace");
+    s.shows("Trajectories 1");
     // A row is erased before it is drawn, never after: that would take the
     // frame off the last column, where a terminal's cursor stays.
     for (k, _) in s.shown().match_indices("\x1b[K") {
         assert!(s.shown()[..k].ends_with(";1H"));
     }
-    s.send("\x1b[C");
+    s.send("v");
+    s.shows("Workspace");
     s.shows("open or close");
     s.send("\x1b");
     s.shows("home");
     s.send("\t");
-    s.shows("Trajectories 1");
-    s.send("3");
     s.shows("The first version");
     // It draws again at another size, with no room for both.
     s.resize(12, 60);
@@ -4661,8 +4660,8 @@ fn control_goes_through_its_pages_and_gives_the_terminal_back() {
     s.send("\x1b[<0;5;1M");
     s.shows("0 envs");
     s.send("\x1b[<0;5;3M");
-    s.until("the list", |screen| rows(screen)[0].contains("› Archive"));
-    s.send("\x1b[<0;5;3M");
+    s.shows("Trajectories 1");
+    s.send("\x1b[<0;5;4M");
     s.shows("▸ User");
     s.send("\x1b[<0;5;6M\x1b[<0;5;6m");
     s.shows("▾ User");
@@ -4769,7 +4768,7 @@ fn a_click_on_the_docs_in_control_opens_the_browser() {
         .current_dir(&h.work);
     let mut s = Session::spawn(cmd, Some((20, 90)), false);
     s.shows("[docs]");
-    s.send("\x1b[<0;80;2M\x1b[<0;80;2m");
+    s.send("\x1b[<0;85;2M\x1b[<0;85;2m");
     let url = "https://vascosch92.github.io/axolet/tui/screen/";
     s.shows(url);
     let began = std::time::Instant::now();
@@ -4797,9 +4796,9 @@ fn a_setting_changed_in_control_is_a_commit() {
     cmd.env("HOME", &h.home).current_dir(&h.work);
     let mut s = Session::spawn(cmd, Some((20, 90)), false);
     s.shows("enter start");
-    // A click on it, above the cards.
-    s.shows("[⚙]");
-    s.send("\x1b[<0;88;2M\x1b[<0;88;2m");
+    // A click on its card, which says what is there.
+    s.shows("permissions: ask");
+    s.send("\x1b[<0;60;9M\x1b[<0;60;9m");
     s.shows("› Settings");
     s.send("\r");
     s.shows("Settings › Model");
@@ -4839,7 +4838,7 @@ fn a_setting_changed_in_control_is_a_commit() {
     s.send("\x1b[A");
     s.shows("s settings");
     // The first is still chosen: to the last.
-    s.send("3\x1b[H");
+    s.send("2\x1b[H");
     s.shows("Set allow to edits");
     s.shows("Set model.max_tokens to 2,000");
     s.shows("Set model.name to smaller");
@@ -5057,7 +5056,7 @@ fn control_starts_a_conversation_and_goes_on_with_it() {
         now(reply("Hello again.", &[])),
     ]);
     let mut s = control_of(&h, port);
-    s.shows("0 conversations");
+    s.shows("0 trajectories");
     s.shows("enter start");
     s.send("--say hello\r");
     // The chat, with the message sent.
@@ -5065,7 +5064,7 @@ fn control_starts_a_conversation_and_goes_on_with_it() {
     s.shows("· idle");
     // A Ctrl-C there leaves the chat, and not the control.
     s.send("\x03");
-    s.shows("1 conversation");
+    s.shows("1 trajectory");
     s.shows("What should axolet do?");
     assert_eq!(mouse(&s), vt100::MouseProtocolMode::ButtonMotion);
     // In the box again, with the cards above it.
@@ -5073,6 +5072,8 @@ fn control_starts_a_conversation_and_goes_on_with_it() {
     s.send("\x1b[A");
     s.shows("enter open");
     s.send("1");
+    s.shows("Trajectories 1");
+    s.send("v");
     s.shows("▸ User  --say hello");
     s.send("\r");
     s.shows("· idle");
@@ -5088,12 +5089,13 @@ fn control_starts_a_conversation_and_goes_on_with_it() {
     s.shows("← goes back");
     s.send("\x1b[D");
     s.shows("▸ User  And now?");
-    // Deleted there, once you say yes: it is in no list, nor in the store.
+    // Deleted in the list, once you say yes: it is in none, nor in the store.
+    s.send("\x1b");
     s.shows("D delete");
     s.send("D");
     s.shows("Delete it for good?");
     s.send("y");
-    s.shows("0 conversations");
+    s.shows("Trajectories 0");
     let store = h.home.join(".axolet/store");
     let left = fs::read_dir(store.join("conversations")).unwrap().count();
     assert_eq!(left, 0);
@@ -5164,7 +5166,7 @@ fn exit_in_a_chat_leaves_control_too() {
     let h = home();
     let (port, _, server) = serve(vec![now(reply("Hello.", &[]))]);
     let mut s = control_of(&h, port);
-    s.shows("0 conversations");
+    s.shows("0 trajectories");
     s.send("Hi\r");
     s.shows("Hello.");
     s.shows("· idle");
@@ -5185,13 +5187,13 @@ fn left_during_a_turn_goes_back_at_once_and_the_turn_goes_on() {
     let (first, release) = held(reply("", &[shell(&h.work, "echo made > out.txt")]));
     let (port, arrivals, server) = serve(vec![first, now(reply("All done.", &[]))]);
     let mut s = control_of(&h, port);
-    s.shows("0 conversations");
+    s.shows("0 trajectories");
     s.send("Make it\r");
     arrivals.recv_timeout(WAIT).unwrap();
     s.shows("running");
     s.send("\x1b[D");
     // The model has not answered yet.
-    s.shows("1 conversation");
+    s.shows("1 trajectory");
     s.shows(" works");
     s.resize(30, 90);
     drop(release);
@@ -5235,18 +5237,18 @@ fn a_turn_goes_on_while_you_are_in_another_conversation() {
         now(reply("Still here.", &[])),
     ]);
     let mut s = control_of(&h, port);
-    s.shows("0 conversations");
+    s.shows("0 trajectories");
     s.send("Make it\r");
     s.shows("enter confirm");
     s.send("y");
     s.shows("running");
     s.send("\x1b[D");
-    s.shows("1 conversation");
+    s.shows("1 trajectory");
     s.send("Hi\r");
     s.shows("Hello.");
     s.shows("· idle");
     s.send("\x03");
-    s.shows("2 conversations");
+    s.shows("2 trajectories");
     s.shows(" works");
     fs::write(h.work.join("go"), "").unwrap();
     s.until("the end of the turn", |screen| {
@@ -5286,7 +5288,7 @@ fn leaving_while_a_turn_goes_on_asks_and_stops_it() {
         let forever = "echo $$ > pid; while :; do sleep 0.05; done";
         let (port, _, server) = serve(vec![now(reply("", &[shell(&h.work, forever)]))]);
         let mut s = control_of(&h, port);
-        s.shows("0 conversations");
+        s.shows("0 trajectories");
         s.send("Make it\r");
         s.shows("enter confirm");
         s.send("y");
@@ -5295,7 +5297,7 @@ fn leaving_while_a_turn_goes_on_asks_and_stops_it() {
             fs::read_to_string(h.work.join("pid")).is_ok_and(|pid| pid.ends_with('\n'))
         });
         s.send("\x1b[D");
-        s.shows("1 conversation");
+        s.shows("1 trajectory");
         if killed {
             s.signal(libc::SIGTERM);
         } else {
@@ -5450,7 +5452,7 @@ fn a_conversation_is_renamed_in_its_chat_and_in_axolet_alone() {
     let (first, release) = held(reply("Done.", &[]));
     let (port, arrivals, server) = serve(vec![first]);
     let mut s = control_of(&h, port);
-    s.shows("0 conversations");
+    s.shows("0 trajectories");
     s.send("Write a parser\r");
     arrivals.recv_timeout(WAIT).unwrap();
     s.send("/rename  Date   parser\r");

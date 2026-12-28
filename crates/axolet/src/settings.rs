@@ -1041,14 +1041,17 @@ pub(crate) mod tests {
         [budget]\nmodel_calls = 50\ntokens = 4000000\nwall_ms = 90000\n\n\
         [mcp.docs]\nurl = \"https://a.example/mcp\"\nkey = \"openai\"\n";
 
+    pub(crate) fn manifest() -> Manifest {
+        toml::from_str(TOML).unwrap()
+    }
+
     /// The settings of an agent, with these secrets.
     pub(crate) fn settings(keys: &[&str]) -> Settings {
-        let manifest = toml::from_str(TOML).unwrap();
         // A name, or a name and what it is for.
         let keys = keys.iter().map(|k| k.split_once(' ').unwrap_or((k, "")));
         let keys = keys.map(|(k, about)| (k.into(), about.into())).collect();
         // No file: a test here writes no secret.
-        Settings::new(&manifest, keys, "/nonexistent/secrets.toml".into())
+        Settings::new(&manifest(), keys, "/nonexistent/secrets.toml".into())
     }
 
     /// As if `n` skills were read, the second of them a bad one.

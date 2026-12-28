@@ -32,7 +32,7 @@ Everything is on your machine, in `~/.axolet/store`:
 | `snapshots.git` | the files each conversation started from |
 
 The logs are plain text, and are not encrypted. To delete a conversation with
-all it holds, press `D` in the [Archive](../tui/screen.md#archive).
+all it holds, press `D` on the page [Data](../tui/screen.md#your-conversations).
 
 ## In a script
 

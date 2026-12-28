@@ -4,13 +4,13 @@ use tui::buffer::snapshot;
 use tui::keys::{Key, Mouse, MouseDid};
 use types::{Commit, ConversationId, ConversationState, RunEnd, RunEnded, Snapshot, Timestamp};
 
-use super::data::ENVS;
-use super::home::{DOCS, GEAR};
+use super::data::{ENVS, RL_ENVS};
+use super::home::DOCS;
 use super::plugins::OFF;
 use super::versions::changed;
 use super::*;
 use crate::overview::{Agent, Candidate, Changes, Did, Plugin};
-use crate::settings::tests::{settings, with_skills};
+use crate::settings::tests::{manifest, settings, with_skills};
 use crate::start::Folder;
 use crate::{names, recent};
 
@@ -121,6 +121,7 @@ fn opened() -> Control {
                 dir: Some("/c/3f9a1c2e".into()),
                 rejected: Some("it does not build".into()),
             }],
+            manifest: Ok(manifest()),
             plugins: Ok(vec![
                 plugin("policy-base", "Allows reads in the workspace.", &["policy"]),
                 plugin("model-http", "", &["model", "context"]),
@@ -190,13 +191,13 @@ fn mouse(what: MouseDid, col: u16, row: u16) -> Key {
 
 #[test]
 fn each_page_wide_and_narrow() {
-    let mut all: Vec<String> = ['1', '2', '3', '4']
+    let mut all: Vec<String> = ['1', '2', '3']
         .iter()
         .flat_map(|&page| [(110, 16), (44, 12)].map(|(w, h)| (page, w, h)))
         .map(|(page, w, h)| after(&mut control(), &[Key::Char(page)], w, h))
         .collect();
     // Once with how it looks.
-    let looks = drawn(&mut control(), &[Key::Char('2')], 100, 9);
+    let looks = drawn(&mut control(), &[Key::Char('1')], 100, 9);
     all.push(snapshot(&looks, true));
     insta::assert_snapshot!(all.join("\n"));
 }
@@ -205,23 +206,23 @@ fn each_page_wide_and_narrow() {
 fn what_one_of_each_page_opens_on() {
     let rows = [
         // An env, changes, a fork, and a version.
-        vec![Key::Char('2'), Key::Right, Key::Enter],
-        vec![Key::Char('3'), Key::Enter],
-        vec![Key::Char('3'), Key::Down, Key::Enter],
-        vec![Key::Char('3'), Key::Down, Key::Down, Key::Enter],
+        vec![Key::Char('1'), Key::Right, Key::Enter],
+        vec![Key::Char('2'), Key::Enter],
+        vec![Key::Char('2'), Key::Down, Key::Enter],
+        vec![Key::Char('2'), Key::Down, Key::Down, Key::Enter],
         // A plugin, one that says nothing, one that is missing, one that
         // is off, and a step with none.
-        vec![Key::Char('4'), Key::Right, Key::Right],
-        vec![Key::Char('4')],
-        vec![Key::Char('4'), Key::Right, Key::Right, Key::Right],
+        vec![Key::Char('3'), Key::Right, Key::Right],
+        vec![Key::Char('3')],
+        vec![Key::Char('3'), Key::Right, Key::Right, Key::Right],
         vec![
-            Key::Char('4'),
+            Key::Char('3'),
             Key::Right,
             Key::Right,
             Key::Right,
             Key::Down,
         ],
-        vec![Key::Char('4'), Key::Down],
+        vec![Key::Char('3'), Key::Down],
     ];
     let all = rows.map(|keys| after(&mut control(), &keys, 80, 20));
     insta::assert_snapshot!(all.join("\n"));
@@ -294,11 +295,11 @@ fn an_env_opens_in_parts_with_a_window_on_the_chosen_one() {
     // The columns, and its card.
     c = control();
     c.seen.envs = Ok(envs());
-    all.push(after(&mut c, &[Key::Char('2'), Key::Right], 110, 14));
+    all.push(after(&mut c, &[Key::Char('1'), Key::Right], 110, 14));
     c.go_home();
     all.push(after(&mut c, &[Key::Up], 100, 14));
     c.seen.envs = Err("training is at work".into());
-    all.push(after(&mut c, &[Key::Char('2')], 110, 10));
+    all.push(after(&mut c, &[Key::Char('1')], 110, 10));
     insta::assert_snapshot!(all.join("\n"));
 }
 
@@ -344,14 +345,14 @@ fn the_columns_of_data_mark_the_same_conversation() {
     let mut c = control();
     // The second trajectory is the only env, so it is marked there.
     let mut all = vec![snapshot(
-        &drawn(&mut c, &[Key::Char('2'), Key::Down], 110, 14),
+        &drawn(&mut c, &[Key::Char('1'), Key::Down], 110, 14),
         true,
     )];
     c.key(Key::Right);
-    assert_eq!((c.column, c.chosen[1]), (1, 0));
+    assert_eq!((c.column, c.chosen[0]), (1, 0));
     // Back on the same one, and not on the first.
     c.key(Key::Left);
-    assert_eq!((c.column, c.chosen[1]), (0, 1));
+    assert_eq!((c.column, c.chosen[0]), (0, 1));
     // Right stops at the last, which is empty: nothing opens.
     for _ in 0..3 {
         c.key(Key::Right);
@@ -361,7 +362,7 @@ fn the_columns_of_data_mark_the_same_conversation() {
     // From the first, left goes home, and Escape does from any.
     c.key(Key::Escape);
     assert!(c.home());
-    c.go(1);
+    c.go(0);
     for _ in 0..3 {
         c.key(Key::Left);
     }
@@ -370,16 +371,17 @@ fn the_columns_of_data_mark_the_same_conversation() {
     for t in &mut c.seen.conversations {
         t.snapshot = None;
     }
-    all.push(after(&mut c, &[Key::Up, Key::Char('2')], 80, 16));
+    all.push(after(&mut c, &[Key::Up, Key::Char('1')], 80, 16));
     insta::assert_snapshot!(all.join("\n"));
 }
 
 #[test]
 fn what_is_read_again_keeps_what_is_chosen_on_each_page() {
-    for (page, name) in PAGES {
+    // The settings are read again each time they open.
+    for (page, name) in PAGES.into_iter().take(3) {
         let mut c = control();
         c.go(page as usize);
-        (c.step, c.chosen) = (3, [1, 1, 1, 0]);
+        (c.step, c.chosen) = (3, [1, 1, 0, 0]);
         let was = c.all(page)[c.chosen[page as usize]].clone();
         let mut seen = opened().seen;
         seen.conversations
@@ -402,7 +404,7 @@ fn what_is_read_again_keeps_what_is_chosen_on_each_page() {
 #[test]
 fn a_click_in_a_column_of_data_opens_one() {
     let mut c = control();
-    let shown = after(&mut c, &[Key::Char('2')], 110, 16);
+    let shown = after(&mut c, &[Key::Char('1')], 110, 16);
     let row = shown.lines().position(|l| l.contains("Write a parser"));
     let row = row.unwrap() as u16;
     // In the empty column nothing opens, but the keys go there.
@@ -446,7 +448,7 @@ fn the_plugins_are_in_the_steps_of_a_turn_and_of_training() {
         plugin("search-policy", "", &["search"]),
         missing,
     ]);
-    let keys = [Key::Char('4'), Key::Right, Key::Right];
+    let keys = [Key::Char('3'), Key::Right, Key::Right];
     let mut all = vec![snapshot(&drawn(&mut c, &keys, 110, 24), true)];
     // Up and down go through a step, then to the one in the other row.
     let ways = [
@@ -461,7 +463,7 @@ fn the_plugins_are_in_the_steps_of_a_turn_and_of_training() {
     ];
     for (key, at) in ways {
         c.key(key);
-        assert_eq!((c.step, c.chosen[3]), at);
+        assert_eq!((c.step, c.chosen[2]), at);
     }
     // With less room, what is chosen is still in sight.
     c.choose_in(3, 2);
@@ -481,7 +483,7 @@ fn the_plugins_are_in_the_steps_of_a_turn_and_of_training() {
     assert_eq!(c.step, 0);
     all.push(after(&mut c, &[Key::Down], 80, 24));
     for key in [Key::Escape, Key::Left] {
-        c.go(3);
+        c.go(2);
         c.choose_in(0, 0);
         c.key(key);
         assert!(c.home());
@@ -494,7 +496,7 @@ fn a_source_or_a_log_that_cannot_be_read_is_said() {
     let mut c = control();
     c.seen.agent = Err("/no/source is not a git repo".into());
     c.seen.unread = vec!["conv_x: corrupt".into()];
-    let all = ['1', '3', '4'].map(|page| after(&mut c, &[Key::Char(page)], 60, 9));
+    let all = ['1', '2', '3'].map(|page| after(&mut c, &[Key::Char(page)], 60, 9));
     insta::assert_snapshot!(all.join("\n"));
     // There is nothing to open.
     c.key(Key::Right);
@@ -504,14 +506,14 @@ fn a_source_or_a_log_that_cannot_be_read_is_said() {
 #[test]
 fn the_choice_stays_in_the_list_and_in_sight() {
     let mut c = control();
-    // Room for one of the list.
-    let last = after(&mut c, &[Key::End, Key::Down, Key::PageDown], 60, 6);
-    assert!(last.contains("Fix the"), "{last}");
-    let first = after(&mut c, &[Key::PageUp, Key::Home, Key::Up], 60, 6);
-    assert!(first.contains("Sort the photos"), "{first}");
+    // Room for one of the column.
+    let last = after(&mut c, &[Key::End, Key::Down, Key::PageDown], 60, 9);
+    assert!(last.contains("◉ Fix the"), "{last}");
+    let first = after(&mut c, &[Key::PageUp, Key::Home, Key::Up], 60, 9);
+    assert!(first.contains("◉ Sort the photos"), "{first}");
     // Each page keeps its own, and Escape goes back to it.
     c.key(Key::Down);
-    for key in [Key::Char('2'), Key::Char('1'), Key::Right] {
+    for key in [Key::Char('2'), Key::Char('1'), Key::Char('v')] {
         c.key(key);
     }
     assert!(c.inside());
@@ -519,11 +521,11 @@ fn the_choice_stays_in_the_list_and_in_sight() {
     assert_eq!((c.chosen, c.inside()), ([1, 0, 0, 0], false));
     // A list that got shorter, and one that is empty.
     c.seen.conversations.truncate(1);
-    assert!(after(&mut c, &[], 60, 6).contains("Sort the photos"));
+    assert!(after(&mut c, &[], 60, 9).contains("Sort the photos"));
     c.seen.conversations.clear();
     c.open = None;
     assert_eq!(c.key(Key::Enter), Then::Stay);
-    after(&mut c, &[Key::Down, Key::Right], 60, 6);
+    after(&mut c, &[Key::Down, Key::Char('v')], 60, 9);
     assert!(!c.inside() && c.open.is_none());
 }
 
@@ -531,12 +533,12 @@ fn the_choice_stays_in_the_list_and_in_sight() {
 fn a_click_opens_one_and_the_wheel_moves() {
     let mut c = control();
     // The frames, the name and the keys choose nothing.
-    after(&mut c, &[Key::Char('3')], 110, 20);
+    after(&mut c, &[Key::Char('2')], 110, 20);
     let list = c.list;
     for row in [0, 1, list.y - 1, list.bottom(), 19] {
         c.key(press(list.x, row));
-        assert_eq!(c.chosen[2], 0, "{row}");
-        after(&mut c, &[Key::Char('3')], 110, 20);
+        assert_eq!(c.chosen[1], 0, "{row}");
+        after(&mut c, &[Key::Char('2')], 110, 20);
     }
     // The first row of the second, then the one that leads to the third. The
     // keys stay in the graph, also from the window.
@@ -549,13 +551,13 @@ fn a_click_opens_one_and_the_wheel_moves() {
         assert!(!c.inside());
     }
     c.key(mouse(MouseDid::WheelUp, list.x, list.y));
-    assert_eq!(c.chosen[2], 0);
+    assert_eq!(c.chosen[1], 0);
     // On the window it scrolls what is there, and chooses nothing.
     after(&mut c, &[Key::Down], 110, 10);
     let wheel = mouse(MouseDid::WheelDown, c.inner.x, c.inner.y);
     let shown = after(&mut c, &[wheel], 110, 10);
     assert!(!shown.contains("2026-12-03 10:15"), "{shown}");
-    assert_eq!((c.chosen[2], c.inside()), (1, false));
+    assert_eq!((c.chosen[1], c.inside()), (1, false));
 }
 
 #[test]
@@ -579,7 +581,7 @@ fn a_card_for_each_page_wide_and_narrow() {
 fn the_cards_open_the_pages_and_escape_goes_back() {
     let mut c = home();
     let shown = after(&mut c, &[], 88, 18);
-    for (k, (_, name)) in PAGES.iter().enumerate() {
+    for (k, (_, name)) in PAGES.iter().enumerate().take(3) {
         // A click on the card, by its name.
         let (y, row) = shown
             .lines()
@@ -594,7 +596,7 @@ fn the_cards_open_the_pages_and_escape_goes_back() {
         // In the data, right goes to the next column; and a plugin is all
         // in sight, with nothing to go back from.
         match PAGES[k].0 {
-            Page::Data => c.key(Key::Enter),
+            Page::Data => c.key(Key::Char('v')),
             _ => c.key(Key::Right),
         };
         if PAGES[k].0 != Page::Plugins {
@@ -649,9 +651,9 @@ fn the_cards_open_the_pages_and_escape_goes_back() {
             "{width}"
         );
     }
-    c.key(Key::Char('2'));
+    c.key(Key::Char('1'));
     // The name goes back, from inside too; elsewhere there is nothing.
-    after(&mut c, &[Key::Enter], 88, 18);
+    after(&mut c, &[Key::Char('v')], 88, 18);
     assert!(c.inside());
     after(&mut c, &[press(3, 0)], 88, 18);
     assert!(c.home() && !c.inside());
@@ -694,7 +696,7 @@ fn what_a_version_changed_is_by_plugin() {
 #[test]
 fn a_drag_in_the_window_copies_what_it_goes_over() {
     let mut c = control();
-    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 20);
+    after(&mut c, &[Key::Char('2'), Key::Down, Key::Down], 110, 20);
     let Rect { x, y, .. } = c.inner;
     // From the date to past the end of the next row.
     let date = x + 12;
@@ -721,7 +723,7 @@ fn a_drag_in_the_window_copies_what_it_goes_over() {
 #[test]
 fn a_drag_faster_than_the_screen_selects_what_is_under_the_mouse() {
     let mut c = control();
-    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 10);
+    after(&mut c, &[Key::Char('2'), Key::Down, Key::Down], 110, 10);
     let Rect { x, y, height, .. } = c.inner;
     c.key(press(x, y));
     // Past the end many times, with nothing drawn, then back in.
@@ -738,7 +740,7 @@ fn a_drag_faster_than_the_screen_selects_what_is_under_the_mouse() {
 #[test]
 fn a_drag_past_the_edge_scrolls_and_goes_on() {
     let mut c = control();
-    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 10);
+    after(&mut c, &[Key::Char('2'), Key::Down, Key::Down], 110, 10);
     c.key(press(c.inner.x, c.inner.y));
     let mut before = String::new();
     loop {
@@ -821,18 +823,22 @@ fn the_box_starts_a_conversation_and_enter_goes_on_with_one() {
     c.key(Key::Up);
     assert_eq!(c.key(Key::Char('q')), Then::Leave);
 
-    // In Archive, from the list and from inside, and nowhere else.
+    // In Data, from the trajectories and from inside of one, and nowhere else.
     c.renew(home().seen, now);
     c.key(Key::Char('1'));
     c.key(Key::Down);
     let on = || Then::Chat(Chat::Resume("conv_full".into()));
     assert_eq!(c.key(Key::Enter), on());
-    after(&mut c, &[Key::Right], 90, 18);
+    after(&mut c, &[Key::Char('v')], 90, 18);
     assert!(c.inside());
     assert_eq!(c.key(Key::Enter), on());
     let chat = Chat::Resume("conv_full".into());
     c.came_back(&chat, Ok(()), home().seen, now);
     assert_eq!(c.chosen[0], 0);
+    c.go_to_column(ENVS);
+    assert_eq!(c.key(Key::Enter), Then::Stay);
+    c.key(Key::Escape);
+    c.go_to_column(TRAJECTORIES);
     assert_eq!(c.key(Key::Char('2')), Then::Stay);
     assert_eq!(c.key(Key::Enter), Then::Stay);
     c.key(Key::Escape);
@@ -861,12 +867,12 @@ fn a_click_types_in_the_box_or_picks_the_folder() {
     // Outside the list closes it, and a card opens its page.
     after(
         &mut c,
-        &[Key::Tab, press(20, row(&shown, "Archive") + 1)],
+        &[Key::Tab, press(20, row(&shown, " Data ") + 1)],
         120,
         24,
     );
     assert!(c.home() && !c.start.picking());
-    c.key(press(20, row(&shown, "Archive") + 1));
+    c.key(press(20, row(&shown, " Data ") + 1));
     assert!(!c.home() && c.focus != Focus::Start);
 }
 
@@ -928,7 +934,7 @@ fn the_axolotl_is_beside_the_cards_if_there_is_room() {
 }
 
 #[test]
-fn a_conversation_is_renamed_under_the_box_and_in_the_archive() {
+fn a_conversation_is_renamed_under_the_box_and_in_data() {
     let (_tmp, mut c) = with_pins();
     c.key(Key::Down);
     c.focus = Focus::Listed("conv_full".into());
@@ -957,7 +963,7 @@ fn a_conversation_is_renamed_under_the_box_and_in_the_archive() {
         let shown = after(&mut c, keys, 90, 26);
         assert!(shown.contains("▌ Date parser q"), "{shown}");
     }
-    // The same in the archive, also from inside of one.
+    // The same in the data, also from inside of one.
     c.go(0);
     let k = c
         .seen
@@ -1030,7 +1036,7 @@ fn the_conversations_under_the_box_are_chosen_opened_and_pinned() {
     assert_eq!(c.sections().map(|s| s.len()), [1, 1, 1]);
     // Its page opens, as another terminal has the chat.
     let shown = after(&mut c, &[Key::Enter], 90, 26);
-    assert!(shown.contains("axolet › Archive") && shown.contains("another terminal"));
+    assert!(shown.contains("axolet › Data") && shown.contains("another terminal"));
     assert!(!c.home() && c.inside() && c.chosen[0] == 1);
     all.push(after(&mut c, &[Key::Escape], 90, 26));
     insta::assert_snapshot!(all.join("\n"));
@@ -1102,11 +1108,11 @@ fn more_than_there_is_room_for_scrolls_with_the_choice() {
 }
 
 #[test]
-fn the_archive_pins_too_and_keeps_its_choice_when_the_order_changes() {
+fn the_data_pins_too_and_keeps_its_choice_when_the_order_changes() {
     let (_tmp, mut c) = with_pins();
     c.go(0);
     let shown = after(&mut c, &[Key::Down, Key::Char('p')], 110, 16);
-    assert!(shown.contains("pinned · 2026-12-03"), "{shown}");
+    assert!(shown.contains("pinned · 9 calls"), "{shown}");
     let mut seen = opened().seen;
     seen.conversations.swap(0, 1);
     let now = c.now;
@@ -1116,7 +1122,7 @@ fn the_archive_pins_too_and_keeps_its_choice_when_the_order_changes() {
 }
 
 #[test]
-fn a_conversation_is_deleted_in_the_archive_once_you_say_yes() {
+fn a_conversation_is_deleted_in_the_data_once_you_say_yes() {
     use event_log::{BlobStore, Content, EventDraft, JsonlStore, LocalBlobStore, LogStore};
     use types::{Body, By, InputBody};
     let (tmp, mut c) = with_pins();
@@ -1142,10 +1148,10 @@ fn a_conversation_is_deleted_in_the_archive_once_you_say_yes() {
     c.focus = Focus::Listed(id.0.clone());
     c.key(Key::Char('D'));
     assert!(c.home() && c.over.is_none());
-    // In the archive it asks, and only a yes is one.
+    // In the data it asks, and only a yes is one.
     c.go(0);
-    let list = after(&mut c, &[Key::Down], 90, 9);
-    let asks = after(&mut c, &[Key::Char('D')], 90, 9);
+    let list = after(&mut c, &[Key::Down], 90, 15);
+    let asks = after(&mut c, &[Key::Char('D')], 90, 15);
     insta::assert_snapshot!([list, asks].join("\n"));
     for no in [Key::Escape, Key::Enter, Key::Char('D'), press(3, 3)] {
         c.over = Some(Over::Delete(id.0.clone()));
@@ -1157,8 +1163,10 @@ fn a_conversation_is_deleted_in_the_archive_once_you_say_yes() {
     assert_eq!(c.key(Key::Char('y')), Then::Delete(id.0.clone()));
     assert!(c.over.is_none());
     // Nor from inside of one, or on another page.
-    after(&mut c, &[Key::Right, Key::Char('D')], 90, 9);
+    after(&mut c, &[Key::Char('v'), Key::Char('D')], 90, 9);
     assert!(c.inside() && c.over.is_none());
+    after(&mut c, &[Key::Escape, Key::Right, Key::Char('D')], 90, 9);
+    assert!(c.column == ENVS && c.over.is_none());
     after(&mut c, &[Key::Char('2'), Key::Char('D')], 90, 9);
     assert!(c.over.is_none());
 
@@ -1176,7 +1184,7 @@ fn a_conversation_is_deleted_in_the_archive_once_you_say_yes() {
 }
 
 #[test]
-fn enter_in_the_archive_only_reads_one_that_runs_elsewhere() {
+fn enter_in_the_data_only_reads_one_that_runs_elsewhere() {
     let mut c = control();
     c.seen.conversations[0].live = true;
     for keys in [&[Key::Enter][..], &[Key::Enter]] {
@@ -1262,22 +1270,14 @@ fn the_settings_are_in_the_middle_of_the_screen() {
 #[test]
 fn the_settings_go_back_to_the_page_they_were_opened_on() {
     let mut c = control();
-    c.key(Key::Char('3'));
+    c.key(Key::Char('2'));
     for leave in [Key::Escape, Key::Char('s')] {
         c.over = Some(Over::Settings(settings(&[])));
         assert!(after(&mut c, &[], 100, 20).contains("axolet › Settings"));
         assert_eq!(c.key(leave), Then::Stay);
         assert!(after(&mut c, &[], 100, 20).contains("axolet › Versions"));
     }
-    // From above the cards, and from a page. This one has no source
-    // to read, which is said.
-    c.key(Key::Char('n'));
-    let shown = after(&mut c, &[], 100, 20);
-    let on = |l: &str| l.find(GEAR).map(|at| l[..at].chars().count() as u16);
-    let mut rows = shown.lines().enumerate();
-    let (row, col) = rows.find_map(|(y, l)| Some((y as u16, on(l)?))).unwrap();
-    c.key(press(col + 1, row));
-    assert!(c.home() && c.failed.take().is_some());
+    // This one has no source to read, which is said.
     c.key(Key::Char('n'));
     c.key(Key::Up);
     c.key(Key::Char('s'));
@@ -1286,6 +1286,67 @@ fn the_settings_go_back_to_the_page_they_were_opened_on() {
     // In the box it is a letter.
     c.key(Key::Char('s'));
     assert!(c.over.is_none() && c.failed.is_none());
+}
+
+#[test]
+fn the_card_of_the_settings_opens_them_and_escape_goes_back_to_it() {
+    // This one has no source to read, which is said on the cards.
+    let on = |c: &Control| c.home() && c.focus == Focus::Cards && c.page == Page::Settings;
+    let mut c = home();
+    let card = {
+        after(&mut c, &[], 88, 18);
+        c.cards[Page::Settings as usize]
+    };
+    for keys in [
+        &[Key::Char('4')][..],
+        &[Key::Char('3'), Key::Tab],
+        &[press(card.x + 3, card.y + 1)],
+        &[Key::Down, Key::Right, Key::Enter],
+    ] {
+        let mut c = home();
+        after(&mut c, &[], 88, 18);
+        after(&mut c, keys, 88, 18);
+        assert!(on(&c) && c.failed.is_some(), "{keys:?}");
+        c.failed = None;
+        // As if it had one.
+        c.over = Some(Over::Settings(settings(&[])));
+        assert_eq!(c.key(Key::Escape), Then::Stay);
+        assert!(on(&c) && c.over.is_none());
+        // Tab goes round, to the first page.
+        c.over = Some(Over::Settings(settings(&[])));
+        c.key(Key::Tab);
+        assert!(c.over.is_none() && !c.home() && c.page == Page::Data);
+    }
+    // One that is changed is on the card.
+    let mut manifest = manifest();
+    manifest.model.name = "big \x1b[2J model".into();
+    manifest.allow = types::Allow::Edits;
+    manifest.plugins.context.push(::versions::SKILLS.into());
+    manifest.mcp.clear();
+    c.seen.agent.as_mut().ok().unwrap().manifest = Ok(manifest);
+    let shown = after(&mut c, &[], 88, 18);
+    for part in [
+        "big \\x1b[2J model",
+        "permissions: edits",
+        "0 MCP servers · skills on",
+    ] {
+        assert!(shown.contains(part), "{part} {shown}");
+    }
+    c.seen.agent.as_mut().ok().unwrap().manifest = Err("axolet.toml: no model".into());
+    assert!(after(&mut c, &[], 88, 18).contains("axolet.toml: no model"));
+}
+
+#[test]
+fn a_conversation_with_nothing_sent_is_there_to_delete_and_is_no_trajectory() {
+    let mut c = control();
+    let shown = after(&mut c, &[Key::Down, Key::Down], 110, 24);
+    assert!(shown.contains("Trajectories 3") && shown.contains("◉ (nothing sent)"));
+    assert!(shown.contains("No env: nothing was sent"), "{shown}");
+    c.key(Key::Char('D'));
+    assert_eq!(c.key(Key::Char('y')), Then::Delete("conv_empty".into()));
+    for column in [ENVS, RL_ENVS] {
+        assert!(c.column(column).iter().all(|d| d.talk.id != "conv_empty"));
+    }
 }
 
 #[test]

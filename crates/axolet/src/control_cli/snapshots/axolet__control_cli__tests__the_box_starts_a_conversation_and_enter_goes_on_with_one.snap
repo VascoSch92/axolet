@@ -3,16 +3,16 @@ source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
   axolet                                                                                  ┊
-                                                                              [docs] [⚙]  ┊
- ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
- │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
- │                                          ││ 0 RL envs                                │ ┊
+                                                                                  [docs]  ┊
+ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮ ┊
+ │ 3 trajectories                           ││ 2 versions                               │ ┊
+ │ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │ ┊
+ │ 0 RL envs                                ││ 1 fork · not all committed               │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
- ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
- │ 2 versions                               ││ 3 plugins                                │ ┊
- │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
- │ 1 fork · not all committed               ││ 1 missing                                │ ┊
+ ╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮ ┊
+ │ 3 plugins                                ││ small-model                              │ ┊
+ │ 2 active                                 ││ permissions: ask                         │ ┊
+ │ 1 missing                                ││ 1 MCP server · skills off                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
@@ -22,16 +22,16 @@ expression: "all.join(\"\\n\")"
              enter start   tab folder   ↑ cards   ↓ conversations   esc leave             ┊
 
   axolet                                                                                  ┊
-                                                                              [docs] [⚙]  ┊
- ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
- │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
- │                                          ││ 0 RL envs                                │ ┊
+                                                                                  [docs]  ┊
+ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮ ┊
+ │ 3 trajectories                           ││ 2 versions                               │ ┊
+ │ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │ ┊
+ │ 0 RL envs                                ││ 1 fork · not all committed               │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
- ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
- │ 2 versions                               ││ 3 plugins                                │ ┊
- │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
- │ 1 fork · not all committed               ││ 1 missing                                │ ┊
+ ╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮ ┊
+ │ 3 plugins                                ││ small-model                              │ ┊
+ │ 2 active                                 ││ permissions: ask                         │ ┊
+ │ 1 missing                                ││ 1 MCP server · skills off                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
@@ -46,46 +46,46 @@ expression: "all.join(\"\\n\")"
 0 #f0a1ba+1|e
 0 #fab2c8+1|t
 1 dim|[docs]
-1 dim|[⚙]
 2 border|╭
-2 dim| Archive 
-2 border|─────────────────────────────────╮╭
 2 dim| Data 
-2 border|────────────────────────────────────╮
+2 border|────────────────────────────────────╮╭
+2 dim| Versions 
+2 border|────────────────────────────────╮
 3 border|│
-3 1|4 conversations
-3 border|││
 3 1|3 trajectories
+3 border|││
+3 1|2 versions
 3 border|│
 4 border|│
-4 dim|4 this week
-4 border|││
 4 dim|1 env · 0 ready to run
+4 border|││
+4 dim|axolet 0.1.0 · yours aaaaaaaa
 4 border|│
 5 border|│
-5 border|││
 5 dim|0 RL envs
+5 border|││
+5 ask|1 fork · not all committed
 5 border|│
 6 border|╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯
 7 border|╭
-7 dim| Versions 
-7 border|────────────────────────────────╮╭
 7 dim| Plugins 
-7 border|─────────────────────────────────╮
+7 border|─────────────────────────────────╮╭
+7 dim| Settings 
+7 border|────────────────────────────────╮
 8 border|│
-8 1|2 versions
-8 border|││
 8 1|3 plugins
+8 border|││
+8 1|small-model
 8 border|│
 9 border|│
-9 dim|axolet 0.1.0 · yours aaaaaaaa
-9 border|││
 9 dim|2 active
+9 border|││
+9 dim|permissions: ask
 9 border|│
 10 border|│
-10 ask|1 fork · not all committed
-10 border|││
 10 error|1 missing
+10 border|││
+10 dim|1 MCP server · skills off
 10 border|│
 11 border|╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯
 13 you|╭
@@ -108,16 +108,16 @@ expression: "all.join(\"\\n\")"
 17 dim| conversations
 
   axolet                                                                                  ┊
-                                                                              [docs] [⚙]  ┊
- ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
- │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
- │                                          ││ 0 RL envs                                │ ┊
+                                                                                  [docs]  ┊
+ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮ ┊
+ │ 3 trajectories                           ││ 2 versions                               │ ┊
+ │ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │ ┊
+ │ 0 RL envs                                ││ 1 fork · not all committed               │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
- ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
- │ 2 versions                               ││ 3 plugins                                │ ┊
- │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
- │ 1 fork · not all committed               ││ 1 missing                                │ ┊
+ ╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮ ┊
+ │ 3 plugins                                ││ small-model                              │ ┊
+ │ 2 active                                 ││ permissions: ask                         │ ┊
+ │ 1 missing                                ││ 1 MCP server · skills off                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
  ╭ Folder ──────────────────────────────────────────────────────────────────────────────╮ ┊
  │ ❯  Type to find one, or a path                                                       │ ┊
@@ -127,16 +127,16 @@ expression: "all.join(\"\\n\")"
                       ↑↓ choose   enter take   tab go in   esc back                       ┊
 
   axolet                                                                                  ┊
-                                                                              [docs] [⚙]  ┊
- ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
- │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
- │                                          ││ 0 RL envs                                │ ┊
+                                                                                  [docs]  ┊
+ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮ ┊
+ │ 3 trajectories                           ││ 2 versions                               │ ┊
+ │ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │ ┊
+ │ 0 RL envs                                ││ 1 fork · not all committed               │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
- ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
- │ 2 versions                               ││ 3 plugins                                │ ┊
- │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
- │ 1 fork · not all committed               ││ 1 missing                                │ ┊
+ ╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮ ┊
+ │ 3 plugins                                ││ small-model                              │ ┊
+ │ 2 active                                 ││ permissions: ask                         │ ┊
+ │ 1 missing                                ││ 1 MCP server · skills off                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊

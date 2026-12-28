@@ -5,13 +5,13 @@ use tui::draw::one_row;
 use tui::ratatui::buffer::Buffer;
 use tui::ratatui::layout::{Constraint, Layout, Rect};
 use tui::ratatui::style::{Modifier, Style as Look};
-use tui::ratatui::text::{Line, Span};
-use tui::ratatui::widgets::Widget;
+use tui::ratatui::text::Line;
 use tui::{Spans, Style};
+use versions::SKILLS;
 
-use super::archive::task;
-use super::data::{ENVS, RL_ENVS, TRAJECTORIES};
+use super::data::{ENVS, RL_ENVS};
 use super::list::{count, framed, short};
+use super::talks::task;
 use super::{Control, Focus, PAGES, Page};
 use crate::overview::Talk;
 use crate::text::clean_line;
@@ -36,10 +36,7 @@ pub(super) const HIGH: u16 = 2 + 2 * CARD + 1 + 3 + 2 + LISTED as u16;
 /// under the other.
 const BESIDE: u16 = 72;
 
-/// What opens the settings, above the card of the data.
-pub(super) const GEAR: &str = "[⚙]";
-
-/// What opens the docs, at its left.
+/// What opens the docs, above the cards.
 pub(super) const DOCS: &str = "[docs]";
 
 /// The version that the card shows. A fixed one in the tests, so a release
@@ -49,8 +46,6 @@ const VERSION: &str = if cfg!(test) {
 } else {
     env!("CARGO_PKG_VERSION")
 };
-
-const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// A page in the middle of the screen, as wide and high as the home page is at
 /// most, so that nothing moves from one to the next: where its name, the rest
@@ -102,25 +97,16 @@ impl Control {
         (0..all.len()).find_map(|k| Some((k, at(&all[k])?)))
     }
 
-    /// What opens the settings, and beside it what opens the docs, at the end
-    /// of the row just above the cards, or of the row of the name if there is
-    /// no other: over the corner of the last card in their first row, as far
-    /// inside it as the name is on the left.
-    fn draw_gear(&mut self, row: Rect, buffer: &mut Buffer) {
-        let gear = Line::from(Span::styled(GEAR, look(Style::Dim)));
-        let wide = gear.width() as u16;
-        // It covers nothing in a row with no room.
-        if row.height == 0 || row.width < 8 * wide {
-            return;
-        }
-        self.gear = Rect::new(row.right() - wide - 1, row.y, wide, 1);
-        gear.render(self.gear, buffer);
+    /// What opens the docs, at the end of the row just above the cards, or of
+    /// the row of the name if there is no other: over the corner of the last
+    /// card in their first row, as far inside it as the name is on the left.
+    fn draw_docs(&mut self, row: Rect, buffer: &mut Buffer) {
         let wide = DOCS.len() as u16;
-        // Nor the name, if that is in this row.
-        if self.gear.x < row.x + 2 * wide + 4 {
+        // It covers nothing in a row with no room, nor the name.
+        if row.height == 0 || row.width < 3 * wide {
             return;
         }
-        self.docs = Rect::new(self.gear.x - wide - 1, row.y, wide, 1);
+        self.docs = Rect::new(row.right() - wide - 1, row.y, wide, 1);
         buffer.set_string(self.docs.x, row.y, DOCS, look(Style::Dim));
     }
 
@@ -152,7 +138,7 @@ impl Control {
         ])
         .areas(body);
         self.bar(name, buffer);
-        self.draw_gear(if gap > 0 { under } else { name }, buffer);
+        self.draw_docs(if gap > 0 { under } else { name }, buffer);
         self.draw_cards(rest, buffer);
         self.keys(keys, buffer);
     }
@@ -178,7 +164,8 @@ impl Control {
             let width = usize::from(inner.width).saturating_sub(2);
             let mut about = self.about(page);
             // With no room for all, what needs you is the last to go.
-            if inner.height < 3 && page != Page::Data && !about[2].is_empty() {
+            let needs = matches!(page, Page::Versions | Page::Plugins);
+            if inner.height < 3 && needs && !about[2].is_empty() {
                 about.swap(1, 2);
             }
             for (row, y) in about.iter().zip(inner.top()..inner.bottom()) {
@@ -262,26 +249,18 @@ impl Control {
         let dim = |text: String| vec![(Style::Dim, text)];
         let error = |text: String| vec![(Style::Error, text)];
         match page {
-            Page::Archive => {
-                let all = &seen.conversations;
-                let week = self.now.saturating_sub(WEEK_MS);
-                let lately = all.iter().filter(|t| t.last.as_ms() >= week).count();
-                let unread = seen.unread.len();
-                [
-                    bold(count(all.len(), "conversation")),
-                    dim(format!("{lately} this week")),
-                    if unread > 0 {
-                        error(format!("{} can't be read", count(unread, "log")))
-                    } else {
-                        Vec::new()
-                    },
-                ]
-            }
             Page::Data => [
-                bold(match self.column(TRAJECTORIES).len() {
-                    1 => "1 trajectory".into(),
-                    n => format!("{n} trajectories"),
-                }),
+                {
+                    let mut row = bold(match self.trajectories().count() {
+                        1 => "1 trajectory".into(),
+                        n => format!("{n} trajectories"),
+                    });
+                    if !seen.unread.is_empty() {
+                        let unread = count(seen.unread.len(), "log");
+                        row.push((Style::Error, format!(" · {unread} can't be read")));
+                    }
+                    row
+                },
                 dim({
                     let envs = self.column(ENVS);
                     let made = envs.iter().filter(|d| d.is().is_some()).count();
@@ -335,6 +314,24 @@ impl Control {
                 }
                 Err(e) => [error(clean_line(e)), Vec::new(), Vec::new()],
             },
+            Page::Settings => {
+                let agent = seen.agent.as_ref().map_err(String::as_str);
+                match agent.and_then(|a| a.manifest.as_ref().map_err(String::as_str)) {
+                    Ok(m) => {
+                        let told = m.plugins.context.iter().any(|name| name == SKILLS);
+                        let skills = if told { "on" } else { "off" };
+                        [
+                            bold(clean_line(&m.model.name)),
+                            dim(format!("permissions: {}", m.allow.name())),
+                            dim(format!(
+                                "{} · skills {skills}",
+                                count(m.mcp.len(), "MCP server")
+                            )),
+                        ]
+                    }
+                    Err(e) => [error(clean_line(e)), Vec::new(), Vec::new()],
+                }
+            }
         }
     }
 }

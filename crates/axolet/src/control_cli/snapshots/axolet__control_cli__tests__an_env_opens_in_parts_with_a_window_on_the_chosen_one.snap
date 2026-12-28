@@ -172,8 +172,8 @@ expression: "all.join(\"\\n\")"
            ╭ Trajectories 3 ─────────╮   ╭ Envs 2 ──────────────────╮   ╭ RL envs 1 ──────────────╮           ┊
            │   Sort the photos       │   │ ◉ Write a parser for da… │   │ ◉ Write a parser for d… │           ┊
            │ ◉ Write a parser for d… │   │   Held back by training  │   │                         │           ┊
-           │   Fix the \x1b[2J build │ → │                          │ → │                         │           ┊
-           │                         │   │                          │   │                         │           ┊
+           │   (nothing sent)        │ → │                          │ → │                         │           ┊
+           │   Fix the \x1b[2J build │   │                          │   │                         │           ┊
            ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯           ┊
            ╭ Write a parser for dates, with tests for leap years ─────────────────────────────────╮           ┊
            │ The files a conversation started from, to do its task again.                         │           ┊
@@ -182,15 +182,15 @@ expression: "all.join(\"\\n\")"
            ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
                          ←→ column   ↑↓ choose   enter open   esc home   r read again                         ┊
 
-       axolet                                                                      [docs] [⚙]       ┊
-  ▀▄█ ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮      ┊
-   ▄▄▄│ 4 conversations                          ││ 3 trajectories                           │      ┊
-  ██▀▀│ 4 this week                              ││ 2 envs · 1 ready to run                  │      ┊
-  ████│                                          ││ 1 RL env                                 │      ┊
+       axolet                                                                          [docs]       ┊
+  ▀▄█ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮      ┊
+   ▄▄▄│ 3 trajectories                           ││ 2 versions                               │      ┊
+  ██▀▀│ 2 envs · 1 ready to run                  ││ axolet 0.1.0 · yours aaaaaaaa            │      ┊
+  ████│ 1 RL env                                 ││ 1 fork · not all committed               │      ┊
   ██▀▀╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
-  ▀███╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮      ┊
-   ▄▄ │ 2 versions                               ││ 3 plugins                                │      ┊
-  ▀ ▀ │ 1 fork · not all committed               ││ 1 missing                                │      ┊
+  ▀███╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮      ┊
+   ▄▄ │ 3 plugins                                ││ small-model                              │      ┊
+  ▀ ▀ │ 1 missing                                ││ permissions: ask                         │      ┊
       ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
       ╭ New conversation ────────────────────────────────────────────────────────────────────╮      ┊
       │ ❯ What should axolet do?                                                             │      ┊
@@ -200,7 +200,7 @@ expression: "all.join(\"\\n\")"
             axolet › Data                                                                                     ┊
                                                                                                               ┊
            ╭ Trajectories 3 ─────────╮   ╭ Envs 1 ──────────────────╮   ╭ RL envs 0 ──────────────╮           ┊
-           │   Sort the photos       │   │ ◉ Write a parser for da… │   │                         │           ┊
+           │   Sort the photos       ┃   │ ◉ Write a parser for da… │   │                         │           ┊
            │ ◉ Write a parser for d… │ → │                          │ → │                         │           ┊
            ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯           ┊
            ╭ Write a parser for dates, with tests for leap years ─────────────────────────────────╮           ┊

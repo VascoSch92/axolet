@@ -2,7 +2,6 @@
 //! the agent on one screen. Of all that it only changes the conversations,
 //! which it names, pins and deletes, and the agent's settings.
 
-mod archive;
 mod data;
 mod env;
 mod home;
@@ -11,6 +10,7 @@ mod list;
 mod mouse;
 mod plugins;
 mod running;
+mod talks;
 #[cfg(test)]
 mod tests;
 mod versions;
@@ -32,7 +32,6 @@ use tui::{Colors, Panel, Selection, Spans, Style};
 
 use crate::axolotl;
 use crate::axolotl::Pose;
-use crate::list_cli::words;
 use crate::overview::{Overview, Talk};
 use crate::recent::Pins;
 use crate::rename::Rename;
@@ -40,18 +39,15 @@ use crate::settings::Settings;
 use crate::start::{Start, folders};
 use crate::story::Story;
 use crate::text::clean_line;
-use archive::{delete, place, task};
 use data::TRAJECTORIES;
 use env::Parts;
-use list::{Item, List, count, framed};
+use list::{Item, List, count, framed, noted};
 use plugins::{ROW, STEPS, about_plugin};
 use running::{Ended, Running};
+use talks::delete;
 use versions::{Shown, about_changes, shown};
 
 pub(crate) use list::day;
-
-/// From this width on, what is chosen is shown beside the list.
-const WIDE: u16 = 90;
 
 /// How often the lists under the box are read again.
 const FOLLOW_MS: u64 = 2_000;
@@ -258,17 +254,18 @@ fn browse(url: &str) {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
-    Archive,
     Data,
     Versions,
     Plugins,
+    /// Not a page of its own: its card opens the settings.
+    Settings,
 }
 
 const PAGES: [(Page, &str); 4] = [
-    (Page::Archive, "Archive"),
     (Page::Data, "Data"),
     (Page::Versions, "Versions"),
     (Page::Plugins, "Plugins"),
+    (Page::Settings, "Settings"),
 ];
 
 /// What to do after a key.
@@ -361,8 +358,6 @@ struct Control {
     lists: [(Rect, usize); 3],
     /// What the axolotl beside the cards does.
     pose: Pose,
-    /// Where what opens the settings is, as last drawn.
-    gear: Rect,
     /// Where what opens the docs is, as last drawn.
     docs: Rect,
     /// What it does now, while it takes no keys.
@@ -420,7 +415,7 @@ impl Control {
             seen,
             store,
             source,
-            page: Page::Archive,
+            page: Page::Data,
             chosen: [0; 4],
             column: 0,
             frames: [Rect::ZERO; 3],
@@ -443,7 +438,6 @@ impl Control {
             lists: [(Rect::ZERO, 0); 3],
             start,
             pose: Pose::default(),
-            gear: Rect::ZERO,
             docs: Rect::ZERO,
             busy: None,
             running: Vec::new(),
@@ -474,7 +468,6 @@ impl Control {
     /// What tells apart each one of the list of `page`, in its order.
     fn all(&self, page: Page) -> Vec<String> {
         match page {
-            Page::Archive => self.ids().collect(),
             Page::Data => {
                 let column = self.column(self.column).into_iter();
                 column.map(|d| d.id().to_string()).collect()
@@ -491,6 +484,7 @@ impl Control {
                 let step = self.step(self.step).into_iter();
                 step.map(|p| p.name.clone()).collect()
             }
+            Page::Settings => Vec::new(),
         }
     }
 
@@ -537,7 +531,9 @@ impl Control {
                 }
             }
             // It is the last one that did something now.
-            Chat::Resume(_) if ran.is_ok() => self.chosen[Page::Archive as usize] = 0,
+            Chat::Resume(_) if ran.is_ok() && self.column == TRAJECTORIES => {
+                self.chosen[Page::Data as usize] = 0;
+            }
             Chat::Resume(_) => {}
         }
         if self.home() {
@@ -559,9 +555,13 @@ impl Control {
         self.focus = Focus::Start;
     }
 
-    /// Goes to a page, on its list.
+    /// Goes to a page, on its list. The settings open over the cards.
     fn go(&mut self, page: usize) {
         self.page = PAGES[page].0;
+        if self.page == Page::Settings {
+            self.focus = Focus::Cards;
+            return self.open_settings();
+        }
         self.focus = Focus::Page;
     }
 
@@ -600,30 +600,6 @@ impl Control {
         });
         let dim = |text: String| (Style::Dim, text);
         match self.page {
-            Page::Archive => List {
-                title: count(seen.conversations.len(), "conversation"),
-                note: unread,
-                items: seen
-                    .conversations
-                    .iter()
-                    .map(|t| {
-                        let mut about = vec![dim(format!(
-                            "{} · {} · {}",
-                            day(t.last),
-                            count(t.calls, "call"),
-                            place(t)
-                        ))];
-                        if self.pins.has(&t.id) {
-                            about.insert(0, (Style::You, "pinned · ".into()));
-                        }
-                        let state = words(&t.state);
-                        if state != "idle" {
-                            about.insert(0, (Style::Ask, format!("{state} · ")));
-                        }
-                        Item::new(task(t), about)
-                    })
-                    .collect(),
-            },
             Page::Data => {
                 let data = self.data(self.column);
                 List {
@@ -675,6 +651,11 @@ impl Control {
                     items: Vec::new(),
                 },
             },
+            Page::Settings => List {
+                title: String::new(),
+                note: None,
+                items: Vec::new(),
+            },
         }
     }
 
@@ -682,10 +663,6 @@ impl Control {
     fn details(&self) -> Option<Open> {
         let k = self.chosen[self.at()];
         match self.page {
-            Page::Archive => {
-                let t = self.seen.conversations.get(k)?;
-                Some(self.story(t))
-            }
             Page::Data => {
                 let datum = *self.column(self.column).get(k)?;
                 Some(match self.column {
@@ -718,6 +695,7 @@ impl Control {
                 }
                 Some(Open::Lines(lines, 0))
             }
+            Page::Settings => None,
         }
     }
 
@@ -733,7 +711,7 @@ impl Control {
         self.lists = [(Rect::ZERO, 0); 3];
         self.frames = [Rect::ZERO; 3];
         self.steps = [(Rect::ZERO, 0); 8];
-        (self.gear, self.docs) = (Rect::ZERO, Rect::ZERO);
+        self.docs = Rect::ZERO;
         if self.settings().is_some() {
             return self.draw_settings(buffer);
         }
@@ -747,34 +725,26 @@ impl Control {
             return self.draw_versions(buffer);
         }
         self.choose(|n| n);
-        if self.page == Page::Data && self.inside() {
-            self.load();
-            if self.parts().is_some() {
+        if self.page == Page::Data {
+            if self.inside() {
+                self.load();
+            }
+            if self.inside() && self.parts().is_some() {
                 return self.draw_env(buffer);
             }
-        }
-        if self.page == Page::Data && !self.inside() {
-            return self.draw_data(buffer);
+            if self.open.is_none() {
+                self.focus = Focus::Page;
+            }
+            if !self.inside() {
+                return self.draw_data(buffer);
+            }
+            self.draw_pane(body, buffer);
+        } else {
+            // What it is of can't be read: why.
+            let List { title, note, .. } = self.items();
+            noted(note, framed(&title, true, body, buffer), buffer);
         }
         self.bar(bar, buffer);
-        self.load();
-        if self.open.is_none() {
-            self.focus = Focus::Page;
-        }
-        let [list, pane] = if self.page == Page::Data {
-            [Rect::ZERO, body]
-        } else if body.width >= WIDE {
-            let list = (body.width / 3).clamp(34, 56);
-            Layout::horizontal([Constraint::Length(list), Constraint::Min(0)]).areas(body)
-        } else if self.inside() {
-            [Rect::ZERO, body]
-        } else {
-            [body, Rect::ZERO]
-        };
-        let (items, chosen) = (self.items(), self.chosen[self.at()]);
-        (self.list, self.top) =
-            self.draw_list(items, Some(chosen), !self.inside(), self.top, list, buffer);
-        self.draw_pane(pane, buffer);
         self.keys(keys, buffer);
     }
 
