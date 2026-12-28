@@ -471,7 +471,7 @@ impl Control {
             || self.settings().is_some_and(Settings::deleting)
         {
             let ask = Span::styled("Delete it for good?", look(Style::Error));
-            return in_the_middle(self.said(vec![ask]), area, buffer);
+            return in_the_middle(self.said(vec![ask], area.width), area, buffer);
         }
         if matches!(self.over, Some(Over::Leave)) {
             let ask = match self.running.len() {
@@ -479,7 +479,7 @@ impl Control {
                 n => format!("{n} conversations still work"),
             };
             let ask = Span::styled(ask, look(Style::Ask));
-            return in_the_middle(self.said(vec![ask]), area, buffer);
+            return in_the_middle(self.said(vec![ask], area.width), area, buffer);
         }
         if let Some(why) = &self.failed {
             let why = vec![(Style::Error, clean_line(why))];
@@ -500,18 +500,27 @@ impl Control {
         if self.settings().is_some_and(|s| s.saved) {
             line.push(Span::styled("Saved", look(Style::Math)));
         }
-        in_the_middle(self.said(line), area, buffer);
+        in_the_middle(self.said(line, area.width), area, buffer);
     }
 
-    /// `line`, and after it the keys.
-    fn said(&self, mut line: Vec<Span<'static>>) -> Vec<Span<'static>> {
-        for (key, does) in self.does() {
-            if !line.is_empty() {
-                line.push(Span::raw("   "));
+    /// `line`, and after it the keys, as many as fit in `width`: the last ones
+    /// go first, but never the first one, nor the one that goes back.
+    fn said(&self, line: Vec<Span<'static>>, width: u16) -> Vec<Span<'static>> {
+        let mut does = self.does().to_vec();
+        loop {
+            let mut line = line.clone();
+            for (key, does) in &does {
+                if !line.is_empty() {
+                    line.push(Span::raw("   "));
+                }
+                line.push(Span::styled(*key, look(Style::Bold)));
+                line.push(Span::styled(format!(" {does}"), look(Style::Dim)));
             }
-            line.push(Span::styled(*key, look(Style::Bold)));
-            line.push(Span::styled(format!(" {does}"), look(Style::Dim)));
+            let wide: usize = line.iter().map(Span::width).sum();
+            match does.iter().rposition(|(key, _)| *key != "esc") {
+                Some(last) if last > 0 && wide > width.into() => does.remove(last),
+                _ => return line,
+            };
         }
-        line
     }
 }
