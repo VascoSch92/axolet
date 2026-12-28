@@ -17,7 +17,7 @@ use kernel::{CandStep, Judged, Lists, Param, Verdict, cand_next};
 use types::CandState::{self, *};
 use types::{Body, By, CandId, CandStateChange, Commit, ConversationId, PluginKind, Timestamp};
 use versions::{
-    Candidate, Error, Ledger, Rejected, Rules, SUPERSEDED, Shipped, Upstream, Versions,
+    Candidate, Edits, Error, Ledger, Rejected, Rules, SUPERSEDED, Shipped, Upstream, Versions,
 };
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -1340,7 +1340,10 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
         krate: &context_lent,
         component: &built,
     }];
-    let bump = |up: &Upstream, shipped: &[Shipped]| w.versions.bump(up, &w.host, &w.kept, shipped);
+    let bump = |up: &Upstream, shipped: &[Shipped]| {
+        let agrees = &mut |_: &Edits| true;
+        w.versions.bump(up, &w.host, &w.kept, shipped, agrees)
+    };
 
     // One commit on main. The plugin for the messages that is none is
     // bound no more, and axolet's own has its slot. The policy still works.
@@ -1484,6 +1487,108 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     );
     assert_eq!(w.main(), three);
     assert_eq!(said(&["status", "--porcelain"]), "");
+}
+
+/// A bump asks about each file that it would replace and that is not as the
+/// last one left it, and about no other, however old that is.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_bump_asks_about_what_was_edited_and_not_about_what_is_only_old() {
+    let w = World::built();
+    let pin = fs::read(w.source.join("rust-toolchain.toml")).unwrap();
+    let wit = files(&w.source.join("wit"));
+    // What it asks about, if it does, when an axolet ships `x` with these
+    // two files, and `more`. Whether it moved main is as the answer was.
+    let bump = |a: &str, b: &str, more: &[&str], yes: bool| {
+        let krate = [("a", a.as_bytes()), ("b", b.as_bytes())];
+        let mut plugins = vec![("x", &krate[..])];
+        plugins.extend(more.iter().map(|name| (*name, &krate[..])));
+        let up = Upstream {
+            by: "axolet 9",
+            toolchain: &pin,
+            wit: &lent(&wit),
+            plugins: &plugins,
+            messages: "context-basic",
+        };
+        let mut asked = None;
+        let mut agrees = |edits: &Edits| {
+            asked = Some((edits.edited.clone(), edits.unknown.clone()));
+            yes
+        };
+        let before = w.main();
+        let bumped = w
+            .versions
+            .bump(&up, &w.host, &w.kept, &[], &mut agrees)
+            .unwrap();
+        assert_eq!(bumped.is_some(), asked.is_none() || yes);
+        assert_eq!(w.main() != before, bumped.is_some());
+        asked
+    };
+    let x = |file: &str| w.source.join("plugins/x").join(file);
+    let edited = |files: &[&str]| Some((files.iter().map(|f| f.to_string()).collect(), vec![]));
+    let unknown = |files: &[&str]| Some((vec![], files.iter().map(|f| f.to_string()).collect()));
+
+    // One that is new, and then one that is only old, with a commit to the
+    // settings in between.
+    assert_eq!(bump("1", "1", &[], false), None);
+    let to = versions::Setting::Number(7);
+    let set = w.versions.set(&["budget", "model_calls"], &to, "set");
+    set.unwrap().unwrap();
+    assert_eq!(bump("2", "2", &[], false), None);
+
+    // An edit: only the file that has it. With a no it is asked again.
+    fs::write(x("a"), "yours").unwrap();
+    let yours = commit(&w.source);
+    for _ in 0..2 {
+        assert_eq!(bump("3", "3", &[], false), edited(&["plugins/x/a"]));
+        assert_eq!(fs::read_to_string(x("a")).unwrap(), "yours");
+    }
+    // One that was taken back is none.
+    git(&w.source, &["revert", "--no-edit", &yours.0]);
+    assert_eq!(bump("3", "3", &[], false), None);
+    // Nor is anything lost of one that axolet ships now too.
+    fs::write(x("b"), "4").unwrap();
+    commit(&w.source);
+    assert_eq!(bump("4", "4", &[], false), None);
+    // A file that you added goes, and one that you took out comes back.
+    fs::write(x("c"), "").unwrap();
+    fs::remove_file(x("b")).unwrap();
+    commit(&w.source);
+    let both = edited(&["plugins/x/b", "plugins/x/c"]);
+    assert_eq!(bump("4", "4", &[], true), both);
+    assert!(x("b").exists() && !x("c").exists());
+    // After a yes, what is there is axolet's again.
+    assert_eq!(bump("5", "5", &[], false), None);
+    // Of a plugin that you took out as a whole nothing is lost.
+    fs::remove_dir_all(w.source.join("plugins/x")).unwrap();
+    commit(&w.source);
+    assert_eq!(bump("5", "5", &[], false), None);
+
+    // A candidate may not change it. One that got to main all the same, as
+    // under an axolet that did not ship it, counts as yours.
+    let (id, dir) = w.candidate();
+    fs::write(dir.join("plugins/x/a"), "the agent's").unwrap();
+    commit(&dir);
+    let branch = format!("cand/{}", id.0);
+    git(&w.source, &["merge", "-q", "--ff-only", &branch]);
+    assert_eq!(bump("6", "6", &[], true), edited(&["plugins/x/a"]));
+
+    // Your own crate, whose name axolet ships now, also if a bump that did not
+    // ship it came after. Its new files are not asked about.
+    fs::create_dir(w.source.join("plugins/y")).unwrap();
+    fs::write(w.source.join("plugins/y/a"), "yours").unwrap();
+    commit(&w.source);
+    assert_eq!(bump("7", "7", &[], false), None);
+    assert_eq!(bump("7", "7", &["y"], true), unknown(&["plugins/y/a"]));
+    assert_eq!(bump("8", "8", &["y"], false), None);
+
+    // A commit that only says that it is a bump is none, and what is older
+    // than it is no longer known.
+    fs::write(x("a"), "yours").unwrap();
+    let says = "Take what axolet 9 ships";
+    git(&w.source, &["commit", "-q", "-a", "-m", says]);
+    let all = ["plugins/x/a", "plugins/x/b"];
+    assert_eq!(bump("9", "9", &["y"], true), unknown(&all));
 }
 
 /// What the gate of training says of what passed.
@@ -2580,7 +2685,7 @@ fn a_source_with_an_eft_toml_works_and_a_bump_renames_it() {
         plugins: &[],
         messages: "context-basic",
     };
-    let bump = || w.versions.bump(&up, &w.host, &w.kept, &[]);
+    let bump = || w.versions.bump(&up, &w.host, &w.kept, &[], &mut |_| true);
     // What you did not commit stays, and nothing moves.
     let text = fs::read_to_string(&old).unwrap();
     fs::write(&old, format!("{text}# mine\n")).unwrap();

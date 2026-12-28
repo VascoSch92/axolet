@@ -42,6 +42,14 @@ pub(super) const GEAR: &str = "[⚙]";
 /// What opens the docs, at its left.
 pub(super) const DOCS: &str = "[docs]";
 
+/// The version that the card shows. A fixed one in the tests, so a release
+/// moves no snapshot.
+const VERSION: &str = if cfg!(test) {
+    "0.1.0"
+} else {
+    env!("CARGO_PKG_VERSION")
+};
+
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// A page in the middle of the screen, as wide and high as the home page is at
@@ -302,10 +310,7 @@ impl Control {
                 }
                 [
                     bold(count(agent.versions.len(), "version")),
-                    dim(format!(
-                        "axolet {} · yours {yours}",
-                        env!("CARGO_PKG_VERSION")
-                    )),
+                    dim(format!("axolet {VERSION} · yours {yours}")),
                     if open.is_empty() {
                         Vec::new()
                     } else {

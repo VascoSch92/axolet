@@ -49,9 +49,10 @@ For help with a specific command, see: `axolet help <command>`.
 ── axolet bump --help ──
 Take what this axolet ships into the agent's source
 
-Usage: axolet bump
+Usage: axolet bump [OPTIONS]
 
 Options:
+      --yes   Replace files that you edited too, without asking
   -h, --help  Print help
 
 Example:
@@ -62,6 +63,10 @@ one shipped. This takes the new compiler pin, wit/ and default plugins
 into it, as one commit on main. A plugin of yours that no longer builds
 or loads with them is bound no more, and axolet says which: `axolet rollback`
 runs the version before.
+
+If you edited a file that this replaces, axolet names it and asks first.
+The edit stays in the history. To go on using a plugin as you edited it,
+copy it to a name of its own.
 
 ── axolet cand --help ──
 Make, check and remove candidates: changes to the agent

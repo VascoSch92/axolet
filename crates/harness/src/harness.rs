@@ -15,7 +15,7 @@ use train::{Asked, Held, Record};
 use types::{
     Allow, Body, By, CandId, Commit, ConversationId, ConversationStarted, Decision, Timestamp,
 };
-use versions::{Bumped, Ledger, RecipeFile, Review, Rules, Upstream, Versions};
+use versions::{Bumped, Edits, Ledger, RecipeFile, Review, Rules, Upstream, Versions};
 
 use crate::compare::compare;
 use crate::{Conversation, Error, fresh, shipped, snapshot};
@@ -268,8 +268,12 @@ pub fn windows(source: &Path) -> Result<Vec<train::Placed>, Error> {
 /// Takes what this axolet ships into the agent at `source`, as one commit on
 /// `main`: the compiler pin, `wit/` and the default plugins. A plugin of
 /// yours that no longer works with them is bound no more. `None` if the
-/// source has it all.
-pub fn bump(source: &Path) -> Result<Option<Bumped>, Error> {
+/// source has it all. Where that replaces files of yours, `agrees` is asked
+/// first: with a no, nothing changes, and this is `None` too.
+pub fn bump(
+    source: &Path,
+    agrees: &mut dyn FnMut(&Edits) -> bool,
+) -> Result<Option<Bumped>, Error> {
     let versions = Versions::open(source)?;
     let plugins: Vec<_> = own()?
         .iter()
@@ -283,7 +287,7 @@ pub fn bump(source: &Path) -> Result<Option<Bumped>, Error> {
         messages: shipped::MESSAGES,
     };
     let (host, kept) = loader(source, &versions)?;
-    Ok(versions.bump(&upstream, &host, &kept, &shipped::built())?)
+    Ok(versions.bump(&upstream, &host, &kept, &shipped::built(), agrees)?)
 }
 
 /// Deletes the conversation `id` of the store at `root` for good: its log and
