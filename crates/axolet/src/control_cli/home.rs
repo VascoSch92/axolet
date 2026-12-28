@@ -21,7 +21,9 @@ use crate::{axolotl, recent};
 /// are in the middle of it.
 pub(super) const HOME: u16 = 88;
 
-/// From this width on the cards are two by two. How high one is.
+/// From this width on the cards are two by two, and the lists under the box
+/// side by side. On a narrower screen a card is a row, and the lists are one.
+/// How high a card is.
 pub(super) const TWO_BY_TWO: u16 = 56;
 const CARD: u16 = 5;
 
@@ -81,6 +83,14 @@ pub(super) fn halves(all: Rect) -> [Rect; 4] {
     [name, list, pane, keys]
 }
 
+/// The rows of a list under the others: its name and all of it, if any.
+fn rows_of(list: &[&Talk]) -> u16 {
+    match list.len() {
+        0 => 0,
+        n => 1 + n as u16,
+    }
+}
+
 impl Control {
     /// The conversations under the box.
     pub(super) fn sections(&self) -> [Vec<&Talk>; 3] {
@@ -122,10 +132,16 @@ impl Control {
         // The name, the cards, and a box of one row, each with an empty row
         // before the next. A longer message grows the box down, so that
         // nothing moves while you type.
-        let cards = CARD * (PAGES.len() / self.across) as u16;
-        let most = self.sections().iter().map(Vec::len).max().unwrap_or(0);
+        let cards = self.high() * (PAGES.len() / self.across) as u16;
+        let sections = self.sections();
         // Under it the lists, each with its name, if there is room.
-        let lists = 1 + 1 + most.clamp(1, LISTED) as u16;
+        let lists = 1 + match self.across {
+            1 => sections.iter().map(|l| rows_of(l)).sum(),
+            _ => {
+                let most = sections.iter().map(Vec::len).max().unwrap_or(0);
+                1 + most.clamp(1, LISTED) as u16
+            }
+        };
         let high = 1 + 1 + cards + 1 + 3;
         let high = (high + lists).min(body.height.max(high));
         let above = body.height.saturating_sub(high) / 2;
@@ -143,6 +159,11 @@ impl Control {
         self.keys(keys, buffer);
     }
 
+    /// How high a card is.
+    fn high(&self) -> u16 {
+        if self.across == 1 { 1 } else { CARD }
+    }
+
     /// A card for each page, and the box that starts a conversation.
     fn draw_cards(&mut self, area: Rect, buffer: &mut Buffer) {
         // The box first, and the cards in the room above it.
@@ -151,7 +172,7 @@ impl Control {
         let mut area = area;
         area.height -= high;
         let count = PAGES.len() / self.across;
-        let rows = vec![Constraint::Max(CARD); count];
+        let rows = vec![Constraint::Max(self.high()); count];
         let rows = Layout::vertical(rows).split(area);
         let columns = Layout::horizontal(vec![Constraint::Fill(1); self.across]);
         let cards = rows.iter().flat_map(|row| columns.split(*row).to_vec());
@@ -160,6 +181,10 @@ impl Control {
         }
         for (k, (page, name)) in PAGES.into_iter().enumerate() {
             let lit = page == self.page && self.focus == Focus::Cards;
+            if self.across == 1 {
+                self.draw_card_row(k, lit, buffer);
+                continue;
+            }
             let inner = framed(name, lit, self.cards[k], buffer);
             let width = usize::from(inner.width).saturating_sub(2);
             let mut about = self.about(page);
@@ -176,7 +201,7 @@ impl Control {
         let cards = self.cards[0].union(self.cards[PAGES.len() - 1]);
         axolotl::draw(cards, self.pose, buffer);
         // Under the cards, with an empty row if there is one.
-        let cards = (CARD * count as u16 + 1).min(area.height);
+        let cards = (self.high() * count as u16 + 1).min(area.height);
         let place = Rect::new(area.x, area.y + cards, area.width, high);
         self.start.draw(place, self.focus == Focus::Start, buffer);
         let under = (self.start.bottom() + 1).min(whole.bottom());
@@ -185,60 +210,118 @@ impl Control {
         self.start.draw_picker(whole, self.now, buffer);
     }
 
-    /// The conversations under the box, in three lists side by side, each
-    /// with its name above it.
-    fn draw_lists(&mut self, area: Rect, buffer: &mut Buffer) {
-        if area.height < 2 || area.width < TWO_BY_TWO {
+    /// The card of a page as a row: its name, how many there are, and what
+    /// needs you.
+    fn draw_card_row(&self, k: usize, lit: bool, buffer: &mut Buffer) {
+        let (page, name) = PAGES[k];
+        let at = self.cards[k];
+        if at.is_empty() {
             return;
+        }
+        let [mut row, _, needs] = self.about(page);
+        if matches!(page, Page::Versions | Page::Plugins) && !needs.is_empty() {
+            row.push((Style::Dim, " · ".into()));
+            row.extend(needs);
+        }
+        let style = if lit { Style::Bold } else { Style::Dim };
+        row.insert(0, (style, format!("{name:<10}")));
+        if lit {
+            buffer.set_string(at.x, at.y, "▌", look(Style::You));
+        }
+        let room = at.width.saturating_sub(2);
+        let line = Line::from(spans(&one_row(&row, room.into())));
+        buffer.set_line(at.x + 2, at.y, &line, room);
+    }
+
+    /// The conversations under the box, in three lists side by side, each
+    /// with its name above it. On a narrow screen one is under the other.
+    fn draw_lists(&mut self, area: Rect, buffer: &mut Buffer) {
+        self.fits = area.height >= 2;
+        if !self.fits {
+            return;
+        }
+        if self.across == 1 {
+            return self.draw_one_list(area, buffer);
         }
         let place = self.place();
         let columns: [Rect; 3] = Layout::horizontal([Constraint::Fill(1); 3])
             .spacing(2)
             .areas(area);
-        let mut lists = self.lists;
-        for (k, (talks, column)) in self.sections().iter().zip(columns).enumerate() {
-            let style = match k {
-                recent::NEEDS if !talks.is_empty() => Style::Ask,
-                _ => Style::Dim,
-            };
-            let name = look(style).add_modifier(Modifier::BOLD);
-            let width = usize::from(column.width) - 2;
-            buffer.set_string(column.x + 2, column.y, recent::NAMES[k], name);
+        for (k, column) in columns.into_iter().enumerate() {
+            self.draw_list_name(k, column, buffer);
             let rows = Rect::new(
                 column.x,
                 column.y + 1,
                 column.width,
                 (column.height - 1).min(LISTED as u16),
             );
-            if talks.is_empty() {
-                buffer.set_string(rows.x + 2, rows.y, "none", look(Style::Border));
-            }
             let chosen = place.filter(|(list, _)| *list == k).map(|(_, row)| row);
             // The chosen one is in sight.
             let top = chosen.map_or(0, |c| (c + 1).saturating_sub(rows.height.into()));
-            for (row, (t, y)) in talks
-                .iter()
-                .skip(top)
-                .zip(rows.top()..rows.bottom())
-                .enumerate()
-            {
-                let (style, when) = recent::when(t, self.now);
-                let room = width.saturating_sub(when.len() + 2);
-                let mut name = Line::from(spans(&one_row(&vec![(Style::Plain, task(t))], room)));
-                if chosen == Some(top + row) {
-                    buffer.set_string(rows.x, y, "▌", look(Style::You));
-                    name = name.style(Look::new().add_modifier(Modifier::BOLD));
-                }
-                if let Some(renaming) = self.renaming(&t.id, room) {
-                    name = renaming;
-                }
-                buffer.set_line(rows.x + 2, y, &name, room as u16);
-                let x = rows.right().saturating_sub(when.len() as u16);
-                buffer.set_string(x, y, when, look(style));
-            }
-            lists[k] = (rows, top);
+            self.draw_talks(k, rows, top, buffer);
         }
-        self.lists = lists;
+    }
+
+    /// The lists under each other, without those that are empty. They scroll
+    /// as one, so that the chosen one is in sight.
+    fn draw_one_list(&mut self, area: Rect, buffer: &mut Buffer) {
+        let lens = self.sections().map(|list| list.len());
+        // The row of each name, with its list under it.
+        let mut names = [0; 3];
+        for k in 1..names.len() {
+            names[k] = names[k - 1] + (lens[k - 1] + 1) * usize::from(lens[k - 1] > 0);
+        }
+        let high = usize::from(area.height);
+        let top = self
+            .place()
+            .map_or(0, |(k, row)| (names[k] + row + 2).saturating_sub(high));
+        for k in (0..names.len()).filter(|k| lens[*k] > 0) {
+            let y = |row: usize| area.y + (row.clamp(top, top + high) - top) as u16;
+            let (name, first) = (names[k], names[k] + 1);
+            if (top..top + high).contains(&name) {
+                let row = Rect::new(area.x, y(name), area.width, 1);
+                self.draw_list_name(k, row, buffer);
+            }
+            let rows = y(first + lens[k]) - y(first);
+            let rows = Rect::new(area.x, y(first), area.width, rows);
+            self.draw_talks(k, rows, top.saturating_sub(first), buffer);
+        }
+    }
+
+    fn draw_list_name(&self, k: usize, at: Rect, buffer: &mut Buffer) {
+        let style = match k {
+            recent::NEEDS if !self.sections()[k].is_empty() => Style::Ask,
+            _ => Style::Dim,
+        };
+        let name = look(style).add_modifier(Modifier::BOLD);
+        buffer.set_string(at.x + 2, at.y, recent::NAMES[k], name);
+    }
+
+    /// The conversations of the `k`th list from its `top`th on, in `rows`.
+    fn draw_talks(&mut self, k: usize, rows: Rect, top: usize, buffer: &mut Buffer) {
+        let talks = &self.sections()[k];
+        if talks.is_empty() {
+            buffer.set_string(rows.x + 2, rows.y, "none", look(Style::Border));
+        }
+        let place = self.place();
+        let width = usize::from(rows.width).saturating_sub(2);
+        let shown = talks.iter().enumerate().skip(top);
+        for ((row, t), y) in shown.zip(rows.top()..rows.bottom()) {
+            let (style, when) = recent::when(t, self.now);
+            let room = width.saturating_sub(when.len() + 2);
+            let mut name = Line::from(spans(&one_row(&vec![(Style::Plain, task(t))], room)));
+            if place == Some((k, row)) {
+                buffer.set_string(rows.x, y, "▌", look(Style::You));
+                name = name.style(Look::new().add_modifier(Modifier::BOLD));
+            }
+            if let Some(renaming) = self.renaming(&t.id, room) {
+                name = renaming;
+            }
+            buffer.set_line(rows.x + 2, y, &name, room as u16);
+            let x = rows.right().saturating_sub(when.len() as u16);
+            buffer.set_string(x, y, when, look(style));
+        }
+        self.lists[k] = (rows, top);
     }
 
     /// What the card of `page` says, a row each: how many there are, a word

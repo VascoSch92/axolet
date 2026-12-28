@@ -12,6 +12,7 @@ use super::data::{DATA, TRAJECTORIES};
 use super::list::in_the_middle;
 use super::{Chat, Control, Focus, Open, Over, PAGES, Page, Then};
 use crate::names;
+use crate::overview::Talk;
 use crate::rename::{Named, Rename};
 use crate::settings::{Pressed, Settings};
 use crate::start::Asked;
@@ -23,8 +24,9 @@ const PAGE: usize = 10;
 impl Control {
     /// A key to the lists under the box, or `None` if it is not for them.
     fn list_key(&mut self, key: &Key) -> Option<Then> {
-        // One that is gone from the lists takes the keys back to the box.
-        let Some((list, row)) = self.place() else {
+        // One that is gone from the lists, or lists with no room, take the keys
+        // back to the box.
+        let Some((list, row)) = self.place().filter(|_| self.fits) else {
             self.go_home();
             return Some(Then::Stay);
         };
@@ -36,8 +38,13 @@ impl Control {
                 .or(all[list].last())
                 .map(|t| t.id.clone())
         };
+        // On a narrow screen the lists are one.
+        let one: Vec<&Talk> = all.iter().flatten().copied().collect();
+        let k = one.iter().position(|t| t.id == here).unwrap_or(0);
         let to = match key {
             Key::Escape => return Some(Then::Leave),
+            Key::Up if self.across == 1 => k.checked_sub(1).map(|k| one[k].id.clone()),
+            Key::Down if self.across == 1 => one.get(k + 1).map(|t| t.id.clone()).or(Some(here)),
             Key::Up if row == 0 => None,
             Key::Up => Some(all[list][row - 1].id.clone()),
             Key::Down => all[list].get(row + 1).map(|t| t.id.clone()).or(Some(here)),
@@ -236,6 +243,7 @@ impl Control {
                 });
             }
             Asked::Up => self.focus = Focus::Cards,
+            Asked::Down if !self.fits => {}
             Asked::Down => {
                 let first = self.sections().into_iter().flatten().next();
                 if let Some(id) = first.map(|t| t.id.clone()) {
@@ -471,7 +479,7 @@ impl Control {
             || self.settings().is_some_and(Settings::deleting)
         {
             let ask = Span::styled("Delete it for good?", look(Style::Error));
-            return in_the_middle(self.said(vec![ask]), area, buffer);
+            return in_the_middle(self.said(vec![ask], area.width), area, buffer);
         }
         if matches!(self.over, Some(Over::Leave)) {
             let ask = match self.running.len() {
@@ -479,7 +487,7 @@ impl Control {
                 n => format!("{n} conversations still work"),
             };
             let ask = Span::styled(ask, look(Style::Ask));
-            return in_the_middle(self.said(vec![ask]), area, buffer);
+            return in_the_middle(self.said(vec![ask], area.width), area, buffer);
         }
         if let Some(why) = &self.failed {
             let why = vec![(Style::Error, clean_line(why))];
@@ -500,18 +508,27 @@ impl Control {
         if self.settings().is_some_and(|s| s.saved) {
             line.push(Span::styled("Saved", look(Style::Math)));
         }
-        in_the_middle(self.said(line), area, buffer);
+        in_the_middle(self.said(line, area.width), area, buffer);
     }
 
-    /// `line`, and after it the keys.
-    fn said(&self, mut line: Vec<Span<'static>>) -> Vec<Span<'static>> {
-        for (key, does) in self.does() {
-            if !line.is_empty() {
-                line.push(Span::raw("   "));
+    /// `line`, and after it the keys, as many as fit in `width`: the last ones
+    /// go first, but never the first one, nor the one that goes back.
+    fn said(&self, line: Vec<Span<'static>>, width: u16) -> Vec<Span<'static>> {
+        let mut does = self.does().to_vec();
+        loop {
+            let mut line = line.clone();
+            for (key, does) in &does {
+                if !line.is_empty() {
+                    line.push(Span::raw("   "));
+                }
+                line.push(Span::styled(*key, look(Style::Bold)));
+                line.push(Span::styled(format!(" {does}"), look(Style::Dim)));
             }
-            line.push(Span::styled(*key, look(Style::Bold)));
-            line.push(Span::styled(format!(" {does}"), look(Style::Dim)));
+            let wide: usize = line.iter().map(Span::width).sum();
+            match does.iter().rposition(|(key, _)| *key != "esc") {
+                Some(last) if last > 0 && wide > width.into() => does.remove(last),
+                _ => return line,
+            };
         }
-        line
     }
 }

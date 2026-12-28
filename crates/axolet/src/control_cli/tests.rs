@@ -1109,6 +1109,46 @@ fn escape_goes_back_and_on_the_first_page_it_leaves() {
 }
 
 #[test]
+fn the_keys_in_the_last_row_fit_and_esc_is_always_there() {
+    let last = |c: &mut Control, width| {
+        let shown = after(c, &[], width, 26);
+        let row = shown.lines().last().unwrap().trim_end_matches('┊');
+        row.trim().to_string()
+    };
+    let mut c = control();
+    assert_eq!(
+        last(&mut c, 100),
+        "←→↑↓ choose   enter continue   v read   p pin   R rename   D delete   esc home"
+    );
+    assert_eq!(
+        last(&mut c, 60),
+        "←→↑↓ choose   enter continue   v read   p pin   esc home"
+    );
+    // One column more than they need, just what they need, and one less.
+    assert_eq!(
+        [40, 39, 38].map(|width| last(&mut c, width)),
+        [
+            "←→↑↓ choose   enter continue   esc home",
+            "←→↑↓ choose   enter continue   esc home",
+            "←→↑↓ choose   esc home",
+        ]
+    );
+    // On every page.
+    let page = |key| {
+        let mut c = control();
+        c.key(Key::Char(key));
+        c
+    };
+    let mut set = home();
+    set.over = Some(Over::Settings(settings(&[])));
+    let pages = [page('1'), page('2'), page('3'), set];
+    for mut c in pages.into_iter().chain([opened(), home(), open_env(0)]) {
+        let row = last(&mut c, 44);
+        assert!(row.contains("   esc "), "{row}");
+    }
+}
+
+#[test]
 fn a_click_opens_a_conversation_under_the_box() {
     let (_tmp, mut c) = with_pins();
     let shown = after(&mut c, &[], 90, 26);
@@ -1134,6 +1174,50 @@ fn more_than_there_is_room_for_scrolls_with_the_choice() {
     assert!(shown.contains("Task 4.") && !shown.contains("Task 5."));
     let shown = after(&mut c, &vec![Key::Down; 7], 90, 26);
     assert!(shown.contains("▌ Task 7.") && !shown.contains("Task 2."));
+}
+
+#[test]
+fn on_a_narrow_screen_the_lists_are_one_under_the_other() {
+    let (_tmp, mut c) = with_pins();
+    c.seen.conversations = (0..9)
+        .map(|n| talk(&format!("conv_{n}"), 4, 'b', &[&format!("Task {n}.")]))
+        .collect();
+    c.pins.toggle("conv_8").unwrap();
+    let mut all = vec![after(&mut c, &[], 44, 30)];
+    // Down goes on from the pinned one to the recent ones, which scroll.
+    all.push(after(&mut c, &[Key::Down, Key::Down], 44, 18));
+    assert_eq!(c.place(), Some((2, 0)));
+    all.push(after(&mut c, &vec![Key::Down; 20], 44, 18));
+    assert_eq!(c.place(), Some((2, 7)));
+    // A click opens the one it is on.
+    let (rows, top) = c.lists[2];
+    let last = usize::from(rows.height) - 1;
+    let id = c.sections()[2][top + last].id.clone();
+    let click = c.key(press(rows.x + 4, rows.bottom() - 1));
+    assert_eq!(click, Then::Chat(Chat::Resume(id)));
+    // Up goes all the way back, and then to the box.
+    after(&mut c, &vec![Key::Up; 8], 44, 18);
+    assert_eq!(c.place(), Some((0, 0)));
+    after(&mut c, &[Key::Up], 44, 18);
+    assert!(c.focus == Focus::Start);
+    insta::assert_snapshot!(all.join("\n"));
+}
+
+#[test]
+fn the_keys_do_not_go_to_lists_that_have_no_room() {
+    for width in [44, 90] {
+        let (_tmp, mut c) = with_pins();
+        after(&mut c, &[], width, 9);
+        after(&mut c, &[Key::Down], width, 9);
+        assert!(c.focus == Focus::Start, "{width}");
+        // The screen got smaller with one chosen.
+        after(&mut c, &[], width, 26);
+        after(&mut c, &[Key::Down], width, 26);
+        assert!(c.place().is_some());
+        after(&mut c, &[], width, 9);
+        assert_eq!(c.key(Key::Enter), Then::Stay);
+        assert!(c.focus == Focus::Start, "{width}");
+    }
 }
 
 #[test]
@@ -1469,7 +1553,7 @@ fn a_click_on_a_setting_changes_it_and_a_click_beside_it_does_not() {
 
 #[test]
 fn no_screen_is_too_small() {
-    for (width, height) in [(0, 0), (1, 1), (3, 2), (10, 4), (200, 3), (90, 5)] {
+    for (width, height) in [(0, 0), (1, 1), (3, 2), (10, 4), (200, 3), (90, 5), (44, 10)] {
         let mut c = home();
         after(&mut c, &[], width, height);
         after(&mut c, &[Key::Char('n')], width, height);

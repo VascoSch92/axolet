@@ -358,6 +358,8 @@ struct Control {
     /// Where the lists under the box are, as last drawn, each with the first
     /// one it shows.
     lists: [(Rect, usize); 3],
+    /// Whether there was room for them.
+    fits: bool,
     /// What the axolotl beside the cards does.
     pose: Pose,
     /// Where what opens the docs is, as last drawn.
@@ -428,7 +430,7 @@ impl Control {
             open: None,
             name: Rect::ZERO,
             cards: [Rect::ZERO; 4],
-            across: 1,
+            across: 2,
             list: Rect::ZERO,
             top: 0,
             pane: Rect::ZERO,
@@ -439,6 +441,7 @@ impl Control {
             docs_opened: false,
             pins,
             lists: [(Rect::ZERO, 0); 3],
+            fits: true,
             start,
             pose: Pose::default(),
             docs: Rect::ZERO,
