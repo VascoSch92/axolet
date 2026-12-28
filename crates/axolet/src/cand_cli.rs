@@ -140,8 +140,8 @@ fn replaces(edits: &Edits) -> String {
     }
     text + "They stay in the history of the agent's source. To go on using a plugin as\n\
             it is now, copy its directory in plugins/ to a name of its own, put that\n\
-            name in place of the old one in axolet.toml, commit both, then run this\n\
-            again and say yes."
+            name in place of the old one in axolet.toml or train.toml, commit both, then\n\
+            run this again and say yes."
 }
 
 pub fn bump(args: BumpArgs) -> ExitCode {
