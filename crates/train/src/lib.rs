@@ -40,7 +40,9 @@ use types::{
     ConversationState, Decision, Event, Seq,
 };
 
-pub use artifact::{Draft, MAKES, Maker, Manifest, NewFile, Parent, SourceFile, Span, show};
+pub use artifact::{
+    BODIES, Draft, MAKES, Maker, Manifest, NewFile, Parent, SourceFile, Span, show,
+};
 pub use gate::{Asked, Fresh as FreshRuns, Gate, Held, Measure, Record, Recorded};
 pub use recipe::{
     Evidence, Fresh, GateLimits, NetGain, Objective, Params, ProviderName, Recipe, TrainBudget,

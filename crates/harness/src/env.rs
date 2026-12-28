@@ -5,7 +5,7 @@
 //! [`Draft::fix`] take your answers, [`Draft::tries`] shows what each test
 //! prints, and [`Envs::make`] has the generators make the artifacts. Nothing
 //! is written before that, and no model is asked. [`Envs::ready`] says what a
-//! run may take, and [`Ready::run`] is the run.
+//! run may take, and [`Envs::run`] is the run.
 //!
 //! The tests, what they print and the fix are in the settings and the files of
 //! the verifier alone. No run and no search reads either. It has all to be
@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::ErrorKind::{NotADirectory, NotFound};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,7 +34,7 @@ use versions::Versions;
 use crate::Error;
 use crate::contents::Contents;
 use crate::fresh::{
-    Agent, Case, ExecutionPlan, FilesFrom, Input, Limits, On, Run, Runs, counts, git_in,
+    Agent, Case, ExecutionPlan, FilesFrom, Input, Limits, On, Run, Runs, clean, counts, git_in,
     may_hold_secret, provider, runs, try_check,
 };
 use crate::harness::{agent_store, now_ms, windows};
@@ -63,7 +64,6 @@ pub struct Envs {
     secrets: Arc<dyn Secrets>,
     contents: Arc<Contents>,
     registry: Registry,
-    recipe: Option<Recipe>,
 }
 
 /// A conversation that can become one.
@@ -125,6 +125,7 @@ pub struct Shown {
 
 /// One that can be run now, and what a run of it may take.
 pub struct Ready {
+    id: String,
     pub version: Commit,
     pub model: versions::ModelEntry,
     pub server: String,
@@ -183,20 +184,29 @@ fn runtime(body: &Value) -> Option<String> {
 }
 
 impl Envs {
+    /// Those of the agent at `source`. What an axolet left that was stopped
+    /// goes first, with the known fix that may be in it.
     pub fn open(source: &Path, secrets: Arc<dyn Secrets>) -> Result<Envs, Error> {
-        let versions = Versions::open(source)?;
-        let main = versions.resolve("refs/heads/main")?;
-        let recipe = versions.recipe_text(&main)?;
-        let recipe = recipe.map(|text| Recipe::parse(&text)).transpose()?;
         let root = agent_store(source)?;
+        // An engine that is down keeps no file. What else stays, the next
+        // workspace that is opened tries again.
+        let _ = clean(&root);
         Ok(Envs {
             source: source.into(),
             registry: Registry::open(&root),
             root,
             contents: Arc::new(Contents::open(source, secrets.clone())?),
             secrets,
-            recipe,
         })
+    }
+
+    /// The recipe as `main` has it now: you may commit one while axolet waits
+    /// for an answer.
+    fn recipe(&self) -> Result<Option<Recipe>, Error> {
+        let versions = Versions::open(&self.source)?;
+        let main = versions.resolve("refs/heads/main")?;
+        let recipe = versions.recipe_text(&main)?;
+        Ok(recipe.map(|text| Recipe::parse(&text)).transpose()?)
     }
 
     /// Where each conversation is now, and what may be read of them. Without a
@@ -204,7 +214,7 @@ impl Envs {
     fn placed(&self) -> Result<(Vec<Placed>, Access), Error> {
         let record = Record::open(&self.root);
         let held = record.hold()?;
-        let placed = match self.recipe {
+        let placed = match self.recipe()? {
             Some(_) => windows(&self.source)?,
             None => {
                 let log = JsonlStore::new(&self.root);
@@ -247,8 +257,8 @@ impl Envs {
             Error::Environment(why)
         };
         let there = versions.installed(&main)?;
-        let plugins = self.recipe.as_ref().and_then(|r| r.plugins.as_ref());
-        let mut names = plugins.map_or(vec![], |plugins| plugins.generators.clone());
+        let plugins = self.recipe()?.and_then(|r| r.plugins);
+        let mut names = plugins.map_or(vec![], |plugins| plugins.generators);
         for (_, name) in SHIPPED {
             if !there.iter().any(|plugin| plugin.name == name) {
                 return Err(old(name));
@@ -257,7 +267,9 @@ impl Envs {
                 names.push(name.into());
             }
         }
-        let asks = Asks::open(&self.source, Box::new(self.secrets.clone()))?;
+        // Never the model: they are told the answers.
+        let secrets = Box::new(self.secrets.clone());
+        let asks = Asks::of(&self.source, &versions, &main, secrets, 0)?;
         let all = [&[][..], &names];
         let contents = self.contents.clone();
         let makers = Makers::named(
@@ -280,7 +292,7 @@ impl Envs {
     /// answers.
     fn provider(&self) -> Result<ProviderName, Error> {
         let version = |name| provider(name, &runs(self.root.clone()), &self.source).version();
-        if let Some(fresh) = self.recipe.as_ref().and_then(|r| r.fresh.as_ref()) {
+        if let Some(fresh) = self.recipe()?.and_then(|r| r.fresh) {
             version(fresh.provider)?;
             return Ok(fresh.provider);
         }
@@ -300,7 +312,8 @@ impl Envs {
     /// agent may do all without a question where there is no recipe: it is in
     /// a container with no network.
     fn runs(&self, provider: ProviderName, runtime: &str) -> Result<Runs, Error> {
-        let recipe = self.recipe.as_ref();
+        let recipe = self.recipe()?;
+        let recipe = recipe.as_ref();
         let fresh = recipe.and_then(|r| r.fresh.as_ref());
         let plugins = recipe.and_then(|r| r.plugins.as_ref());
         let fresh = train::Fresh {
@@ -429,21 +442,22 @@ impl Envs {
 
     /// Takes what is in `dir` as the known fix, and `tests` from there: files
     /// that a run may not change to pass. Returns what differs from the start,
-    /// each path after `+`, `-` or `~`.
+    /// each path after `+`, `-` or `~`, and how many files are left out by
+    /// their names or since they are none.
     pub fn fix(
         &self,
         draft: &mut Draft,
         dir: &Path,
         tests: &[String],
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<(Vec<String>, u64), Error> {
         let at = |why: String| Error::Environment(format!("{}: {why}", dir.display()));
         let dir = fs::canonicalize(dir).map_err(|e| at(e.to_string()))?;
         let out = FilesFrom::of(&json!({"leave_out": draft.leave_out}).to_string());
         let out = out.map_err(Error::Environment)?;
-        let now = snapshot::now(&self.root, &dir).map_err(at)?;
+        let now = snapshot::now(&self.root, &dir, &|path| out.leaves(path));
+        let (now, left_out) = now.map_err(at)?;
         let now: BTreeMap<_, _> = now
             .into_iter()
-            .filter(|(file, _)| !out.leaves(&file.path))
             .map(|(file, link)| (file.path.clone(), (file, link)))
             .collect();
         let before: HashMap<_, _> = draft.start.files.iter().map(|f| (&*f.path, f)).collect();
@@ -475,6 +489,14 @@ impl Envs {
             .iter()
             .filter(|f| !now.contains_key(&f.path))
         {
+            // It is not gone if git ignores it now, or can't read a directory.
+            let there = fs::symlink_metadata(dir.join(&file.path)).map_err(|e| e.kind());
+            if !matches!(there, Err(NotFound | NotADirectory)) {
+                return no(format!(
+                    "the fix: `{}` is there, and git ignores it or it can't be read. Leave it out",
+                    file.path
+                ));
+            }
             changed.push(format!("- {}", file.path));
             side("a", file);
         }
@@ -514,7 +536,7 @@ impl Envs {
             fixed,
             tests: kept,
         });
-        Ok(changed)
+        Ok((changed, left_out))
     }
 
     /// Makes it, with `tests` if there are any, and returns its id. They are
@@ -562,6 +584,14 @@ impl Envs {
                 "reference": fix.patch,
             }));
         }
+        // Of the body that is made of them, which has the names of its fields too.
+        let size = check.as_ref().map_or(0, |c| c["tests"].to_string().len());
+        if size + 1024 > train::BODIES {
+            return no(format!(
+                "the tests print more than {} MiB together: have each print one answer",
+                train::BODIES >> 20
+            ));
+        }
         for settings in [Some(&settings), check.as_ref()].into_iter().flatten() {
             if let (_, Some(what)) = self.contents.body(settings.to_string()) {
                 return no(format!(
@@ -576,25 +606,18 @@ impl Envs {
         let mut makers = self.makers()?;
         let from = self.registry.record(&start.conversation, 1, start.head)?;
         // It says which of them belong together, and that this is another one.
+        // The environment is last: without it the others are never shown.
         let seed = now_ms();
-        let settings = (ArtifactKind::Environment, settings);
-        let environment = makers.tell(&access, settings, &from, seed)?;
-        let settings = (ArtifactKind::Task, json!({"needs": []}));
-        let task = makers.tell(&access, settings, &from, seed)?;
-        let mut verifier = None;
-        if let Some(mut settings) = check {
+        let needs = (ArtifactKind::Task, json!({"needs": []}));
+        let task = makers.tell(&access, needs, &from, seed)?;
+        if let Some(mut check) = check {
             let body = self.registry.get(&access, &task)?.body;
             let body: Value = serde_json::from_str(&body).unwrap_or_default();
-            settings["prompt"] = body["prompt"].clone();
-            let settings = (ArtifactKind::Verifier, settings);
-            verifier = Some(makers.tell(&access, settings, &task, seed)?);
+            check["prompt"] = body["prompt"].clone();
+            makers.tell(&access, (ArtifactKind::Verifier, check), &task, seed)?;
         }
-        let id = id(&environment);
-        let of = [&environment, &task];
-        match self.what(&access, &draft.runs, of, verifier.as_ref()) {
-            Ok(_) => Ok(id),
-            Err(e) => no(format!("{id} was made, and it can't be run: {e}")),
-        }
+        let settings = (ArtifactKind::Environment, settings);
+        Ok(id(&makers.tell(&access, settings, &from, seed)?))
     }
 
     /// The environment with its task, and with its check if it has one: it is
@@ -685,24 +708,26 @@ impl Envs {
         self.all(&access)?.into_iter().map(listed).collect()
     }
 
-    /// The environment `named`, by the start of its id, and what a run of the
-    /// agent in it may take. Its tests are tried first. No model is asked.
-    pub fn ready(&self, named: &str) -> Result<Ready, Error> {
+    /// The environment `named`, by the start of its id, if training does not
+    /// hold it back now.
+    fn made(&self, named: &str) -> Result<(Access, Made), Error> {
         let (_, access) = self.placed()?;
         let mut all = self.all(&access)?;
         all.retain(|made| id(&made.environment).starts_with(named));
-        let made = match &all[..] {
-            [made] => made,
-            [] => {
-                return no(format!(
-                    "there is no environment `{named}`: see `axolet env list`"
-                ));
-            }
-            _ => return no(format!("more than one environment starts with `{named}`")),
-        };
-        if made.window >= Window::Gate {
-            return held_back(named);
+        match (all.pop(), all.is_empty()) {
+            (Some(made), true) if made.window >= Window::Gate => held_back(named),
+            (Some(made), true) => Ok((access, made)),
+            (None, _) => no(format!(
+                "there is no environment `{named}`: see `axolet env list`"
+            )),
+            _ => no(format!("more than one environment starts with `{named}`")),
         }
+    }
+
+    /// The environment `named`, and what a run of the agent in it may take.
+    /// Its tests are tried first. No model is asked.
+    pub fn ready(&self, named: &str) -> Result<Ready, Error> {
+        let (access, made) = self.made(named)?;
         let runs = self.runs(self.provider()?, &made.runtime)?;
         let agent = runs.agent(None, self.secrets.clone())?;
         let versions = Versions::open(&self.source)?;
@@ -717,6 +742,7 @@ impl Envs {
             What::Plain(plan, ..) => plan.limits.seconds.get(),
         };
         Ok(Ready {
+            id: id(&made.environment),
             version,
             server: asks.server().map_err(Error::Unanswered)?,
             model: manifest.model,
@@ -728,6 +754,19 @@ impl Envs {
             agent,
             what,
         })
+    }
+}
+
+impl Envs {
+    /// Runs the agent once, if training did not take the conversation since.
+    /// The model is asked. What it did is in the store [`Ready::store`] names.
+    pub fn run(&self, ready: &Ready) -> Result<Run, Error> {
+        self.made(&ready.id)?;
+        let Ready { runs, agent, .. } = ready;
+        match &ready.what {
+            What::Graded(case) => runs.measure(agent, case),
+            What::Plain(plan, task, environment) => runs.run(agent, plan, task, environment),
+        }
     }
 }
 
@@ -819,17 +858,6 @@ fn prints(test: &Test) -> Result<String, Error> {
 impl Ready {
     pub fn graded(&self) -> bool {
         matches!(self.what, What::Graded(_))
-    }
-
-    /// Runs the agent once. The model is asked. What it did is in the store
-    /// [`Ready::store`] names.
-    pub fn run(&self) -> Result<Run, Error> {
-        match &self.what {
-            What::Graded(case) => self.runs.measure(&self.agent, case),
-            What::Plain(plan, task, environment) => {
-                self.runs.run(&self.agent, plan, task, environment)
-            }
-        }
     }
 
     /// Where the log of the run `id` is.

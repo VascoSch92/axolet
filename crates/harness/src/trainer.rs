@@ -501,15 +501,12 @@ pub(crate) struct Asks {
 
 impl Asks {
     /// The model of the agent at `source`, as often as `[budget] model_calls`
-    /// of its recipe says. Without a recipe that is never.
+    /// of its recipe says.
     pub(crate) fn open(source: &Path, secrets: Box<dyn Secrets>) -> Result<Asks, Error> {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
-        let budget = match versions.recipe_text(&main)? {
-            Some(text) => train::Recipe::parse(&text)?.budget,
-            None => None,
-        };
-        let most = budget.map_or(0, |budget| budget.model_calls);
+        let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
+        let most = recipe.budget.map_or(0, |budget| budget.model_calls);
         Asks::of(source, &versions, &main, secrets, most)
     }
 
@@ -573,14 +570,18 @@ impl Asks {
         there().map_err(Error::Unanswered)
     }
 
-    /// The server that the model is asked at, as `https://api.example.com`.
+    /// The server that the model is asked at, as `https://api.example.com`. A
+    /// name and a password in the URL are left out.
     pub(crate) fn server(&self) -> Result<String, String> {
         let request = Request {
             messages: "[]".into(),
             max_tokens: 1,
         };
         let url = self.request(&request)?.url;
-        Ok(url[..server(&url)].into())
+        let url = &url[..server(&url)];
+        let (scheme, host) = url.split_once("://").unwrap_or(("https", url));
+        let host = host.rsplit('@').next().unwrap_or_default();
+        Ok(format!("{scheme}://{host}"))
     }
 
     /// The request to the model that the adapter makes of `request`.

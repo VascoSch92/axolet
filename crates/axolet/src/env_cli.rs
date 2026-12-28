@@ -1,7 +1,7 @@
 //! `axolet env`: a conversation made into an environment, in which the agent
 //! can do its task again.
 
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, Write};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,7 +13,8 @@ use harness::FileSecrets;
 use harness::env::{Envs, Ready, Test};
 use types::{ConversationId, RunEnd};
 
-use crate::cand_cli::done;
+use crate::cand_cli::{answer, done, line};
+use crate::ctrl_c;
 use crate::run_cli::has_key;
 use crate::text::{clean, clean_line, cut, took};
 
@@ -101,6 +102,10 @@ const SHOWN: usize = 2000;
 const TASK: usize = 60;
 
 pub fn run(args: EnvArgs) -> ExitCode {
+    // With what runs in a container, and the files of the fix there.
+    if let Err(e) = ctrl_c::catch() {
+        return done(Err(format!("Ctrl-C can't be caught: {e}")));
+    }
     done(match args.command {
         EnvCommand::Make(args) => make(args),
         EnvCommand::Run { id, yes } => run_in(&id, yes),
@@ -120,30 +125,27 @@ fn open() -> Result<(Envs, Arc<FileSecrets>), String> {
     Ok((envs, secrets))
 }
 
+const STOPPED: &str = "no answer: it was stopped there";
+
 /// The answer to `question`, or `default` for an empty one.
 fn ask(question: &str, default: &str) -> Result<String, String> {
-    match default {
-        "" => print!("{question}: "),
-        default => print!("{question} [{}]: ", clean_line(default)),
-    }
-    io::stdout().flush().map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    match io::stdin().read_line(&mut line) {
-        Ok(0) => Err("no answer: it was stopped there".into()),
-        Ok(_) if line.trim().is_empty() => Ok(default.into()),
-        Ok(_) => Ok(line.trim().into()),
-        Err(e) => Err(e.to_string()),
+    let line = match default {
+        "" => line(&format!("{question}: "))?,
+        default => line(&format!("{question} [{}]: ", clean_line(default)))?,
+    };
+    match line.trim() {
+        _ if line.is_empty() => Err(STOPPED.into()),
+        "" => Ok(default.into()),
+        line => Ok(line.into()),
     }
 }
 
-/// Only a yes is one. Nothing typed before the question answers it.
+/// Only a yes is one.
 fn agreed(question: &str) -> Result<bool, String> {
-    if io::stdin().is_terminal() {
-        // SAFETY: tcflush takes no pointers.
-        unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
+    match &*answer(&format!("{question} [y/N]: "))? {
+        "" => Err(STOPPED.into()),
+        answer => Ok(["y", "yes"].contains(&&*answer.trim().to_lowercase())),
     }
-    let answer = ask(question, "y/N")?;
-    Ok(["y", "yes"].contains(&&*answer.to_lowercase()))
 }
 
 fn number(question: &str, default: NonZeroU32) -> Result<NonZeroU32, String> {
@@ -159,6 +161,9 @@ fn names(answer: &str) -> Vec<String> {
 }
 
 fn make(args: MakeArgs) -> Result<(), String> {
+    if args.yes && args.test.is_empty() && (args.fixed.is_some() || !args.test_file.is_empty()) {
+        return Err("--fixed and --test-file are for tests: give one with --test".into());
+    }
     let (envs, _) = open()?;
     let start = envs
         .start(&ConversationId(args.conversation))
@@ -222,10 +227,15 @@ fn make(args: MakeArgs) -> Result<(), String> {
                 )?),
                 all => all,
             };
-            let changed = envs.fix(&mut draft, &fixed, &files).map_err(said)?;
+            let (changed, left_out) = envs.fix(&mut draft, &fixed, &files).map_err(said)?;
             println!("What the fix changes:");
             for path in changed {
                 println!("  {}", clean_line(&path));
+            }
+            if left_out > 0 {
+                println!(
+                    "{left_out} files or directories there are not looked at, by their names."
+                );
             }
             if ask_for && !agreed("Is that the fix, and all of it?")? {
                 return Err(
@@ -320,7 +330,7 @@ fn run_in(id: &str, yes: bool) -> Result<(), String> {
         println!("Nothing was run, and no model was asked.");
         return Ok(());
     }
-    let report = ready.run().map_err(said)?.report;
+    let report = envs.run(&ready).map_err(said)?.report;
     let why = report.why.as_deref().map(|why| format!(": {}", clean(why)));
     let why = why.unwrap_or_default();
     for (name, passed) in report.grade.iter().flat_map(|grade| &grade.checks) {

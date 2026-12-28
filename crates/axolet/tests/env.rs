@@ -13,18 +13,22 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use event_log::{JsonlStore, LogStore};
+use event_log::{BlobStore, EventDraft, JsonlStore, LocalBlobStore, LogStore};
 use gateway::{Secret, Secrets};
 use harness::{Contents, Index};
 use host::Reading;
 use kernel::Window;
 use serde_json::{Value, json};
 use train::{Access, Placed, Record, Registry};
-use types::{ArtifactKind, ConversationId};
+use types::{
+    ArtifactKind, Body, By, CallDeclared, CallId, CallState, CallStateChange, Claims,
+    ConversationId, ConversationStarted, Decision, Risk, Timestamp,
+};
 
 /// Python 3.13 on Alpine, for each processor.
 const PYTHON: &str = "docker.io/library/python@sha256:\
@@ -183,10 +187,123 @@ impl World {
         dir
     }
 
+    /// A conversation that counts for training: you denied a call.
+    fn denied(&self, id: &str) {
+        let (c, call) = (ConversationId(id.into()), CallId("1.1.1".into()));
+        let blobs = LocalBlobStore::new(self.store());
+        let args = blobs.put(&blobs.hold().unwrap(), b"{}").unwrap();
+        let log = JsonlStore::new(self.store());
+        let fence = log.acquire(&c).unwrap();
+        let state = |state, verdict, reason: Option<&str>| {
+            Body::CallState(CallStateChange {
+                state,
+                verdict,
+                reason: reason.map(Into::into),
+                deadline: (state == CallState::Asking).then_some(Timestamp::MAX),
+            })
+        };
+        let started = ConversationStarted {
+            workspace: "/w".into(),
+            snapshot: None,
+        };
+        let claims = Claims {
+            reads: vec![],
+            writes: vec!["dir:/w".into()],
+            risk: Risk::Destructive,
+        };
+        let tool = "shell".into();
+        for (n, body) in [
+            Body::ConversationStarted(started),
+            Body::CallDeclared(CallDeclared { tool, claims, args }),
+            state(CallState::Deciding, None, None),
+            state(CallState::Asking, Some(Decision::Ask), None),
+            state(CallState::Refused, None, Some(kernel::DENIED_BY_YOU)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            let draft = EventDraft {
+                ts: Timestamp::from_ms(now.as_millis() as u64),
+                call: (n > 0).then(|| call.clone()),
+                cand: None,
+                by: By::Kernel,
+                body,
+            };
+            log.append(&c, draft, fence).unwrap();
+        }
+        log.release(&c, fence).unwrap();
+    }
+
+    /// From here on training holds back the newest, until there are three that
+    /// count.
+    fn commit_recipe(&self, more: &str) {
+        let recipe = "[objective]\noutcomes = [\"denied_refused\"]\n\
+                      [windows]\ndev = 1\ngate = 1\ntest = 1\n\
+                      [gate]\nrule = \"net_gain >= 1\"\nregressions = 0\nreproduce = 1\n\
+                      cap = 1\nqueries = 1\n";
+        fs::write(self.source().join("train.toml"), format!("{recipe}{more}")).unwrap();
+        git(&self.source(), &["add", "."]);
+        git(&self.source(), &["commit", "-q", "-m", "recipe"]);
+    }
+
+    /// Starts `axolet env` with these arguments.
+    fn spawn(&self, args: &[&str]) -> Child {
+        let mut cmd = axolet(&self.home, &[&["env"], args].concat());
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped()).spawn().unwrap()
+    }
+
+    /// Starts `axolet env` with these arguments and `answers`, and returns once
+    /// it asked `question`.
+    fn asked(&self, args: &[&str], answers: &str, question: &str) -> Child {
+        let mut child = self.spawn(args);
+        let stdin = child.stdin.as_mut().unwrap();
+        stdin.write_all(answers.as_bytes()).unwrap();
+        let (mut said, mut byte) = (Vec::new(), [0u8; 1]);
+        while !text(&said).ends_with(question) {
+            let n = child.stdout.as_mut().unwrap().read(&mut byte).unwrap();
+            assert_eq!(n, 1, "{}", text(&said));
+            said.push(byte[0]);
+        }
+        child
+    }
+
+    /// The names of the workspaces that there are, each with whether a
+    /// container runs in it.
+    fn workspaces(&self) -> Vec<(String, bool)> {
+        let at = self.store().join("runs/workspaces/container");
+        let names = fs::read_dir(at).into_iter().flatten();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let all = names.filter(|name| name.starts_with("run-") && !name.ends_with(".lock"));
+        all.map(|name| {
+            let runs = !containers(&name).is_empty();
+            (name, runs)
+        })
+        .collect()
+    }
+
+    /// Waits until a command that never ends runs in a workspace, and returns
+    /// the name of that.
+    fn hangs(&self) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            assert!(Instant::now() < deadline, "nothing hangs");
+            if let [(name, true)] = &self.workspaces()[..] {
+                let same = containers(name);
+                thread::sleep(Duration::from_secs(2));
+                if !same.is_empty() && containers(name) == same {
+                    return name.clone();
+                }
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// The directory with the fix.
     fn fixed(&self) -> String {
         let test = "# zq-file\nfrom total import total\nprint('zq-answer', total([1, 2]))\n";
-        let dir = self.dir("fixed", FIXED, &[("check.py", test)]);
+        let dir = self.dir("fixed", FIXED, &[("check.py", test), (".env", "A=1")]);
         dir.to_str().unwrap().into()
     }
 
@@ -208,9 +325,7 @@ impl World {
 
     /// `axolet env` with these arguments, which is told `answers`.
     fn env(&self, args: &[&str], answers: &str) -> Output {
-        let mut cmd = axolet(&self.home, &[&["env"], args].concat());
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = cmd.stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = self.spawn(args);
         // It may end before it read all.
         let _ = child.stdin.take().unwrap().write_all(answers.as_bytes());
         child.wait_with_output().unwrap()
@@ -253,6 +368,19 @@ impl World {
         let has = |word: &&str| files.iter().any(|(_, data)| text(data).contains(word));
         PRIVATE.into_iter().filter(has).collect()
     }
+}
+
+/// The containers that run in the workspace `name`.
+fn containers(name: &str) -> String {
+    let mut ps = Command::new("docker");
+    ps.args(["ps", "--quiet", "--filter"]);
+    ps.arg(format!("label=axolet.workspace={name}"));
+    text(&ps.output().unwrap().stdout)
+}
+
+fn signal(child: &Child, signal: i32) {
+    // SAFETY: the child is not waited for yet, so the id is still its own.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
 }
 
 fn made(said: &str) -> String {
@@ -317,6 +445,7 @@ fn a_conversation_is_run_again_and_its_answers_stay_private() {
         "The task: total() is wrong. Fix it.",
         "  + check.py\n",
         "  ~ total.py\n",
+        "1 files or directories there are not looked at",
         "    zq-answer 2\n",
         "    zq-answer 3\n",
         "with 2 tests.",
@@ -469,6 +598,7 @@ fn what_is_refused_is_said_and_leaves_nothing() {
     // git tracks it, so it is in what is kept.
     git(Path::new(&named), &["init", "-q"]);
     git(Path::new(&named), &["add", "-f", "."]);
+    let ignored = dir("ignored", FIXED, &[(".gitignore", "total.py\n")]);
     let linked = dir("linked", FIXED, &[]);
     symlink("/etc/passwd", Path::new(&linked).join("link")).unwrap();
 
@@ -497,6 +627,8 @@ fn what_is_refused_is_said_and_leaves_nothing() {
     with(&named, "the name of `.env` often holds secrets");
     with(&linked, "`link` is a link");
     with("/nowhere/at/all", "No such file");
+    // What is there has not gone with the fix.
+    with(&ignored, "`total.py` is there, and git ignores it");
     let to_fixed =
         |tests: &[&str], why: &str| refused(&[&["--fixed", &fixed], tests].concat(), why);
     let command = format!("{some} # {token}");
@@ -524,6 +656,15 @@ fn what_is_refused_is_said_and_leaves_nothing() {
         &["--test", &some, "--test-file", "no.py"],
         "no file `no.py`",
     );
+    let much = "print(\"x\" * 900_000)'";
+    let much = ["a", "b", "c"].map(|x| format!("python3 -c 'print(\"{x}\"); {much}"));
+    let all: Vec<_> = much.iter().flat_map(|test| ["--test", test]).collect();
+    to_fixed(
+        &[&all[..], &tests].concat(),
+        "print more than 2 MiB together",
+    );
+    refused(&["--fixed", &fixed], "give one with --test");
+    refused(&["--test-file", "a.py"], "give one with --test");
     refused(&["--leave-out", "a/../b"], "no plain path");
     refused(
         &["--leave-out", &token],
@@ -583,26 +724,21 @@ fn without_tests_there_is_no_grade_and_what_is_held_back_is_not_used() {
         !said.contains("passed") && !said.contains("failed"),
         "{said}"
     );
+    // A password in the URL is shown nowhere.
+    let manifest = w.source().join("axolet.toml");
+    let was = fs::read_to_string(&manifest).unwrap();
+    let url = was.replace("http://127", "http://me:s3cr3t@127");
+    fs::write(&manifest, url).unwrap();
+    git(&w.source(), &["commit", "-q", "-a", "-m", "url"]);
+    let said = w.does(&["run", &id], "n\n");
+    assert!(said.contains("at http://127.0.0.1:"), "{said}");
+    assert!(!said.contains("s3cr3t"), "{said}");
+    fs::write(&manifest, was).unwrap();
+    git(&w.source(), &["commit", "-q", "-a", "-m", "url"]);
     // The same once more is another one.
     assert_ne!(w.make(&c, &[]), id);
 
-    let recipe = r#"
-[objective]
-outcomes = ["denied_refused"]
-[windows]
-dev = 1
-gate = 1
-test = 1
-[gate]
-rule = "net_gain >= 1"
-regressions = 0
-reproduce = 1
-cap = 1
-queries = 1
-"#;
-    fs::write(w.source().join("train.toml"), recipe).unwrap();
-    git(&w.source(), &["add", "."]);
-    git(&w.source(), &["commit", "-q", "-m", "recipe"]);
+    w.commit_recipe("");
     let there = w.files("registry");
     let asked = w.model.asked();
     let said = w.fails(&["make", &c, "--yes", "--image", PYTHON], "");
@@ -654,4 +790,99 @@ fn an_older_source_needs_a_bump_once() {
     let out = axolet(&w.home, &["bump"]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     w.make(&c, &[]);
+}
+
+/// What takes the place of a generator that ships may be anyone's. It is told
+/// the answers, so it asks no model. Where it fails, what was made before it is
+/// shown nowhere.
+#[test]
+#[ignore = "needs the components from plugins/build.sh, Docker, and network"]
+fn a_generator_that_fails_asks_no_model_and_leaves_no_environment() {
+    let w = World::new();
+    let c = w.conversation(&w.dir("work", BUG, &[]), "true");
+    for id in ["dev", "gate", "test"] {
+        w.denied(id);
+    }
+    w.commit_recipe("[budget]\nmodel_calls = 9\n");
+    let lib = w.source().join("plugins/verify-tests/src/lib.rs");
+    let was = fs::read_to_string(&lib).unwrap();
+    let get = "let told = told(&generator_settings::get())?;\n";
+    let asks = "use harness::api::proposer_model::{Request, complete};
+        let messages = generator_settings::get();
+        let reply = complete(&Request { messages, max_tokens: 9 });
+        if true { return Err(format!(\"it had {reply:?}\")); }\n";
+    assert!(was.contains(get));
+    fs::write(&lib, was.replace(get, &format!("{get}{asks}"))).unwrap();
+    git(&w.source(), &["commit", "-q", "-a", "-m", "asks"]);
+
+    let asked = w.model.asked();
+    let (fixed, some, none) = (w.fixed(), total("[1, 2]"), total("[]"));
+    let args = ["make", &c, "--yes", "--image", PYTHON, "--fixed", &fixed];
+    let args = [&args[..], &["--test", &some, "--test", &none]].concat();
+    let said = w.fails(&args, "");
+    assert!(
+        said.contains("the budget of model calls is spent"),
+        "{said}"
+    );
+    assert_eq!(w.model.asked(), asked);
+    assert_eq!(w.does(&["list"], ""), "");
+}
+
+/// What training holds back while axolet waits for your answer is not used
+/// after it.
+#[test]
+#[ignore = "needs the components from plugins/build.sh and Docker"]
+fn a_recipe_that_comes_during_a_question_counts() {
+    let w = World::new();
+    let c = w.conversation(&w.dir("work", BUG, &[]), "true");
+    let id = w.make(&c, &[]);
+    let there = w.files("registry");
+    let asked = w.model.asked();
+    let make = ["make", &c, "--image", PYTHON];
+    let makes = w.asked(&make, "\n\n\n", "for no tests [");
+    let runs = w.asked(&["run", &id], "", "Run it? [y/N]: ");
+    w.commit_recipe("");
+    for (mut child, answer) in [(makes, "-\n"), (runs, "y\n")] {
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(answer.as_bytes()).unwrap();
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(text(&out.stderr).contains("back now"), "{out:?}");
+    }
+    assert_eq!((w.files("registry"), w.model.asked()), (there, asked));
+    assert!(w.files("runs/logs").is_empty());
+}
+
+/// With Ctrl-C nothing runs on, and the files of the fix are gone. What an
+/// axolet leaves that was killed goes with the next `axolet env`.
+#[test]
+#[ignore = "needs the components from plugins/build.sh and Docker"]
+fn what_is_stopped_leaves_no_container_and_no_files() {
+    let w = World::new();
+    let c = w.conversation(&w.dir("work", BUG, &[]), "true");
+    let (id, fixed) = (w.make(&c, &[]), w.fixed());
+    *w.model.does.lock().unwrap() = vec![shell("sleep 300")];
+    let make = ["make", &c, "--yes", "--image", PYTHON, "--fixed", &fixed];
+    // It hangs with the fix alone.
+    let test = "grep -q zq-fix total.py && sleep 300";
+    let make = [&make[..], &["--test", test]].concat();
+    for args in [&["run", &id, "--yes"][..], &make] {
+        let (mut child, name) = (w.spawn(args), w.hangs());
+        signal(&child, libc::SIGINT);
+        assert_eq!(child.wait().unwrap().code(), Some(3), "{args:?}");
+        assert_eq!(w.workspaces(), [], "{args:?}");
+        assert_eq!(containers(&name), "");
+    }
+
+    let (mut child, name) = (w.spawn(&make), w.hangs());
+    // One that is at work is left alone.
+    w.does(&["list"], "");
+    assert_eq!(w.workspaces(), [(name.clone(), true)]);
+    signal(&child, libc::SIGKILL);
+    child.wait().unwrap();
+    assert!(w.found("runs").contains(&"zq-fix"));
+    w.does(&["list"], "");
+    assert_eq!(w.workspaces(), []);
+    assert_eq!(containers(&name), "");
 }

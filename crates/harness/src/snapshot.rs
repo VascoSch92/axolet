@@ -106,15 +106,20 @@ fn keep(root: &Path, id: &ConversationId, workspace: &Path) -> Result<(Commit, u
     Ok((Commit(hash), left_out))
 }
 
-/// The files of `workspace` as they are now, as a conversation of the store at
-/// `root` that starts there would keep them, each with whether it is a link.
-/// Nothing is written.
-pub(crate) fn now(root: &Path, workspace: &Path) -> Result<Vec<(File, bool)>, String> {
+/// The files of `workspace` as they are now, but those that are `out`: as a
+/// conversation of the store at `root` that starts there would keep them, each
+/// with whether it is a link. Then also how many are left out as it would
+/// leave them out. Nothing is written.
+pub(crate) fn now(
+    root: &Path,
+    workspace: &Path,
+    out: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<(File, bool)>, u64), String> {
     let deadline = Instant::now() + MAX_TIME;
     if fs::canonicalize(root).is_ok_and(|root| root.starts_with(workspace)) {
         return Err("it holds axolet's own store".into());
     }
-    let (paths, _) = files(&root.join("snapshots.git"), workspace, deadline)?;
+    let (paths, mut left_out) = files(&root.join("snapshots.git"), workspace, deadline)?;
     let top = open(CWD, workspace.as_os_str().as_bytes(), OFlags::DIRECTORY);
     let top = top.map_err(|e| e.to_string())?;
     let (mut all, mut held, mut left) = (Vec::new(), Vec::new(), MAX_BYTES);
@@ -123,13 +128,21 @@ pub(crate) fn now(root: &Path, workspace: &Path) -> Result<Vec<(File, bool)>, St
             return Err("it has too many files".into());
         }
         let name = String::from_utf8_lossy(path);
+        if out(&name) {
+            continue;
+        }
         let (mode, data) = match file(&top, &mut held, path, left) {
             Ok(Some(read)) => read,
             Err(e) if e.kind() == io::ErrorKind::FileTooLarge => {
                 return Err(format!("it has more than {} MB of files", MAX_BYTES >> 20));
             }
-            // As a snapshot, which leaves out what it can't read.
-            Ok(None) | Err(_) => continue,
+            Ok(None) => continue,
+            // It is no file, as a repo in this one.
+            Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
+                left_out += 1;
+                continue;
+            }
+            Err(e) => return Err(format!("`{name}` can't be read: {e}. Leave it out")),
         };
         if name.contains(char::REPLACEMENT_CHARACTER) {
             return Err(format!("the name of `{name}` is not UTF-8"));
@@ -143,7 +156,7 @@ pub(crate) fn now(root: &Path, workspace: &Path) -> Result<Vec<(File, bool)>, St
         };
         all.push((file, mode == "120000"));
     }
-    Ok(all)
+    Ok((all, left_out))
 }
 
 /// How long git may take to give files back.
@@ -913,15 +926,26 @@ mod tests {
             let kept = kept.iter().map(|(k, data)| (&k.path, data, k.link));
             kept.eq(all.iter().map(|(f, link)| (&f.path, &f.data, *link)))
         };
-        assert!(same(now(&root, &work).unwrap()));
+        let now = |work: &Path, out: &str| now(&root, work, &|path| path == out);
+        assert!(same(now(&work, "").unwrap().0));
 
         // A change is seen, and nothing of it is kept.
         write(&work, &[("a/b", "changed")]);
         let objects = || run(&root.join("snapshots.git"), &["count-objects", "-v"]);
         let before = objects();
-        assert!(!same(now(&root, &work).unwrap()));
+        assert!(!same(now(&work, "").unwrap().0));
         assert_eq!(objects(), before);
-        assert!(now(&root, root.parent().unwrap()).is_err());
+        assert!(now(root.parent().unwrap(), "").is_err());
+
+        // What is left out is counted, and what can't be read is named.
+        write(&work, &[(".env", "A=1")]);
+        assert_eq!(now(&work, "").unwrap().1, 1);
+        let may = |mode| fs::set_permissions(work.join("a/b"), fs::Permissions::from_mode(mode));
+        may(0o000).unwrap();
+        let why = now(&work, "").unwrap_err();
+        assert!(why.contains("`a/b` can't be read"), "{why}");
+        assert!(now(&work, "a/b").is_ok());
+        may(0o600).unwrap();
     }
 
     #[test]
