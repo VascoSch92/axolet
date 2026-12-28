@@ -75,7 +75,7 @@ impl fmt::Display for Error {
             Error::Recipe(why) => write!(f, "train.toml: {why}"),
             Error::Args(call) => write!(f, "the arguments of call `{}` are gone", call.0),
             Error::Busy => {
-                f.write_str("another axolet is at the gate of training: submit it again")
+                f.write_str("another axolet is at the gate of training: try again when it is done")
             }
             Error::Unread => f.write_str(
                 "a conversation of the store can't be read, and the gate of training needs \

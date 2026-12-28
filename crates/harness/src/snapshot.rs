@@ -23,6 +23,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gateway::File;
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, openat, readlinkat, statat};
 use rustix::io::Errno;
 use types::{Commit, ConversationId, Snapshot};
@@ -103,6 +104,46 @@ fn keep(root: &Path, id: &ConversationId, workspace: &Path) -> Result<(Commit, u
     }
     let hash = String::from_utf8_lossy(&out.stdout).trim().to_string();
     Ok((Commit(hash), left_out))
+}
+
+/// The files of `workspace` as they are now, as a conversation of the store at
+/// `root` that starts there would keep them, each with whether it is a link.
+/// Nothing is written.
+pub(crate) fn now(root: &Path, workspace: &Path) -> Result<Vec<(File, bool)>, String> {
+    let deadline = Instant::now() + MAX_TIME;
+    if fs::canonicalize(root).is_ok_and(|root| root.starts_with(workspace)) {
+        return Err("it holds axolet's own store".into());
+    }
+    let (paths, _) = files(&root.join("snapshots.git"), workspace, deadline)?;
+    let top = open(CWD, workspace.as_os_str().as_bytes(), OFlags::DIRECTORY);
+    let top = top.map_err(|e| e.to_string())?;
+    let (mut all, mut held, mut left) = (Vec::new(), Vec::new(), MAX_BYTES);
+    for path in &paths {
+        if all.len() >= MAX_FILES || Instant::now() > deadline {
+            return Err("it has too many files".into());
+        }
+        let name = String::from_utf8_lossy(path);
+        let (mode, data) = match file(&top, &mut held, path, left) {
+            Ok(Some(read)) => read,
+            Err(e) if e.kind() == io::ErrorKind::FileTooLarge => {
+                return Err(format!("it has more than {} MB of files", MAX_BYTES >> 20));
+            }
+            // As a snapshot, which leaves out what it can't read.
+            Ok(None) | Err(_) => continue,
+        };
+        if name.contains(char::REPLACEMENT_CHARACTER) {
+            return Err(format!("the name of `{name}` is not UTF-8"));
+        }
+        left -= data.len() as u64;
+        let file = File {
+            path: name.into_owned(),
+            data,
+            executable: mode == "100755",
+            modified: None,
+        };
+        all.push((file, mode == "120000"));
+    }
+    Ok(all)
 }
 
 /// How long git may take to give files back.
@@ -853,6 +894,34 @@ mod tests {
         let empty = root.with_file_name("empty");
         fs::create_dir(&empty).unwrap();
         assert!(held(&root, &snap(&root, "conv_3", &empty)).is_empty());
+    }
+
+    #[test]
+    fn what_a_workspace_holds_now_is_what_a_snapshot_would_keep() {
+        let (_tmp, root, work) = dirs();
+        write(
+            &work,
+            &[(".gitignore", "out\n"), ("out", "x"), ("a/b", "b")],
+        );
+        run(&work, &["init", "-q"]);
+        symlink("a/b", work.join("link")).unwrap();
+        let commit = snap(&root, "conv_1", &work).commit.unwrap();
+        let kept = list(&root, &commit).unwrap();
+        let data = read(&root, &kept.iter().collect::<Vec<_>>()).unwrap();
+        let kept: Vec<_> = kept.into_iter().zip(data).collect();
+        let same = |all: Vec<(File, bool)>| {
+            let kept = kept.iter().map(|(k, data)| (&k.path, data, k.link));
+            kept.eq(all.iter().map(|(f, link)| (&f.path, &f.data, *link)))
+        };
+        assert!(same(now(&root, &work).unwrap()));
+
+        // A change is seen, and nothing of it is kept.
+        write(&work, &[("a/b", "changed")]);
+        let objects = || run(&root.join("snapshots.git"), &["count-objects", "-v"]);
+        let before = objects();
+        assert!(!same(now(&root, &work).unwrap()));
+        assert_eq!(objects(), before);
+        assert!(now(&root, root.parent().unwrap()).is_err());
     }
 
     #[test]

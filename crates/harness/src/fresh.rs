@@ -13,6 +13,7 @@
 
 mod check;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -30,8 +31,8 @@ use kernel::Grade;
 use serde::{Deserialize, Serialize};
 use train::{Access, ArtifactError, Files, ProviderName, Registry};
 use types::{
-    ArtifactKind, ArtifactRef, Body, By, Claims, Commit, ConversationId, ConversationStarted,
-    Digest, RunEnd, RunEnded, RunStarted, Timestamp,
+    Allow, ArtifactKind, ArtifactRef, Body, By, Claims, Commit, ConversationId,
+    ConversationStarted, Digest, RunEnd, RunEnded, RunStarted, Timestamp,
 };
 use versions::Versions;
 
@@ -41,6 +42,7 @@ use crate::snapshot::{self, Lost};
 use crate::{Error, Harness, shipped};
 
 pub use check::{Admission, Case};
+pub(crate) use check::{On, git_in, try_check};
 
 /// The version of the schema of a task, of an environment and of a verifier
 /// that this axolet reads.
@@ -166,20 +168,16 @@ fn files(
         ArtifactKind::Environment => FilesFrom::of(&artifact.body).map_err(no)?,
         _ => return Ok(own),
     };
-    let Some(digest) = from.files_from else {
+    let Some(digest) = &from.files_from else {
         return Ok(own);
     };
     let mut parents = artifact.manifest.parents.iter().map(|p| &p.artifact);
-    let parent = parents.find(|p| p.digest == digest);
+    let parent = parents.find(|p| p.digest == *digest);
     let parent =
         parent.ok_or_else(|| no("its `files_from` is nothing that it was made from".into()))?;
     let under = registry.get(access, parent).map_err(kept)?;
-    let below = |path: &str, dir: &str| path.strip_prefix(dir).is_some_and(|p| p.starts_with('/'));
     // A file of its own goes over one of the same path.
-    let out = |path: &str| {
-        let leaves = |name: &String| path == name || below(path, name);
-        out(path) || from.leave_out.iter().any(leaves) || own.iter().any(|f| f.path == path)
-    };
+    let out = |path: &str| out(path) || from.leaves(path) || own.iter().any(|f| f.path == path);
     let mut all = files(registry, access, parent, &under, &out)?;
     // No workspace could be opened with these.
     for f in own.iter().map(|f| &f.path) {
@@ -208,7 +206,7 @@ pub(crate) fn may_hold_secret(path: &str, allowed: &[String]) -> bool {
 
 /// Where an environment has files from, beside its own.
 #[derive(Deserialize)]
-struct FilesFrom {
+pub(crate) struct FilesFrom {
     files_from: Option<Digest>,
     #[serde(default)]
     leave_out: Vec<String>,
@@ -217,7 +215,7 @@ struct FilesFrom {
 impl FilesFrom {
     /// A name in `leave_out` that would match nothing, whatever there is, is
     /// an error: what it is to keep out would get in.
-    fn of(body: &str) -> Result<FilesFrom, String> {
+    pub(crate) fn of(body: &str) -> Result<FilesFrom, String> {
         let from: FilesFrom = serde_json::from_str(body).map_err(|e| e.to_string())?;
         let plain = |name: &&String| {
             let part = |part: &str| !matches!(part, "" | "." | "..");
@@ -231,6 +229,17 @@ impl FilesFrom {
             )),
         }
     }
+
+    /// Whether `leave_out` has `path`, or a directory that it is in.
+    pub(crate) fn leaves(&self, path: &str) -> bool {
+        self.leave_out
+            .iter()
+            .any(|name| path == name || below(path, name))
+    }
+}
+
+fn below(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|p| p.starts_with('/'))
 }
 
 #[derive(Deserialize)]
@@ -361,7 +370,7 @@ pub struct Runs {
     recipe: train::Fresh,
     /// How often the recipe has each conversation measured.
     reproduce: u32,
-    provider: Box<dyn Provider>,
+    pub(crate) provider: Box<dyn Provider>,
     /// The resolver's name, its build and the plugin.
     resolver: (String, Digest, Resolver),
     /// The same of the task verifier, if the recipe names one.
@@ -369,7 +378,7 @@ pub struct Runs {
 }
 
 /// What the runs have of the agent whose store is `store`.
-fn runs(store: PathBuf) -> PathBuf {
+pub(crate) fn runs(store: PathBuf) -> PathBuf {
     store.join("runs")
 }
 
@@ -380,13 +389,22 @@ fn logs(store: PathBuf) -> PathBuf {
 
 /// The provider `name`, with its workspaces in the store of the runs at
 /// `root`. The answers of a fixture are in `source`.
-fn provider(name: ProviderName, root: &Path, source: &Path) -> Box<dyn Provider> {
+pub(crate) fn provider(name: ProviderName, root: &Path, source: &Path) -> Box<dyn Provider> {
     let workspaces = root.join("workspaces").join(name.name());
     match name {
         ProviderName::Container => Box::new(Container::new(Engine::Docker, workspaces)),
         ProviderName::Podman => Box::new(Container::new(Engine::Podman, workspaces)),
         ProviderName::Fixture => Box::new(Fixture::new(workspaces, source)),
     }
+}
+
+/// How often each environment of the store at `store` was run.
+pub(crate) fn counts(store: &Path) -> Result<HashMap<Digest, usize>, Error> {
+    let mut counts = HashMap::new();
+    for Ran { of: [_, of], .. } in Ran::all(store)? {
+        *counts.entry(of).or_default() += 1;
+    }
+    Ok(counts)
 }
 
 /// A run that there is: its log, and the task and the environment that it is
@@ -556,13 +574,27 @@ impl Runs {
         let fresh = recipe.fresh.ok_or_else(lacks)?;
         let plugins = recipe.plugins.ok_or_else(lacks)?;
         let name = plugins.resolver.ok_or_else(lacks)?;
+        let repeats = recipe.gate.reproduce.get();
+        Runs::with(source, fresh, name, plugins.task_verifier, repeats)
+    }
+
+    /// The same with what `train.toml` would say.
+    pub(crate) fn with(
+        source: &Path,
+        fresh: train::Fresh,
+        name: String,
+        grader: Option<String>,
+        reproduce: u32,
+    ) -> Result<Runs, Error> {
+        let versions = Versions::open(source)?;
+        let main = versions.resolve("refs/heads/main")?;
         let (host, kept) = loader(source, &versions)?;
         let plugin = |name: &str| versions.plugin(&main, name, &kept, &shipped::built());
         let (build, bytes) = plugin(&name)?;
         let resolver = host
             .resolver(&bytes)
             .map_err(|e| Error::Plugin(name.clone(), e))?;
-        let grader = match plugins.task_verifier {
+        let grader = match grader {
             Some(name) => {
                 let (build, bytes) = plugin(&name)?;
                 let grader = host.task_verifier(&bytes);
@@ -579,7 +611,7 @@ impl Runs {
             registry,
             root: store,
             recipe: fresh,
-            reproduce: recipe.gate.reproduce.get(),
+            reproduce,
             provider,
             resolver: (name, build, resolver),
             grader,
@@ -646,6 +678,11 @@ impl Runs {
             Err(ArtifactError::Refused(why)) => Err(Error::Refused(why)),
             one => Ok(one?),
         }
+    }
+
+    /// What a run may do without asking.
+    pub(crate) fn allow(&self) -> Allow {
+        self.recipe.allow
     }
 
     /// The runtimes that the recipe allows and the provider can open.

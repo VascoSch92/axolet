@@ -72,6 +72,31 @@ impl Engine {
         Ok(String::from_utf8_lossy(&said.stdout).trim().into())
     }
 
+    /// The runtime of `image`, as `python:3.13-slim`, with the digest that it
+    /// has now. It is fetched if it is not here.
+    pub fn pin(self, name: &str) -> Result<String> {
+        let runtime = format!("oci:{name}");
+        if image(&runtime).is_some() {
+            return Ok(runtime);
+        }
+        let bad = |why: &str| failed(format!("the image `{name}`: {why}"));
+        if name.is_empty() || name.starts_with('-') || name.contains('@') {
+            return Err(bad("that is no name of one"));
+        }
+        let about = self.about()?;
+        let platform = about.rsplit(' ').next().unwrap_or_default();
+        let platform = format!("--platform={platform}");
+        let format = "--format={{range .RepoDigests}}{{.}} {{end}}";
+        let digests = || self.ask(&["image", "inspect", format, name], ANSWERS);
+        let digests = digests().or_else(|_| {
+            self.ask(&["pull", "--quiet", &platform, name], FETCHES)?;
+            digests()
+        })?;
+        let mut all = digests.split_whitespace().map(|d| format!("oci:{d}"));
+        let pinned = all.find(|runtime| image(runtime).is_some());
+        pinned.ok_or_else(|| bad("it has no digest, as one that was built here: push it first"))
+    }
+
     /// Its version, and the platform that it runs programs on.
     fn about(self) -> Result<String> {
         let (about, format) = match self {

@@ -501,21 +501,36 @@ pub(crate) struct Asks {
 
 impl Asks {
     /// The model of the agent at `source`, as often as `[budget] model_calls`
-    /// of its recipe says.
+    /// of its recipe says. Without a recipe that is never.
     pub(crate) fn open(source: &Path, secrets: Box<dyn Secrets>) -> Result<Asks, Error> {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
-        let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
-        let model = versions.manifest(&main)?.model;
-        let (host, kept) = loader(source, &versions)?;
-        let (_, bytes) = versions.plugin(&main, &model.adapter, &kept, &shipped::built())?;
+        let budget = match versions.recipe_text(&main)? {
+            Some(text) => train::Recipe::parse(&text)?.budget,
+            None => None,
+        };
+        let most = budget.map_or(0, |budget| budget.model_calls);
+        Asks::of(source, &versions, &main, secrets, most)
+    }
+
+    /// The model of the version `commit`, `most` times.
+    pub(crate) fn of(
+        source: &Path,
+        versions: &Versions,
+        commit: &Commit,
+        secrets: Box<dyn Secrets>,
+        most: u32,
+    ) -> Result<Asks, Error> {
+        let model = versions.manifest(commit)?.model;
+        let (host, kept) = loader(source, versions)?;
+        let (_, bytes) = versions.plugin(commit, &model.adapter, &kept, &shipped::built())?;
         let adapter = host.model_adapter(&bytes);
         let adapter = adapter.map_err(|e| Error::Plugin(model.adapter.clone(), e))?;
         Ok(Asks {
             gateway: Gateway::new(Box::new(UnconfinedBackend), secrets)?,
             model,
             adapter,
-            most: recipe.budget.map_or(0, |budget| budget.model_calls),
+            most,
             calls: AtomicU32::new(0),
         })
     }
@@ -556,6 +571,16 @@ impl Asks {
             }
         };
         there().map_err(Error::Unanswered)
+    }
+
+    /// The server that the model is asked at, as `https://api.example.com`.
+    pub(crate) fn server(&self) -> Result<String, String> {
+        let request = Request {
+            messages: "[]".into(),
+            max_tokens: 1,
+        };
+        let url = self.request(&request)?.url;
+        Ok(url[..server(&url)].into())
     }
 
     /// The request to the model that the adapter makes of `request`.
