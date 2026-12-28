@@ -173,6 +173,7 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
                     panel.copy(&text);
                     pbcopy(&text);
                 }
+                Then::Docs => browse(DOCS),
                 Then::Leave if control.leaves() => return Ok(()),
                 Then::Leave => {}
             }
@@ -230,6 +231,31 @@ fn pbcopy(text: &str) {
     }
 }
 
+/// The page of the docs about this screen.
+const DOCS: &str = "https://vascosch92.github.io/axolet/tui/screen/";
+
+/// Opens `url` in your browser. Not over ssh, where it would open on the other
+/// machine. If it can't, the last row has the URL.
+fn browse(url: &str) {
+    if std::env::var_os("SSH_CONNECTION").is_some() {
+        return;
+    }
+    let open = match cfg!(target_os = "macos") {
+        true => "open",
+        false => "xdg-open",
+    };
+    let child = Command::new(open)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    // It may last as long as the browser.
+    if let Ok(mut child) = child {
+        thread::spawn(move || child.wait());
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Archive,
@@ -257,6 +283,8 @@ enum Then {
     Chat(Chat),
     /// Delete this conversation: you said yes.
     Delete(String),
+    /// Open the docs in the browser.
+    Docs,
     Leave,
 }
 
@@ -323,6 +351,8 @@ struct Control {
     selection: Option<Selection>,
     /// The selection was put on the clipboard.
     copied: bool,
+    /// The docs were opened, and the last row says where they are.
+    docs_opened: bool,
     /// The box that starts a conversation.
     start: Start,
     pins: Pins,
@@ -333,6 +363,8 @@ struct Control {
     pose: Pose,
     /// Where what opens the settings is, as last drawn.
     gear: Rect,
+    /// Where what opens the docs is, as last drawn.
+    docs: Rect,
     /// What it does now, while it takes no keys.
     busy: Option<&'static str>,
     /// The chats you left in the middle of a turn, which go on.
@@ -406,11 +438,13 @@ impl Control {
             pressed: None,
             selection: None,
             copied: false,
+            docs_opened: false,
             pins,
             lists: [(Rect::ZERO, 0); 3],
             start,
             pose: Pose::default(),
             gear: Rect::ZERO,
+            docs: Rect::ZERO,
             busy: None,
             running: Vec::new(),
             failed: None,
@@ -699,7 +733,7 @@ impl Control {
         self.lists = [(Rect::ZERO, 0); 3];
         self.frames = [Rect::ZERO; 3];
         self.steps = [(Rect::ZERO, 0); 8];
-        self.gear = Rect::ZERO;
+        (self.gear, self.docs) = (Rect::ZERO, Rect::ZERO);
         if self.settings().is_some() {
             return self.draw_settings(buffer);
         }

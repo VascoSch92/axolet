@@ -3,7 +3,7 @@
 `axolet` with no command opens its screen:
 
 <div class="screen"><pre><code>     <i style="color: #d65480">a</i><i style="color: #db698e">x</i><i style="color: #e07e9d">o</i><i style="color: #e790ab">l</i><i style="color: #f0a1ba">e</i><i style="color: #fab2c8">t</i>
-                                                                                        [⚙]
+                                                                                 [docs] [⚙]
 <i class="gill">▀▄█</i> ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮
  <i class="skin">▄▄▄</i>│ 4 conversations                          ││ 3 trajectories                           │
 <i class="skin">██▀▀</i>│ 4 this week                              ││ 1 env · 0 ready to run                   │
@@ -65,6 +65,7 @@ something typed, it goes to the cards first:
 | `p` | pin a conversation, or take the pin off |
 | `R` | rename a conversation |
 | `s` | open the [settings](settings.md), as a click on `[⚙]` does |
+| `?` | open these docs in the browser, as a click on `[docs]` does |
 | `r` | read everything again |
 | `Esc` | go back, and leave on the first page |
 
