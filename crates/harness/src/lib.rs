@@ -77,6 +77,8 @@ mod index;
 mod makers;
 mod mcp;
 #[cfg(unix)]
+pub mod providers;
+#[cfg(unix)]
 mod sealed;
 #[cfg(unix)]
 mod secrets;

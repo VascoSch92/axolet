@@ -121,7 +121,7 @@ fn open() -> Result<(Envs, Arc<FileSecrets>), String> {
     let source = harness::default_source().ok_or("HOME is not set")?;
     let path = harness::default_secrets().ok_or("HOME is not set")?;
     let secrets = Arc::new(FileSecrets::open(&path).map_err(said)?);
-    let envs = Envs::open(&source, secrets.clone()).map_err(said)?;
+    let envs = Envs::open(&source, secrets.clone(), None).map_err(said)?;
     Ok((envs, secrets))
 }
 

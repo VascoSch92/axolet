@@ -288,7 +288,7 @@ impl Runs {
         self.readable(&[&case.verifier])?;
         let mut run = self.run_as(id, agent, &case.plan, &case.task, &case.environment)?;
         if let (Some(workspace), true) = (&run.workspace, run.report.end != RunEnd::CutShort) {
-            let left = left_in(Path::new(workspace.dir())).map_err(|e| e.to_string());
+            let left = workspace.left().map_err(|e| e.to_string());
             match left.and_then(|left| {
                 let grade = self.grade(case, left.as_deref());
                 let grade = grade.map_err(|e| match e {

@@ -288,7 +288,7 @@ pub struct Fresh {
 
 /// The providers that axolet has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String")]
 pub enum ProviderName {
     /// Containers of Docker.
     Container,
@@ -296,9 +296,27 @@ pub enum ProviderName {
     Podman,
     /// Plays back answers, and runs no program.
     Fixture,
+    /// A program that you installed. No recipe can name one.
+    Installed,
+}
+
+impl TryFrom<String> for ProviderName {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<ProviderName, String> {
+        let found = ProviderName::ALL.into_iter().find(|p| p.name() == name);
+        found.ok_or_else(|| {
+            format!(
+                "`{name}` is no provider for training: it is `container`, `podman` or `fixture`. \
+                 One that you installed is for `axolet env --provider` alone, since neither the \
+                 gate nor a search uses it yet"
+            )
+        })
+    }
 }
 
 impl ProviderName {
+    /// Those that axolet has itself.
     pub const ALL: [ProviderName; 3] = [
         ProviderName::Container,
         ProviderName::Podman,
@@ -311,6 +329,7 @@ impl ProviderName {
             ProviderName::Container => "container",
             ProviderName::Podman => "podman",
             ProviderName::Fixture => "fixture",
+            ProviderName::Installed => "installed",
         }
     }
 }

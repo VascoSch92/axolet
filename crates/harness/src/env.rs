@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use event_log::{BlobStore, Content, JsonlStore, LocalBlobStore, LogStore};
-use gateway::{Engine, File, Secrets};
+use gateway::{Engine, External, File, Provider, Secrets};
 use host::{CommandReport, GradingCommand};
 use kernel::{Exclusion, Grade, Window};
 use serde_json::{Value, json};
@@ -64,6 +64,8 @@ pub struct Envs {
     secrets: Arc<dyn Secrets>,
     contents: Arc<Contents>,
     registry: Registry,
+    /// The provider that you chose, in the place of Docker.
+    installed: Option<External>,
 }
 
 /// A conversation that can become one.
@@ -186,12 +188,19 @@ fn runtime(body: &Value) -> Option<String> {
 impl Envs {
     /// Those of the agent at `source`. What an axolet left that was stopped
     /// goes first, with the known fix that may be in it.
-    pub fn open(source: &Path, secrets: Arc<dyn Secrets>) -> Result<Envs, Error> {
+    /// `provider` is the name of one that you installed.
+    pub fn open(
+        source: &Path,
+        secrets: Arc<dyn Secrets>,
+        provider: Option<&str>,
+    ) -> Result<Envs, Error> {
         let root = agent_store(source)?;
         // An engine that is down keeps no file. What else stays, the next
         // workspace that is opened tries again.
         let _ = clean(&root);
+        let installed = provider.map(|name| crate::providers::find(name, &root, &*secrets));
         Ok(Envs {
+            installed: installed.transpose()?,
             source: source.into(),
             registry: Registry::open(&root),
             root,
@@ -291,6 +300,10 @@ impl Envs {
     /// What runs the containers: what the recipe says, or the first that
     /// answers.
     fn provider(&self) -> Result<ProviderName, Error> {
+        if let Some(own) = &self.installed {
+            own.version()?;
+            return Ok(ProviderName::Installed);
+        }
         let version = |name| provider(name, &runs(self.root.clone()), &self.source).version();
         if let Some(fresh) = self.recipe()?.and_then(|r| r.fresh) {
             version(fresh.provider)?;
@@ -331,6 +344,7 @@ impl Envs {
             resolver.unwrap_or_else(|| "resolve-first".into()),
             Some(grader.unwrap_or_else(|| "grade-tests".into())),
             recipe.map_or(1, |r| r.gate.reproduce.get()),
+            self.installed.clone(),
         )
     }
 
@@ -422,14 +436,24 @@ impl Envs {
             return no(format!("{why}. Leave it out"));
         }
         start.files.retain(|f| !out.leaves(&f.path));
-        let engine = match start.provider {
-            ProviderName::Container => Engine::Docker,
-            ProviderName::Podman => Engine::Podman,
+        let runtime = match start.provider {
+            ProviderName::Container => Engine::Docker.pin(image)?,
+            ProviderName::Podman => Engine::Podman.pin(image)?,
             ProviderName::Fixture => {
                 return no("train.toml has the provider `fixture`, which runs no program");
             }
+            ProviderName::Installed => format!("oci:{image}"),
         };
-        let runtime = engine.pin(image)?;
+        if self
+            .installed
+            .as_ref()
+            .is_some_and(|own| !own.takes(&runtime))
+        {
+            return no(format!(
+                "the image `{image}` has no digest, which a provider that you installed needs: \
+                 name it as `<image>@sha256:<digest>`"
+            ));
+        }
         Ok(Draft {
             runs: self.runs(start.provider, &runtime)?,
             start,

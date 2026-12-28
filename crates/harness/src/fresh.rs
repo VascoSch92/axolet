@@ -23,8 +23,8 @@ use std::{fs, io};
 use agent_loop::{AgentLoop, Inbox, InboxItem};
 use event_log::{BlobStore, EventDraft, JsonlStore, LogStore, line_digest};
 use gateway::{
-    Command, Container, Engine, ExecReport, File, Fixture, Gateway, Out, Provider, SandboxBackend,
-    Secret, Secrets, Stop, Workspace, WorkspaceSpec,
+    Command, Container, Engine, ExecReport, External, File, Fixture, Gateway, Out, Provider,
+    SandboxBackend, Secret, Secrets, Stop, Workspace, WorkspaceSpec,
 };
 use host::{Artifact, ProviderOffer, Resolver, RuntimeOffer, TaskVerifier};
 use kernel::Grade;
@@ -277,6 +277,9 @@ pub struct Limits {
 pub struct ProviderVersion {
     pub name: String,
     pub version: String,
+    /// The hash of its program, if you installed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<Digest>,
 }
 
 /// Where and how a run of an environment goes. The host writes it, and it
@@ -395,6 +398,7 @@ pub(crate) fn provider(name: ProviderName, root: &Path, source: &Path) -> Box<dy
         ProviderName::Container => Box::new(Container::new(Engine::Docker, workspaces)),
         ProviderName::Podman => Box::new(Container::new(Engine::Podman, workspaces)),
         ProviderName::Fixture => Box::new(Fixture::new(workspaces, source)),
+        ProviderName::Installed => unreachable!("no recipe names one"),
     }
 }
 
@@ -511,7 +515,8 @@ pub(crate) fn sweep(
 pub(crate) fn clean(store: &Path) -> Result<(), Error> {
     let of = |name| provider(name, &runs(store.into()), store).clean().err();
     let left: Vec<_> = ProviderName::ALL.into_iter().filter_map(of).collect();
-    let left: Vec<_> = left.iter().map(ToString::to_string).collect();
+    let left = left.iter().map(ToString::to_string);
+    let left: Vec<_> = left.chain(crate::providers::clean(store)).collect();
     match left.is_empty() {
         true => Ok(()),
         false => Err(Error::Left(left.join("; "))),
@@ -575,16 +580,18 @@ impl Runs {
         let plugins = recipe.plugins.ok_or_else(lacks)?;
         let name = plugins.resolver.ok_or_else(lacks)?;
         let repeats = recipe.gate.reproduce.get();
-        Runs::with(source, fresh, name, plugins.task_verifier, repeats)
+        Runs::with(source, fresh, name, plugins.task_verifier, repeats, None)
     }
 
-    /// The same with what `train.toml` would say.
+    /// The same with what `train.toml` would say, and with the provider that you
+    /// `installed` in the place of the one there.
     pub(crate) fn with(
         source: &Path,
         fresh: train::Fresh,
         name: String,
         grader: Option<String>,
         reproduce: u32,
+        installed: Option<External>,
     ) -> Result<Runs, Error> {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
@@ -605,7 +612,10 @@ impl Runs {
         };
         let store = store(source, versions.manifest(&main)?.store)?;
         let registry = Registry::open(&store);
-        let provider = provider(fresh.provider, &runs(store.clone()), source);
+        let provider = match installed {
+            Some(own) => Box::new(own),
+            None => provider(fresh.provider, &runs(store.clone()), source),
+        };
         Ok(Runs {
             source: source.into(),
             registry,
@@ -702,7 +712,7 @@ impl Runs {
         let version = self.provider.version()?;
         let runtimes = self.runtimes();
         let offer = ProviderOffer {
-            name: self.recipe.provider.name().into(),
+            name: self.provider_version(String::new()).name,
             version: version.clone(),
             runs_programs: self.provider.capabilities().runs_programs,
             runtimes: runtimes
@@ -722,6 +732,18 @@ impl Runs {
             .map_err(|e| Error::Trainer(name.clone(), e.to_string()))?
             .map_err(Error::Refused)?;
         self.planned(environment, version, &picked)
+    }
+
+    fn provider_version(&self, version: String) -> ProviderVersion {
+        let (name, digest) = match self.provider.installed() {
+            Some((name, digest)) => (name, Some(Digest(digest.into()))),
+            None => (self.recipe.provider.name(), None),
+        };
+        ProviderVersion {
+            name: name.into(),
+            version,
+            digest,
+        }
     }
 
     /// The version of the provider. An error says that it can't be reached.
@@ -752,10 +774,7 @@ impl Runs {
         let hosts = kernel::admit(&body.requires, &offer, runtime).map_err(Error::Refused)?;
         Ok(ExecutionPlan {
             environment: environment.digest.clone(),
-            provider: ProviderVersion {
-                name: self.recipe.provider.name().into(),
-                version,
-            },
+            provider: self.provider_version(version),
             runtime: runtime.into(),
             hosts,
             limits: body.limits,
