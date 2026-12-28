@@ -47,7 +47,8 @@ jobs:
       matrix:
         include:
           - { target: aarch64-apple-darwin, os: macos-15 }
-          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          # Built on arm64 too, and tried with Rosetta: GitHub has few Intel Macs.
+          - { target: x86_64-apple-darwin, os: macos-15 }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
     permissions:

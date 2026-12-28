@@ -8,7 +8,8 @@
    version and `CHANGELOG.md`, and keeps it up to date.
 3. CI does not start by itself on that PR. Close it and open it again, wait for
    the checks, and squash-merge it with its title unchanged. If `main` moved
-   since, the PR was updated: do this again.
+   since, press "Update branch", which starts CI. If release-please updated the
+   PR itself, close it and open it again.
 4. The merge makes the tag and the release, and adds an archive for each target.
 
 If an archive is missing, for example because GitHub had no macOS runner, build
@@ -18,6 +19,11 @@ what the release doesn't have yet:
 gh workflow run release.yml -f tag=v0.1.0
 ```
 
-In the repo's settings, "Allow GitHub Actions to create and approve pull
-requests" has to be on (Actions, General), and the default message of a squash
-merge should be the title of the PR (General, Pull Requests).
+Two settings of the repo have to be so:
+
+- Actions, General: "Allow GitHub Actions to create and approve pull requests"
+  is on. Without it, release-please can't open the release PR.
+- General, Pull Requests: the "Default commit message" for squash merging is
+  "Pull request title" (API: `squash_merge_commit_title=PR_TITLE`). Otherwise a
+  PR with one commit is merged with the title of that commit, and
+  release-please may miss it.

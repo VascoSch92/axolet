@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
-        run: rustup toolchain install && rustc --version
+        run: rustup toolchain install && rustup target add "$TARGET" && rustc --version
       # First: axolet embeds them.
       - name: Build the plugins
         run: plugins/build.sh
