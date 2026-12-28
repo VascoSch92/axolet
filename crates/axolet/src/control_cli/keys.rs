@@ -89,6 +89,11 @@ impl Control {
         }
     }
 
+    pub(super) fn open_docs(&mut self) -> Then {
+        self.docs_opened = true;
+        Then::Docs
+    }
+
     pub(super) fn read_skills(&mut self) {
         if let (Some(Over::Settings(settings)), Some(source)) = (&mut self.over, &self.source) {
             settings.read_skills(source, &self.start.folder);
@@ -190,6 +195,7 @@ impl Control {
             Key::Escape if self.home() => return Then::Leave,
             Key::Char('r') => return Then::Read,
             Key::Char('s') => self.open_settings(),
+            Key::Char('?') => return self.open_docs(),
             Key::Char('n') if !self.inside() => self.go_home(),
             Key::Char(c @ '1'..='4') => self.go(c as usize - '1' as usize),
             Key::Tab if self.home() => self.go(self.at()),
@@ -475,6 +481,13 @@ impl Control {
             let why = vec![(Style::Error, clean_line(why))];
             let row = one_row(&why, usize::from(area.width));
             return in_the_middle(spans(&row), area, buffer);
+        }
+        if self.docs_opened {
+            let line = vec![
+                Span::styled("Docs: ", look(Style::Dim)),
+                Span::raw(super::DOCS),
+            ];
+            return in_the_middle(line, area, buffer);
         }
         let mut line = Vec::new();
         if self.copied {

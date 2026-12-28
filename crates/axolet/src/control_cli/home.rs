@@ -39,6 +39,9 @@ const BESIDE: u16 = 72;
 /// What opens the settings, above the card of the data.
 pub(super) const GEAR: &str = "[⚙]";
 
+/// What opens the docs, at its left.
+pub(super) const DOCS: &str = "[docs]";
+
 /// The version that the card shows. A fixed one in the tests, so a release
 /// moves no snapshot.
 const VERSION: &str = if cfg!(test) {
@@ -99,9 +102,10 @@ impl Control {
         (0..all.len()).find_map(|k| Some((k, at(&all[k])?)))
     }
 
-    /// What opens the settings, at the end of the row just above the cards, or
-    /// of the row of the name if there is no other: over the corner of the last
-    /// card in their first row, as far inside it as the name is on the left.
+    /// What opens the settings, and beside it what opens the docs, at the end
+    /// of the row just above the cards, or of the row of the name if there is
+    /// no other: over the corner of the last card in their first row, as far
+    /// inside it as the name is on the left.
     fn draw_gear(&mut self, row: Rect, buffer: &mut Buffer) {
         let gear = Line::from(Span::styled(GEAR, look(Style::Dim)));
         let wide = gear.width() as u16;
@@ -111,6 +115,13 @@ impl Control {
         }
         self.gear = Rect::new(row.right() - wide - 1, row.y, wide, 1);
         gear.render(self.gear, buffer);
+        let wide = DOCS.len() as u16;
+        // Nor the name, if that is in this row.
+        if self.gear.x < row.x + 2 * wide + 4 {
+            return;
+        }
+        self.docs = Rect::new(self.gear.x - wide - 1, row.y, wide, 1);
+        buffer.set_string(self.docs.x, row.y, DOCS, look(Style::Dim));
     }
 
     /// The name, the cards and the box, in the middle of the screen, and the
