@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # Builds the archives that the release of a tag doesn't have yet.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of a release, such as v0.1.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Keeps the release PR. Once that is merged, makes the tag and the release.
+  release-please:
+    name: release-please
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One at a time. The newest push does the work of those it replaces.
+    concurrency: release-please
+    permissions:
+      contents: write
+      issues: write # for its labels
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+
+  # In this run, since a release made with the default token starts no other
+  # workflow. Each target alone, so one without a runner holds up no other.
+  archive:
+    name: ${{ matrix.target }}
+    needs: release-please
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      needs.release-please.outputs.release_created == 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+    permissions:
+      contents: write # only its job that uploads takes it
+    uses: ./.github/workflows/release-archive.yml
+    with:
+      tag: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      target: ${{ matrix.target }}
+      os: ${{ matrix.os }}

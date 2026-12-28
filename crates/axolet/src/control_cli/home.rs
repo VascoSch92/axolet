@@ -35,6 +35,14 @@ pub(super) const HIGH: u16 = 2 + 2 * CARD + 1 + 3 + 2 + LISTED as u16;
 /// What opens the settings, above the card of the data.
 pub(super) const GEAR: &str = "[⚙]";
 
+/// The version that the card shows. A fixed one in the tests, so a release
+/// moves no snapshot.
+const VERSION: &str = if cfg!(test) {
+    "0.1.0"
+} else {
+    env!("CARGO_PKG_VERSION")
+};
+
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 impl Control {
@@ -246,10 +254,7 @@ impl Control {
                 }
                 [
                     bold(count(agent.versions.len(), "version")),
-                    dim(format!(
-                        "axolet {} · yours {yours}",
-                        env!("CARGO_PKG_VERSION")
-                    )),
+                    dim(format!("axolet {VERSION} · yours {yours}")),
                     if open.is_empty() {
                         Vec::new()
                     } else {
