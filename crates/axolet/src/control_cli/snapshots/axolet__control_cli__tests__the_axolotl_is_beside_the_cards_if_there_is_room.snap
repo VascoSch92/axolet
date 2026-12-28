@@ -2,47 +2,47 @@
 source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
-            ▀▄█ ╭ Archive ────
-             ▄▄▄│ 4 conversati
-            ██▀▀│ 4 this week 
-            ████│             
+            ▀▄█ ╭ Data ───────
+             ▄▄▄│ 3 trajectori
+            ██▀▀│ 1 env · 0 re
+            ████│ 0 RL envs   
             ██▀▀╰─────────────
-            ▀███╭ Versions ───
-             ▄▄ │ 2 versions  
-            ▀ ▀ │ axolet 0.1.0
+            ▀███╭ Plugins ────
+             ▄▄ │ 3 plugins   
+            ▀ ▀ │ 2 active    
 
-            ▀▄█ ╭ Archive ────
-             ▄▄▄│ 4 conversati
-            ██▀▀│ 4 this week 
-            ████│             
+            ▀▄█ ╭ Data ───────
+             ▄▄▄│ 3 trajectori
+            ██▀▀│ 1 env · 0 re
+            ████│ 0 RL envs   
             ██▀▀╰─────────────
-            ▀███╭ Versions ───
-             ▄▄ │ 2 versions  
-            ▀ ▀ │ axolet 0.1.0
+            ▀███╭ Plugins ────
+             ▄▄ │ 3 plugins   
+            ▀ ▀ │ 2 active    
 
-             ▀▄█╭ Archive ────
-             ▄▄▄│ 4 conversati
-            ██▀▀│ 4 this week 
-            ████│             
+             ▀▄█╭ Data ───────
+             ▄▄▄│ 3 trajectori
+            ██▀▀│ 1 env · 0 re
+            ████│ 0 RL envs   
             ██▀▀╰─────────────
-            ▀███╭ Versions ───
-              ▄▄│ 2 versions  
-             ▀ ▀│ axolet 0.1.0
+            ▀███╭ Plugins ────
+              ▄▄│ 3 plugins   
+             ▀ ▀│ 2 active    
 
-▀▄█ ╭ Archive ────────────────
- ▄▄▄│ 4 conversations         
-██▀▀│ 4 this week             
-████│                         
+▀▄█ ╭ Data ───────────────────
+ ▄▄▄│ 3 trajectories          
+██▀▀│ 1 env · 0 ready to run  
+████│ 0 RL envs               
 ██▀▀╰─────────────────────────
-▀███╭ Versions ───────────────
- ▄▄ │ 2 versions              
-▀ ▀ │ axolet 0.1.0 · yours aaa
+▀███╭ Plugins ────────────────
+ ▄▄ │ 3 plugins               
+▀ ▀ │ 2 active                
 
 
-            ▀▄█ ╭ Archive ────
-             ▄▄▄│ 4 conversati
-            ██▀▀│ 4 this week 
+            ▀▄█ ╭ Data ───────
+             ▄▄▄│ 3 trajectori
+            ██▀▀│ 1 env · 0 re
             ████╰─────────────
-            ██▀▀╭ Versions ───
-            ▀███│ 2 versions  
+            ██▀▀╭ Plugins ────
+            ▀███│ 3 plugins   
              ▄▄ ╰─────────────

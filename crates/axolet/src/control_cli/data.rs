@@ -10,11 +10,12 @@ use tui::ratatui::text::Line;
 use tui::ratatui::widgets::{Paragraph, Widget};
 use tui::{Spans, Style};
 
-use super::archive::{place, task};
 use super::env::image;
 use super::home::middle;
 use super::list::{Item, List, count, day, framed, in_sight, scrollbar, wrapped};
+use super::talks::{place, task};
 use super::{Control, Page};
+use crate::list_cli::words;
 use crate::overview::Talk;
 use crate::story::thousands;
 use crate::text::clean_line;
@@ -62,30 +63,39 @@ impl<'a> Datum<'a> {
 
 impl Control {
     /// What is in a column of the page of data, the latest conversation first.
+    /// All of them are in the first, so that each can be deleted: also those
+    /// with nothing sent, which give no data.
     pub(super) fn column(&self, column: usize) -> Vec<Datum<'_>> {
-        let all = self.seen.conversations.iter();
-        let trajectories = all.filter(|t| !t.said.is_empty());
         let alone = |talk| Datum { talk, env: None };
         if column == TRAJECTORIES {
-            return trajectories.map(alone).collect();
+            return self.seen.conversations.iter().map(alone).collect();
         }
         let made = self.seen.envs.as_deref().unwrap_or_default();
-        let envs = trajectories.filter(|t| t.files().is_ok()).flat_map(|talk| {
-            let of = made.iter().filter(|env| env.conversation.0 == talk.id);
-            let of: Vec<_> = of
-                .map(|env| Datum {
-                    talk,
-                    env: Some(env),
-                })
-                .collect();
-            if of.is_empty() { vec![alone(talk)] } else { of }
-        });
+        let envs = self
+            .trajectories()
+            .filter(|t| t.files().is_ok())
+            .flat_map(|talk| {
+                let of = made.iter().filter(|env| env.conversation.0 == talk.id);
+                let of: Vec<_> = of
+                    .map(|env| Datum {
+                        talk,
+                        env: Some(env),
+                    })
+                    .collect();
+                if of.is_empty() { vec![alone(talk)] } else { of }
+            });
         match column {
             ENVS => envs.collect(),
             _ => envs
                 .filter(|d| d.is().is_some_and(|is| !is.tests.is_empty()))
                 .collect(),
         }
+    }
+
+    /// The conversations with something sent: the others are no trajectory.
+    pub(super) fn trajectories(&self) -> impl Iterator<Item = &Talk> {
+        let all = self.seen.conversations.iter();
+        all.filter(|t| !t.said.is_empty())
     }
 
     /// Where the chosen conversation is in another column, if it is there.
@@ -118,7 +128,13 @@ impl Control {
             false => task(d.talk),
         };
         List {
-            title: format!("{} {}", DATA[column], all.len()),
+            title: {
+                let n = match column {
+                    TRAJECTORIES => self.trajectories().count(),
+                    _ => all.len(),
+                };
+                format!("{} {n}", DATA[column])
+            },
             note: Some(match &self.seen.envs {
                 Err(e) if column != TRAJECTORIES => (Style::Error, clean_line(e)),
                 _ => (Style::Dim, what.into()),
@@ -146,8 +162,18 @@ impl Control {
                 count(t.allowed + t.denied, "answer"),
                 format!("{} tokens", thousands(t.tokens)),
             ];
-            let mut out = vec![plain(did.join(" · ")), from];
-            if let Err(why) = t.files() {
+            let mut first = plain(did.join(" · "));
+            if self.pins.has(&t.id) {
+                first.insert(0, (Style::You, "pinned · ".into()));
+            }
+            let state = words(&t.state);
+            if state != "idle" {
+                first.insert(0, (Style::Ask, format!("{state} · ")));
+            }
+            let mut out = vec![first, from];
+            if t.said.is_empty() {
+                out.push(dim("No env: nothing was sent".into()));
+            } else if let Err(why) = t.files() {
                 out.push(dim(format!("No env: {}", clean_line(why))));
             }
             return out;
@@ -227,17 +253,23 @@ impl Control {
         }
         let (top, fit) = in_sight(chosen, self.columns[column].1, items.len(), 1, inner);
         let width = usize::from(inner.width).saturating_sub(4);
+        let of = self.column(column);
         for ((k, item), y) in items.iter().enumerate().skip(top).zip(inner.rows()) {
-            let mut name = Line::from(spans(&one_row(
-                &vec![(Style::Plain, item.name.clone())],
-                width,
-            )));
+            let talk = of[k].talk;
+            let style = match talk.said.is_empty() {
+                true => Style::Dim,
+                false => Style::Plain,
+            };
+            let mut name = Line::from(spans(&one_row(&vec![(style, item.name.clone())], width)));
             if chosen == Some(k) {
                 let mark = if on { Style::You } else { Style::Dim };
                 buffer.set_string(y.x + 1, y.y, "◉", look(mark));
                 if on {
                     name = name.style(Look::new().add_modifier(Modifier::BOLD));
                 }
+            }
+            if on && let Some(renaming) = self.renaming(&talk.id, width) {
+                name = renaming;
             }
             buffer.set_line(y.x + 3, y.y, &name, width as u16);
         }

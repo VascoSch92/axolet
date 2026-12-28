@@ -7,15 +7,15 @@ expression: "all.join(\"\\n\")"
            ╭ Trajectories 3 ─────────╮   ╭ Envs 1 ──────────────────╮   ╭ RL envs 0 ──────────────╮           ┊
            │   Sort the photos       │   │ ◉ Write a parser for da… │   │                         │           ┊
            │ ◉ Write a parser for d… │   │                          │   │                         │           ┊
-           │   Fix the \x1b[2J build │ → │                          │ → │                         │           ┊
-           │                         │   │                          │   │                         │           ┊
+           │   (nothing sent)        │ → │                          │ → │                         │           ┊
+           │   Fix the \x1b[2J build │   │                          │   │                         │           ┊
            ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯           ┊
            ╭ Write a parser for dates, with tests for leap years ─────────────────────────────────╮           ┊
            │ What the agent did, step by step.                                                    │           ┊
            │                                                                                      │           ┊
            │ 9 calls · 4 answers · 1.2k tokens                                                    │           ┊
            ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
-                         ←→ column   ↑↓ choose   enter open   esc home   r read again                         ┊
+                ←→↑↓ choose   enter continue   v read   p pin   R rename   D delete   esc home                ┊
 0 #d65480+1|a
 0 #db698e+1|x
 0 #e07e9d+1|o
@@ -51,6 +51,7 @@ expression: "all.join(\"\\n\")"
 4 border|│
 4 border|│
 5 you|│
+5 dim|(nothing sent)
 5 you|│
 5 dim|→
 5 border|│
@@ -78,24 +79,28 @@ expression: "all.join(\"\\n\")"
 11 border|│
 11 border|│
 12 border|╰──────────────────────────────────────────────────────────────────────────────────────╯
-13 1|←→
-13 dim| column
-13 1|↑↓
+13 1|←→↑↓
 13 dim| choose
 13 1|enter
-13 dim| open
+13 dim| continue
+13 1|v
+13 dim| read
+13 1|p
+13 dim| pin
+13 1|R
+13 dim| rename
+13 1|D
+13 dim| delete
 13 1|esc
 13 dim| home
-13 1|r
-13 dim| read again
 
  axolet › Data                                                                  ┊
                                                                                 ┊
 ╭ Trajectories 3 ───────╮   ╭ Envs 0 ──────────────╮   ╭ RL envs 0 ────────────╮┊
 │   Sort the photos     │   │                      │   │                       │┊
 │ ◉ Write a parser for… │   │                      │   │                       │┊
-│   Fix the \x1b[2J bu… │ → │                      │ → │                       │┊
-│                       │   │                      │   │                       │┊
+│   (nothing sent)      │ → │                      │ → │                       │┊
+│   Fix the \x1b[2J bu… │   │                      │   │                       │┊
 │                       │   │                      │   │                       │┊
 ╰───────────────────────╯   ╰──────────────────────╯   ╰───────────────────────╯┊
 ╭ Write a parser for dates, with tests for leap years ─────────────────────────╮┊
@@ -104,4 +109,4 @@ expression: "all.join(\"\\n\")"
 │ 9 calls · 4 answers · 1.2k tokens                                            │┊
 │ 2026-12-03 10:15 · /w/app                                                    │┊
 ╰──────────────────────────────────────────────────────────────────────────────╯┊
-          ←→ column   ↑↓ choose   enter open   esc home   r read again          ┊
+ ←→↑↓ choose   enter continue   v read   p pin   R rename   D delete   esc home ┊

@@ -5,16 +5,16 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
                                                                                           ┊
   axolet                                                                                  ┊
-                                                                              [docs] [⚙]  ┊
- ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
- │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
- │                                          ││ 0 RL envs                                │ ┊
+                                                                                  [docs]  ┊
+ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮ ┊
+ │ 3 trajectories                           ││ 2 versions                               │ ┊
+ │ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │ ┊
+ │ 0 RL envs                                ││ 1 fork · not all committed               │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
- ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
- │ 2 versions                               ││ 3 plugins                                │ ┊
- │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
- │ 1 fork · not all committed               ││ 1 missing                                │ ┊
+ ╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮ ┊
+ │ 3 plugins                                ││ small-model                              │ ┊
+ │ 2 active                                 ││ permissions: ask                         │ ┊
+ │ 1 missing                                ││ 1 MCP server · skills off                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
@@ -32,16 +32,16 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
                                                                                           ┊
   axolet                                                                                  ┊
-                                                                              [docs] [⚙]  ┊
- ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
- │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
- │                                          ││ 0 RL envs                                │ ┊
+                                                                                  [docs]  ┊
+ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮ ┊
+ │ 3 trajectories                           ││ 2 versions                               │ ┊
+ │ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │ ┊
+ │ 0 RL envs                                ││ 1 fork · not all committed               │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
- ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
- │ 2 versions                               ││ 3 plugins                                │ ┊
- │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
- │ 1 fork · not all committed               ││ 1 missing                                │ ┊
+ ╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮ ┊
+ │ 3 plugins                                ││ small-model                              │ ┊
+ │ 2 active                                 ││ permissions: ask                         │ ┊
+ │ 1 missing                                ││ 1 MCP server · skills off                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
@@ -59,16 +59,16 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
                                                                                           ┊
   axolet                                                                                  ┊
-                                                                              [docs] [⚙]  ┊
- ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
- │ 4 conversations                          ││ 3 trajectories                           │ ┊
- │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
- │                                          ││ 0 RL envs                                │ ┊
+                                                                                  [docs]  ┊
+ ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮ ┊
+ │ 3 trajectories                           ││ 2 versions                               │ ┊
+ │ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │ ┊
+ │ 0 RL envs                                ││ 1 fork · not all committed               │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
- ╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮ ┊
- │ 2 versions                               ││ 3 plugins                                │ ┊
- │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │ ┊
- │ 1 fork · not all committed               ││ 1 missing                                │ ┊
+ ╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮ ┊
+ │ 3 plugins                                ││ small-model                              │ ┊
+ │ 2 active                                 ││ permissions: ask                         │ ┊
+ │ 1 missing                                ││ 1 MCP server · skills off                │ ┊
  ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯ ┊
                                                                                           ┊
  ╭ New conversation ────────────────────────────────────────────────────────────────────╮ ┊
@@ -83,19 +83,19 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
            ←→↑↓ choose   enter open   p pin   R rename   n new chat   esc leave           ┊
 
- axolet › Archive                                                                         ┊
-╭ 4 conversations ───────────────╮╭ Date parser q ───────────────────────────────────────╮┊
-│  Sort the photos               ││ Workspace  /w/app                                    │┊
-│  2026-12-04 10:15 · 9 calls ·… ││                                                      │┊
-│                                ││                                                      │┊
-│▌ Dates                         ││                                                      │┊
-│▌ 2026-12-03 10:15 · 9 calls ·… ││                                                      │┊
-│                                ││                                                      │┊
-│  (nothing sent)                ││                                                      │┊
-│  2026-12-02 10:15 · 9 calls ·… ││                                                      │┊
-│                                ││                                                      │┊
-│  Fix the \x1b[2J build         ││                                                      │┊
-│  2026-12-01 10:15 · 9 calls ·… ││                                                      │┊
-│                                ││                                                      │┊
-╰────────────────────────────────╯╰──────────────────────────────────────────────────────╯┊
+  axolet › Data                                                                           ┊
+                                                                                          ┊
+ ╭ Trajectories 3 ─────────╮   ╭ Envs 1 ──────────────────╮   ╭ RL envs 0 ──────────────╮ ┊
+ │   Sort the photos       │   │ ◉ Date parser q          │   │                         │ ┊
+ │ ◉ Dates                 │   │                          │   │                         │ ┊
+ │   (nothing sent)        │ → │                          │ → │                         │ ┊
+ │   Fix the \x1b[2J build │   │                          │   │                         │ ┊
+ │                         │   │                          │   │                         │ ┊
+ ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯ ┊
+ ╭ Date parser q ───────────────────────────────────────────────────────────────────────╮ ┊
+ │ What the agent did, step by step.                                                    │ ┊
+ │                                                                                      │ ┊
+ │ 9 calls · 4 answers · 1.2k tokens                                                    │ ┊
+ │ 2026-12-03 10:15 · /w/app                                                            │ ┊
+ ╰──────────────────────────────────────────────────────────────────────────────────────╯ ┊
                                  enter save   esc cancel                                  ┊

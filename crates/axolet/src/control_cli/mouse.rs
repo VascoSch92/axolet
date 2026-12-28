@@ -7,8 +7,8 @@ use tui::keys::{Mouse, MouseDid};
 use tui::ratatui::layout::Position;
 use tui::ratatui::text::Line;
 
-use super::list::{TALL, wrapped};
-use super::{Control, Focus, Open, Page, Then};
+use super::list::wrapped;
+use super::{Control, Focus, Open, Then};
 use crate::copy;
 use crate::graph::ROWS;
 
@@ -74,10 +74,6 @@ impl Control {
             MouseDid::Press => {
                 self.unselect();
                 // The list of folders may be over it.
-                if self.gear.contains(at) && !self.start.picking() {
-                    self.open_settings();
-                    return Then::Stay;
-                }
                 if self.docs.contains(at) && !self.start.picking() {
                     return self.open_docs();
                 }
@@ -105,16 +101,11 @@ impl Control {
                         parts.choose(k);
                     }
                 } else if self.list.contains(at) {
-                    let versions = self.page == Page::Versions;
-                    let tall = if versions { ROWS } else { TALL };
-                    let k = self.top + usize::from(m.row - self.list.y) / tall;
+                    let k = self.top + usize::from(m.row - self.list.y) / ROWS;
                     if k < self.items().items.len() {
                         self.chosen[self.page as usize] = k;
                         // Its changes are shown already.
-                        match versions {
-                            true => self.focus = Focus::Page,
-                            false => self.enter(),
-                        }
+                        self.focus = Focus::Page;
                     }
                 } else if let Some(k) = self.frames.iter().position(|c| c.contains(at)) {
                     self.go_to_column(k);

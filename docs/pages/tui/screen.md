@@ -3,16 +3,16 @@
 `axolet` with no command opens its screen:
 
 <div class="screen"><pre><code>     <i style="color: #d65480">a</i><i style="color: #db698e">x</i><i style="color: #e07e9d">o</i><i style="color: #e790ab">l</i><i style="color: #f0a1ba">e</i><i style="color: #fab2c8">t</i>
-                                                                                 [docs] [⚙]
-<i class="gill">▀▄█</i> ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮
- <i class="skin">▄▄▄</i>│ 4 conversations                          ││ 3 trajectories                           │
-<i class="skin">██▀▀</i>│ 4 this week                              ││ 1 env · 0 ready to run                   │
-<i class="skin">████</i>│                                          ││ 0 RL envs                                │
+                                                                                     [docs]
+<i class="gill">▀▄█</i> ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮
+ <i class="skin">▄▄▄</i>│ 3 trajectories                           ││ 2 versions                               │
+<i class="skin">██▀▀</i>│ 1 env · 0 ready to run                   ││ axolet 0.1.0 · yours aaaaaaaa            │
+<i class="skin">████</i>│ 0 RL envs                                ││ 1 fork · not all committed               │
 <i class="skin">██▀▀</i>╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯
-<i class="skin">▀███</i>╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮
- <i class="gill">▄▄</i> │ 2 versions                               ││ 3 plugins                                │
-<i class="gill">▀ ▀</i> │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │
-    │ 1 fork · not all committed               ││ 1 missing                                │
+<i class="skin">▀███</i>╭ Plugins ─────────────────────────────────╮╭ Settings ────────────────────────────────╮
+ <i class="gill">▄▄</i> │ 3 plugins                                ││ small-model                              │
+<i class="gill">▀ ▀</i> │ 2 active                                 ││ permissions: ask                         │
+    │ 1 missing                                ││ 1 MCP server · skills off                │
     ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯
 
     ╭ New conversation ────────────────────────────────────────────────────────────────────╮
@@ -34,10 +34,10 @@ and a click works too.
 
 | Card | What is there |
 |---|---|
-| **Archive** | your conversations, to read or go on with |
-| **Data** | what the conversations give to train the agent on |
+| **Data** | your conversations, and what they give to train the agent on |
 | **Versions** | the versions of the agent, drawn as git branches, and what each one changed |
 | **Plugins** | the plugins of the version that runs, on or off |
+| **Settings** | the model, the permissions, your skills and [more](settings.md) |
 
 `↑` goes from the box to the cards, the arrows choose one and `Enter` opens
 it. Once you are out of the box, `1` to `4` open them directly.
@@ -64,21 +64,10 @@ something typed, it goes to the cards first:
 | `Enter` | open, or go on with a conversation |
 | `p` | pin a conversation, or take the pin off |
 | `R` | rename a conversation |
-| `s` | open the [settings](settings.md), as a click on `[⚙]` does |
+| `s` | open the [settings](settings.md), as the card does |
 | `?` | open these docs in the browser, as a click on `[docs]` does |
 | `r` | read everything again |
 | `Esc` | go back, and leave on the first page |
-
-## Archive
-
-`Enter` goes on with a conversation and `→` reads it. While you read, `↑` and
-`↓` go from part to part, `Space` opens or closes one, `a` opens or closes
-all, and `n` and `p` go to the next or previous turn.
-
-`D` deletes a conversation for good, once you say yes: its log, its name, and
-the messages, outputs and files that no other conversation has too.
-
-To copy text, drag over it.
 
 ## Plugins
 
@@ -91,7 +80,8 @@ see what it is and what it did.
 The page has three columns, and each is made from the one before it. The window
 under them says what the chosen one is, or why it is no env:
 
-- **Trajectories**: what the agent did in a conversation.
+- **Trajectories**: what the agent did in a conversation. Those with nothing
+  sent are here too, dimmed, but are not counted.
 - **Envs**: the files that conversation started from. axolet keeps them for each
   conversation, but not when the folder holds axolet's own store, as your home
   folder does.
@@ -109,3 +99,16 @@ chosen one on the right:
   you installed, and how that ended.
 
 An env that training holds back shows none of this.
+
+### Your conversations
+
+In **Trajectories**, `Enter` goes on with a conversation, `v` reads it, `p` pins
+it and `R` renames it.
+
+While you read, `↑` and `↓` go from part to part, `Space` opens or closes one,
+`a` opens or closes all, and `n` and `p` go to the next or previous turn.
+
+`D` deletes a conversation for good, once you say yes: its log, its name, and
+the messages, outputs and files that no other conversation has too.
+
+To copy text, drag over it.

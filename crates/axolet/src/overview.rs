@@ -13,7 +13,7 @@ use train::Recipe;
 use types::{
     Body, By, Commit, ConversationId, ConversationState, Event, Snapshot, Timestamp, Vote,
 };
-use versions::{Installed, Ledger, Version, Versions};
+use versions::{Installed, Ledger, Manifest, Version, Versions};
 
 /// Bytes read of one message.
 const MESSAGE_BYTES: usize = 4000;
@@ -40,6 +40,8 @@ pub struct Agent {
     pub graph: Vec<Version>,
     /// What is not committed.
     pub changes: Vec<Changes>,
+    /// Its `axolet.toml`, or why that can't be read.
+    pub manifest: Result<Manifest, String>,
     /// The plugins of the version that runs: those that are on first.
     pub plugins: Result<Vec<Plugin>, String>,
     /// Why `train.toml` can't be read, if it is there and can't.
@@ -205,6 +207,7 @@ fn agent(source: &Path, shown: &Path) -> Result<Agent, versions::Error> {
         Err(e) => (None, Some(e)),
     };
     Ok(Agent {
+        manifest: versions.manifest(&live).map_err(|e| e.to_string()),
         plugins: plugins(&versions, &live, recipe).map_err(|e| e.to_string()),
         untrained,
         live,

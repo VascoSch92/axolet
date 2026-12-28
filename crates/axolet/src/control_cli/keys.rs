@@ -8,7 +8,7 @@ use tui::ratatui::buffer::Buffer;
 use tui::ratatui::layout::{Position, Rect};
 use tui::ratatui::text::Span;
 
-use super::data::DATA;
+use super::data::{DATA, TRAJECTORIES};
 use super::list::in_the_middle;
 use super::{Chat, Control, Focus, Open, Over, PAGES, Page, Then};
 use crate::names;
@@ -136,6 +136,11 @@ impl Control {
             Ok(Pressed::Other) => match key {
                 Key::Char('q') | Key::CtrlD => return Then::Leave,
                 Key::Escape | Key::Backspace | Key::Left | Key::Char('s') => self.over = None,
+                // Tab goes on to the page after them.
+                Key::Tab if self.page == Page::Settings => {
+                    self.over = None;
+                    self.go(0);
+                }
                 _ => {}
             },
             Err(e) => self.failed = Some(e),
@@ -203,10 +208,9 @@ impl Control {
             key if self.home() => self.card(key),
             key => {
                 let then = match self.page {
-                    Page::Archive => self.archive_key(&key),
                     Page::Data => self.data_key(&key),
                     Page::Plugins => self.plugins_key(&key),
-                    Page::Versions => None,
+                    Page::Versions | Page::Settings => None,
                 };
                 if let Some(then) = then {
                     return then;
@@ -243,12 +247,13 @@ impl Control {
         Then::Stay
     }
 
-    /// A key that only the archive takes.
-    fn archive_key(&mut self, key: &Key) -> Option<Then> {
-        let k = self.chosen[Page::Archive as usize];
+    /// A key that only the trajectories take, which are the conversations.
+    fn talk_key(&mut self, key: &Key) -> Option<Then> {
+        let k = self.chosen[Page::Data as usize];
         let id = self.seen.conversations.get(k).map(|t| t.id.clone());
         match key {
             Key::Enter => return Some(self.go_on(k)),
+            Key::Char('v') if !self.inside() => self.enter(),
             Key::Char('p') if !self.inside() => {
                 if let Some(id) = id {
                     self.pin(&id);
@@ -265,10 +270,16 @@ impl Control {
         Some(Then::Stay)
     }
 
-    /// A key that only the page of data takes: to go to another column.
+    /// A key that only the page of data takes: to go to another column, or to
+    /// do something with the conversation.
     fn data_key(&mut self, key: &Key) -> Option<Then> {
         if let Some(parts) = self.parts_mut() {
             return parts.key(key).then_some(Then::Stay);
+        }
+        if self.column == TRAJECTORIES
+            && let Some(then) = self.talk_key(key)
+        {
+            return Some(then);
         }
         if self.inside() {
             return None;
@@ -405,6 +416,16 @@ impl Control {
                 ("esc", "leave"),
             ],
             Focus::Page => match self.page {
+                // The arrows go to the other columns too.
+                Page::Data if self.column == TRAJECTORIES => &[
+                    ("←→↑↓", "choose"),
+                    ("enter", "continue"),
+                    ("v", "read"),
+                    ("p", "pin"),
+                    ("R", "rename"),
+                    ("D", "delete"),
+                    ("esc", "home"),
+                ],
                 Page::Data => &[
                     ("←→", "column"),
                     ("↑↓", "choose"),
@@ -413,46 +434,25 @@ impl Control {
                     ("r", "read again"),
                 ],
                 Page::Plugins => &[("←→↑↓", "choose"), ("esc", "home"), ("r", "read again")],
-                Page::Archive if story => &[
-                    ("↑↓", "choose"),
-                    ("enter", "continue"),
-                    ("→", "read"),
-                    ("p", "pin"),
-                    ("R", "rename"),
-                    ("D", "delete"),
-                    ("esc", "home"),
-                ],
                 Page::Versions => &[
                     ("↑↓", "choose"),
                     ("enter", "scroll"),
                     ("esc", "home"),
                     ("r", "read again"),
                 ],
-                Page::Archive => &[
-                    ("↑↓", "choose"),
-                    ("enter", "open"),
-                    ("esc", "home"),
-                    ("r", "read again"),
-                ],
+                Page::Settings => &[],
             },
             Focus::Inside if self.parts().is_some_and(|p| !p.reading) => {
                 &[("↑↓", "choose"), ("enter", "scroll"), ("esc", "data")]
             }
             Focus::Inside if !story => &[("↑↓", "scroll"), ("esc", "list")],
-            Focus::Inside if self.page == Page::Data => &[
-                ("↑↓", "part"),
-                ("space", "open or close"),
-                ("a", "all"),
-                ("n p", "turn"),
-                ("esc", "data"),
-            ],
             Focus::Inside => &[
                 ("↑↓", "part"),
                 ("space", "open or close"),
                 ("a", "all"),
                 ("n p", "turn"),
                 ("enter", "continue"),
-                ("esc", "list"),
+                ("esc", "data"),
             ],
         }
     }

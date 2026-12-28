@@ -5,6 +5,7 @@ use std::path::Path;
 use tui::ratatui::text::Line;
 use types::ConversationId;
 
+use super::data::TRAJECTORIES;
 use super::list::field;
 use super::{Chat, Control, Open, Over, Page, Then};
 use crate::names;
@@ -41,8 +42,10 @@ impl Control {
         if !talk.live || self.runs(&talk.id) {
             return Then::Chat(Chat::Resume(talk.id.clone()));
         }
-        self.go(Page::Archive as usize);
-        self.chosen[Page::Archive as usize] = k;
+        self.go(Page::Data as usize);
+        // All of them are in this column, in their order.
+        self.go_to_column(TRAJECTORIES);
+        self.chosen[Page::Data as usize] = k;
         self.enter();
         self.failed = Some("It runs in another terminal: here you can read it".into());
         Then::Stay

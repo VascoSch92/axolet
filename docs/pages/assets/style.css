@@ -129,7 +129,7 @@
   line-height: 1.25;
 }
 
-/* The button to copy would hide [⚙]. */
+/* The button to copy would hide [docs]. */
 .screen .md-code__nav { display: none; }
 .screen i { font-style: normal; }
 .screen .gill { color: var(--axolet-gill); }
