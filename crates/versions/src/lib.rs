@@ -213,6 +213,13 @@ pub struct RecipeFile {
 /// Where the recipe is in the source.
 const RECIPE: &str = "train.toml";
 
+/// What binds the plugins and holds the settings, at the root of a source.
+const MANIFEST: &str = "axolet.toml";
+
+/// [`MANIFEST`] in a version from when axolet was called eft. The next
+/// [`Versions::bump`] renames it.
+const OLD_MANIFEST: &str = "eft.toml";
+
 /// A file that a commit changed, and by how many lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileChange {
@@ -410,10 +417,17 @@ impl Versions {
         Ok(out.split('\0').filter_map(file).collect())
     }
 
+    /// The name that `axolet.toml` has in `commit`, and its text.
+    fn manifest_file(&self, commit: &Commit) -> Result<(&'static str, String), Error> {
+        let old = self.at(commit, MANIFEST)?.is_none() && self.at(commit, OLD_MANIFEST)?.is_some();
+        let name = if old { OLD_MANIFEST } else { MANIFEST };
+        let text = String::from_utf8(self.read(commit, name)?);
+        Ok((name, text.map_err(|e| Error::Manifest(e.to_string()))?))
+    }
+
     /// `axolet.toml` at `commit`.
     pub fn manifest(&self, commit: &Commit) -> Result<Manifest, Error> {
-        let text = self.read(commit, "axolet.toml")?;
-        let text = String::from_utf8(text).map_err(|e| Error::Manifest(e.to_string()))?;
+        let (_, text) = self.manifest_file(commit)?;
         let m: Manifest = toml::from_str(&text).map_err(|e| Error::Manifest(e.to_string()))?;
         if m.plugins.messages.is_empty() {
             return Err(Error::Manifest(UPGRADE.into()));
@@ -434,8 +448,7 @@ impl Versions {
 
     /// `axolet.toml` of `commit` without `[plugins]`: no candidate changes it.
     pub fn settings(&self, commit: &Commit) -> Result<toml::Table, Error> {
-        let text = self.read(commit, "axolet.toml")?;
-        let text = String::from_utf8_lossy(&text);
+        let (_, text) = self.manifest_file(commit)?;
         let mut all: toml::Table =
             toml::from_str(&text).map_err(|e| Error::Manifest(e.to_string()))?;
         all.remove("plugins");

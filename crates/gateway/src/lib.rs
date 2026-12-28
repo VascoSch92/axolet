@@ -1315,7 +1315,10 @@ impl Gateway {
         }
         if body.len() > OUTPUT_LIMIT {
             body.truncate(OUTPUT_LIMIT);
-            headers.push((CUT_HEADER.into(), OUTPUT_LIMIT.to_string()));
+            // A plugin from when axolet was called eft knows the second one.
+            for name in [CUT_HEADER, "eft-cut"] {
+                headers.push((name.into(), OUTPUT_LIMIT.to_string()));
+            }
         }
         Ok(HttpResponse {
             status,

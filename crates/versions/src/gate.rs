@@ -48,7 +48,7 @@ use kernel::{CandStep, Judged, Lists, Verdict, cand_next, tells_why};
 use types::{CandId, CandState, CandStateChange, Commit, Seq};
 
 use crate::ledger::{At, Held, Record, over, too_late};
-use crate::{Error, Ledger, Shipped, Versions, git};
+use crate::{Error, Ledger, MANIFEST, Shipped, Versions, git};
 
 /// The agent's history.
 pub(crate) const MAIN: &str = "refs/heads/main";
@@ -672,6 +672,7 @@ impl Versions {
             .args([&base.0, &tip.0]);
         let diff = wrote(diff, "diff")?;
         let mut crates = BTreeSet::new();
+        let (manifest, _) = self.manifest_file(base)?;
         for path in diff.split(|b| *b == 0).filter(|p| !p.is_empty()) {
             // Git gives each path as it is, with nothing cut from it.
             let shown = plain(&String::from_utf8_lossy(path)).replace('\n', "\\n");
@@ -689,7 +690,12 @@ impl Versions {
                 Some((name, _)) if !path.contains(char::is_control) => {
                     crates.insert(name.to_string());
                 }
-                None if path == "axolet.toml" => {}
+                None if path == manifest => {}
+                // It is read in place of the `eft.toml` that main has.
+                None if path == MANIFEST => {
+                    let what = format!("the name of {manifest}");
+                    return Ok(Err(Rejected::Frozen(what)));
+                }
                 _ => return Ok(Err(Rejected::Path(shown))),
             }
         }

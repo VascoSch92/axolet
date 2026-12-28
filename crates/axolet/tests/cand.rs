@@ -816,6 +816,56 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     assert_eq!(git(&source, &["rev-parse", "main"]), recipe.0);
 }
 
+/// A source from when axolet was called eft runs, and a bump renames its
+/// `eft.toml`: your settings and your plugin stay.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_source_from_before_the_name_axolet_runs_and_is_bumped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    says(home, &["init"]);
+    let source = home.join(".axolet/source");
+    git(&source, &["mv", "axolet.toml", "eft.toml"]);
+    copy(
+        &source.join("plugins/tool-fs"),
+        &source.join("plugins/mine"),
+    );
+    let (old, new) = (source.join("eft.toml"), source.join("axolet.toml"));
+    let was = fs::read_to_string(&old).unwrap();
+    let yours = was
+        .replace("[\"tool-fs\",", "[\"mine\",")
+        .replace("model_calls = 50 ", "model_calls = 7 ");
+    assert!(yours.contains("\"mine\"") && yours.contains("model_calls = 7 "));
+    fs::write(&old, &yours).unwrap();
+    // And a plugin that axolet ships is as an older one shipped it.
+    let shipped = source.join("plugins/tool-shell/src/lib.rs");
+    let now = fs::read_to_string(&shipped).unwrap();
+    fs::write(&shipped, format!("{now}// before\n")).unwrap();
+    git(&source, &["add", "-A"]);
+    git(&source, &["commit", "-q", "-m", "before"]);
+    let before = git(&source, &["rev-parse", "main"]);
+    let loads = || {
+        let run = axolet(home, &["run", "--plain"]);
+        let e = text(&run.stderr);
+        assert!(run.status.success() || e.contains("is not set"), "{e}");
+    };
+    loads();
+
+    let said = says(home, &["bump"]);
+    assert!(said.starts_with("Took what this axolet ships"), "{said}");
+    assert!(!said.contains("Unbound"), "{said}");
+    assert!(!old.exists());
+    assert_eq!(fs::read_to_string(&new).unwrap(), yours);
+    assert_eq!(fs::read_to_string(&shipped).unwrap(), now);
+    assert_eq!(git(&source, &["rev-parse", "main^"]), before);
+    loads();
+    says(home, &["rollback", &before]);
+    assert_eq!(fs::read_to_string(&old).unwrap(), yours);
+    loads();
+    says(home, &["rollback", "main"]);
+    assert!(!old.exists() && new.exists());
+}
+
 /// A source that an axolet wrote before a plugin had a `plugin.toml` runs,
 /// takes a candidate, and gets the files with a bump.
 #[test]

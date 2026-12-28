@@ -19,7 +19,7 @@ use toml_edit::{Array, DocumentMut, RawString, Value};
 use types::Commit;
 
 use crate::gate::{MAIN, brief, plain, said};
-use crate::{Error, Files, Shipped, Versions, git};
+use crate::{Error, Files, MANIFEST, OLD_MANIFEST, Shipped, Versions, git};
 
 /// What an axolet ships for the source: what `axolet init` writes, but for
 /// `axolet.toml`.
@@ -192,7 +192,8 @@ impl Versions {
     /// Takes what `upstream` ships into the source, as one commit on
     /// `main`: the compiler pin, `wit/` and the default plugins, each as
     /// its crate. A plugin that is not axolet's and no longer builds or loads
-    /// with them is bound no more. `None` if the source has it all.
+    /// with them is bound no more. An `eft.toml` becomes `axolet.toml`.
+    /// `None` if the source has it all.
     ///
     /// Fails, and moves nothing, if the model's adapter is such a plugin:
     /// `[model]` is yours. And if what would be left does not load.
@@ -223,6 +224,10 @@ impl Versions {
             for (path, bytes) in *krate {
                 index.add(&format!("plugins/{name}/{path}"), bytes)?;
             }
+        }
+        if let (OLD_MANIFEST, text) = self.manifest_file(&base)? {
+            index.remove(&[OLD_MANIFEST.into()])?;
+            index.add(MANIFEST, text.as_bytes())?;
         }
         let tree = index.tree()?;
         let mut had = git(&self.git_dir);
@@ -289,9 +294,9 @@ impl Versions {
         let commit = if unbound.is_empty() {
             first
         } else {
-            let text = self.read(&first, "axolet.toml")?;
-            let text = unbind(&String::from_utf8_lossy(&text), &failed, upstream.messages)?;
-            index.add("axolet.toml", text.as_bytes())?;
+            let (file, text) = self.manifest_file(&first)?;
+            let text = unbind(&text, &failed, upstream.messages)?;
+            index.add(file, text.as_bytes())?;
             let mut said = took;
             for (name, why) in &unbound {
                 said.push_str(&format!("\n\nUnbound `{name}`: {why}"));

@@ -7,8 +7,6 @@ use crate::bump::{Index, take_out};
 use crate::gate::{MAIN, said};
 use crate::{Error, KeyEntry, McpServer, Versions, git};
 
-const FILE: &str = "axolet.toml";
-
 /// The plugin that uses the MCP servers of `axolet.toml`.
 pub const MCP_TOOL: &str = "tool-mcp";
 
@@ -216,20 +214,19 @@ impl Versions {
             let why = "an earlier version runs; `axolet rollback main` runs the latest again";
             return Err(Error::Source(why.into()));
         }
-        if self.changed(&self.source)?.iter().any(|f| f == FILE) {
+        let base = self.resolve(MAIN)?;
+        let (file, was) = self.manifest_file(&base)?;
+        if self.changed(&self.source)?.iter().any(|f| f == file) {
             let why = "it has changes that are not committed; commit them first";
             return Err(Error::Manifest(why.into()));
         }
-        let base = self.resolve(MAIN)?;
-        let was = String::from_utf8(self.read(&base, FILE)?)
-            .map_err(|e| Error::Manifest(e.to_string()))?;
         let text = to(&was)?;
         if text == was {
             return Ok(None);
         }
         let index = Index::new(self, "set");
         index.read(&base)?;
-        index.add(FILE, text.as_bytes())?;
+        index.add(file, text.as_bytes())?;
         let commit = self.commit(&index.tree()?, &base, message)?;
         self.manifest(&commit)?;
         if !self.land(&commit, &base)? {

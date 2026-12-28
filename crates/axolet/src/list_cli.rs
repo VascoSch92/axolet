@@ -25,7 +25,7 @@ const PAGE: u64 = 256;
 pub struct ListArgs {
     /// The store [default: ~/.axolet/store].
     #[arg(long, value_name = "DIR")]
-    store: Option<PathBuf>,
+    pub store: Option<PathBuf>,
     /// One JSON object per line: id, state, last_activity, workspace.
     #[arg(long)]
     json: bool,

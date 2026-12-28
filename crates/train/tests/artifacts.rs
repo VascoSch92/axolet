@@ -1632,3 +1632,17 @@ fn a_family_of_many_generations_is_read_in_no_time() {
     let ended = ended.recv_timeout(std::time::Duration::from_secs(60));
     ended.expect("it takes no time");
 }
+
+/// An artifact is named by the hash of its manifest. One that was made when
+/// axolet was called eft is read, and made again it has the same name.
+#[test]
+fn a_manifest_from_before_the_name_axolet_is_read_and_written_the_same() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let blob = json!({"blob": digest, "size": 2});
+    let old = format!(
+        r#"{{"v":1,"kind":"task","schema":1,"body":{blob},"files":[],"parents":[],"eft":"0.1.0"}}"#
+    );
+    let read: train::Manifest = serde_json::from_str(&old).unwrap();
+    assert_eq!(read.axolet, "0.1.0");
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+}

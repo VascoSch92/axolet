@@ -36,7 +36,7 @@ const BROKEN: u8 = 4;
 pub struct LogArgs {
     /// The store [default: ~/.axolet/store].
     #[arg(long, global = true, value_name = "DIR")]
-    store: Option<PathBuf>,
+    pub store: Option<PathBuf>,
     #[command(subcommand)]
     command: LogCommand,
 }

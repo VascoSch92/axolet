@@ -1688,7 +1688,9 @@ fn an_http_body_is_cut_at_the_limit() {
     assert!(!cut(&exact.headers));
     let over = gw.fetch(&turn, &g, get(port, "/over")).unwrap();
     assert_eq!(over.body.len(), OUTPUT_LIMIT);
-    assert!(cut(&over.headers), "{:?}", over.headers);
+    // A plugin that was built when axolet was called eft reads the other one.
+    let names: Vec<&str> = over.headers.iter().map(|(n, _)| &n[..]).collect();
+    assert!(names.ends_with(&[CUT_HEADER, "eft-cut"]), "{names:?}");
     server.join().unwrap();
 }
 

@@ -2503,3 +2503,122 @@ fn a_learned_crate_that_main_does_not_bind_is_bound() {
     assert_eq!(learn("loose"), ["p", "loose"]);
     assert_eq!(learn("p"), ["p"]);
 }
+
+/// A source from when axolet was called eft has an `eft.toml`. It works as it
+/// is, and a bump renames the file, which changes nothing that it says.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_source_with_an_eft_toml_works_and_a_bump_renames_it() {
+    let w = World::built();
+    let (old, new) = (w.source.join("eft.toml"), w.source.join("axolet.toml"));
+    git(&w.source, &["mv", "axolet.toml", "eft.toml"]);
+    commit(&w.source);
+    let calls = |commit: &Commit| {
+        let budget = &w.versions.settings(commit).unwrap()["budget"];
+        budget["model_calls"].as_integer().unwrap()
+    };
+    let loads = |commit: &Commit| {
+        let plugins = w.versions.plugins(commit, &w.host, &w.kept, &[]);
+        plugins.unwrap();
+    };
+
+    // A change to a setting is made in that file.
+    let set = |n| {
+        let to = versions::Setting::Number(n);
+        let set = w.versions.set(&["budget", "model_calls"], &to, "set");
+        set.unwrap().unwrap()
+    };
+    let zero = set(7);
+    assert!(old.exists() && !new.exists());
+    assert_eq!(calls(&zero), 7);
+    loads(&zero);
+    // So is one of a candidate, and what is learned is bound there.
+    let (id, dir) = w.candidate();
+    let text = fs::read_to_string(dir.join("eft.toml")).unwrap();
+    fs::write(
+        dir.join("eft.toml"),
+        text.replace("tools = []", &format!("tools = []{NOTE}")),
+    )
+    .unwrap();
+    let late = commit(&dir);
+    w.gate(&id).unwrap();
+    let cand = w.versions.new_candidate(None, &w.ledger).unwrap();
+    let wrote = [("x".to_string(), "z".to_string())].into();
+    let plugin = (PluginKind::Tool, "learned");
+    let learned = w
+        .versions
+        .learn(&cand.id, &zero, plugin, &wrote, "Learn it");
+    let learned = learned.unwrap();
+    let plugins = w.versions.manifest(&learned).unwrap().plugins;
+    assert_eq!(plugins.tools, ["learned"]);
+    let paths = |commit: &Commit| -> Vec<String> {
+        let changed = w.versions.changed_by(commit).unwrap();
+        changed.into_iter().map(|f| f.path).collect()
+    };
+    assert_eq!(paths(&learned), ["eft.toml", "plugins/learned/x"]);
+    // No candidate renames it, nor puts another in front of it.
+    for renames in [true, false] {
+        let (id, dir) = w.candidate();
+        fs::copy(dir.join("eft.toml"), dir.join("axolet.toml")).unwrap();
+        if renames {
+            fs::remove_file(dir.join("eft.toml")).unwrap();
+        }
+        commit(&dir);
+        let what = Rejected::Frozen("the name of eft.toml".into());
+        assert_eq!(w.refused(&id), what);
+        w.versions.drop_candidate(&id, &w.ledger).unwrap();
+    }
+
+    // The rest is as this axolet ships it, so the name is all that changes.
+    let pin = fs::read(w.source.join("rust-toolchain.toml")).unwrap();
+    let wit = files(&w.source.join("wit"));
+    let wit = lent(&wit);
+    let up = Upstream {
+        by: "axolet 9",
+        toolchain: &pin,
+        wit: &wit,
+        plugins: &[],
+        messages: "context-basic",
+    };
+    let bump = || w.versions.bump(&up, &w.host, &w.kept, &[]);
+    // What you did not commit stays, and nothing moves.
+    let text = fs::read_to_string(&old).unwrap();
+    fs::write(&old, format!("{text}# mine\n")).unwrap();
+    assert!(bump().is_err());
+    assert_eq!(w.main(), zero);
+    fs::write(&old, &text).unwrap();
+    let bumped = bump().unwrap().unwrap();
+    assert!(bumped.unbound.is_empty(), "{:?}", bumped.unbound);
+    let one = bumped.commit;
+    assert!(!old.exists());
+    assert_eq!(fs::read_to_string(&new).unwrap(), text);
+    assert_eq!(git(&w.source, &["status", "--porcelain"]), "");
+    assert_eq!(paths(&one), ["axolet.toml", "eft.toml"]);
+    let settings = |commit| w.versions.settings(commit).unwrap();
+    assert_eq!(settings(&zero), settings(&one));
+    loads(&one);
+    assert!(bump().unwrap().is_none());
+
+    // The candidate from before is rebased, and its change moves along.
+    assert_eq!(w.refused(&id), Rejected::Superseded);
+    git(&dir, &["rebase", "-q", "main"]);
+    assert_ne!(Commit(git(&dir, &["rev-parse", "HEAD"])), late);
+    let text = fs::read_to_string(dir.join("axolet.toml")).unwrap();
+    assert!(text.contains(NOTE) && !dir.join("eft.toml").exists());
+    w.gate(&id).unwrap();
+    // The old name means nothing in a candidate now.
+    let (id, dir) = w.candidate();
+    fs::write(dir.join("eft.toml"), "").unwrap();
+    commit(&dir);
+    assert_eq!(w.refused(&id), Rejected::Path("eft.toml".into()));
+
+    // The version before runs again, and the latest after it.
+    w.versions.rollback(&zero.0).unwrap();
+    assert!(old.exists() && !new.exists());
+    loads(&w.versions.head().unwrap());
+    w.versions.rollback("main").unwrap();
+    assert!(!old.exists() && new.exists());
+    let two = set(8);
+    assert_eq!(calls(&two), 8);
+    assert!(!old.exists());
+}

@@ -128,6 +128,16 @@ enum Command {
 fn main() -> ExitCode {
     let matches = help::colored(Cli::command()).get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // These two read a store that you name, and nothing in your home.
+    let elsewhere = match &cli.command {
+        Some(Command::List(args)) => args.store.is_some(),
+        Some(Command::Log(args)) => args.store.is_some(),
+        _ => false,
+    };
+    if let Some(why) = old_home().filter(|_| !elsewhere) {
+        eprintln!("axolet: {why}");
+        return ExitCode::FAILURE;
+    }
     let Some(command) = cli.command else {
         return alone(cli.store);
     };
@@ -146,6 +156,27 @@ fn main() -> ExitCode {
         Command::Secret(args) => secret_cli::run(args),
         #[cfg(unix)]
         Command::Train(args) => train_cli::run(args),
+    }
+}
+
+/// Why axolet does not start while there is a `~/.eft`. That is what its home
+/// was called before, and nothing guards the keys there any more.
+fn old_home() -> Option<&'static str> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let there = |name: &str| home.join(name).symlink_metadata().is_ok();
+    match (there(".eft"), there(".axolet")) {
+        (false, _) => None,
+        (true, false) => Some(
+            "eft is called axolet now, and your agent, its conversations and your keys are \
+             still in ~/.eft. Close every eft that runs, and then move them:\n  \
+             mv ~/.eft ~/.axolet",
+        ),
+        (true, true) => Some(
+            "there is a ~/.axolet and a ~/.eft, which is what it was called before, and \
+             axolet does not choose between two agents. Nothing was changed. Keep the one \
+             that you want as ~/.axolet, and remove the other once you need nothing of it: \
+             axolet no longer keeps the agent away from the keys in ~/.eft",
+        ),
     }
 }
 

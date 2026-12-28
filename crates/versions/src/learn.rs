@@ -86,9 +86,9 @@ impl Versions {
             .chain(&single)
             .any(|bound| bound == name)
         {
-            let text = self.read(base, "axolet.toml")?;
+            let (file, text) = self.manifest_file(base)?;
             let invalid = |e: String| Error::Manifest(e);
-            let mut all: DocumentMut = String::from_utf8_lossy(&text)
+            let mut all: DocumentMut = text
                 .parse()
                 .map_err(|e: toml_edit::TomlError| invalid(e.to_string()))?;
             let names = slot(kind).and_then(|slot| all["plugins"][slot].as_array_mut());
@@ -99,7 +99,7 @@ impl Versions {
                 ))
             })?;
             names.push(name);
-            index.add("axolet.toml", all.to_string().as_bytes())?;
+            index.add(file, all.to_string().as_bytes())?;
         }
         let tree = index.tree()?;
         // Submitted again as it is, it is the same commit.

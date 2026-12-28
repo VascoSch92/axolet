@@ -544,3 +544,48 @@ fn without_the_plugins_init_says_how_to_get_them() {
     assert!(stderr(&out).contains("run plugins/build.sh"), "{out:?}");
     assert!(!home.join(".axolet").exists());
 }
+
+/// What was in `~/.eft` is your agent and your keys, and axolet guards only
+/// `~/.axolet`: it stops before it does anything, and moves nothing.
+#[test]
+fn with_an_old_home_nothing_runs_and_it_says_why() {
+    let (_tmp, home) = home();
+    fs::create_dir(home.join(".eft")).unwrap();
+    fs::write(home.join(".eft/secrets.toml"), "openai = \"k\"\n").unwrap();
+    let stops = |says: &[&str]| {
+        for args in [
+            &["init"][..],
+            &["run", "--plain"],
+            &["bump"],
+            &["cand", "new"],
+            &["secret", "list"],
+            &["list"],
+            &["log", "show", "c"],
+            &["--store", "elsewhere"],
+            &[],
+        ] {
+            let out = axolet(&home, args).stdin(Stdio::null()).output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+            assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+            for part in says {
+                assert!(stderr(&out).contains(part), "{args:?}: {out:?}");
+            }
+        }
+    };
+    stops(&["still in ~/.eft", "\n  mv ~/.eft ~/.axolet\n"]);
+    assert!(!home.join(".axolet").exists());
+    fs::create_dir(home.join(".axolet")).unwrap();
+    stops(&["there is a ~/.axolet and a ~/.eft", "does not choose"]);
+    assert!(fs::read_dir(home.join(".axolet")).unwrap().next().is_none());
+    assert_eq!(files(&home.join(".eft")).len(), 1);
+
+    // With a store that you name, no home is used.
+    let store = home.join("store");
+    fs::create_dir(&store).unwrap();
+    let list = ["list", "--store", store.to_str().unwrap()];
+    let out = axolet(&home, &list).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    // Nor is one for the help.
+    let out = axolet(&home, &["--help"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
