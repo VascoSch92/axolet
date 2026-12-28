@@ -32,32 +32,32 @@ expression: "all.join(\"\\n\")"
 ╰──────────────────────────────────────────╯┊
 ↑↓ choose   enter continue   → read   p pin ┊
 
- axolet › Data                                                                                                ┊
-╭ Trajectories 3 ─────────────────╮   ╭ Envs 1 ────────────────────────╮   ╭ RL envs 0 ──────────────────────╮┊
-│ What the agent did, step by     │   │ The files a conversation       │   │ An env with a task and a check. │┊
-│ step.                           │   │ started from.                  │   │                                 │┊
-│                                 │   │                                │   │ None yet: axolet can't add a    │┊
-│▌ Sort the photos                │   │  Write a parser for dates, wi… │   │ check.                          │┊
-│▌ 9 calls · 4 answers            │   │  /w/app                        │   │                                 │┊
-│                                 │   │                                │   │                                 │┊
-│  Write a parser for dates, wit… │ → │                                │ → │                                 │┊
-│  9 calls · 4 answers            │   │                                │   │                                 │┊
-│                                 │   │                                │   │                                 │┊
-│  Fix the \x1b[2J build          │   │                                │   │                                 │┊
-│  9 calls · 4 answers            │   │                                │   │                                 │┊
-│                                 │   │                                │   │                                 │┊
-╰─────────────────────────────────╯   ╰────────────────────────────────╯   ╰─────────────────────────────────╯┊
+            axolet › Data                                                                                     ┊
+                                                                                                              ┊
+           ╭ Trajectories 3 ─────────╮   ╭ Envs 1 ──────────────────╮   ╭ RL envs 0 ──────────────╮           ┊
+           │ ◉ Sort the photos       │   │   Write a parser for da… │   │                         │           ┊
+           │   Write a parser for d… │   │                          │   │                         │           ┊
+           │   Fix the \x1b[2J build │ → │                          │ → │                         │           ┊
+           │                         │   │                          │   │                         │           ┊
+           │                         │   │                          │   │                         │           ┊
+           ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯           ┊
+           ╭ Sort the photos ─────────────────────────────────────────────────────────────────────╮           ┊
+           │ What the agent did, step by step.                                                    │           ┊
+           │                                                                                      │           ┊
+           │ 9 calls · 4 answers · 1.2k tokens                                                    │           ┊
+           │ 2026-12-04 10:15 · /w/app                                                            │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
                     ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊
 
  axolet › Data                              ┊
+                                            ┊
 ╭ Trajectories 3 ──────────────────────────╮┊
-│ What the agent did, step by step.        ┃┊
-│                                          ┃┊
-│▌ Sort the photos                         ┃┊
-│▌ 9 calls · 4 answers                     ┃┊
-│                                          ┃┊
-│  Write a parser for dates, with tests f… │┊
-│  9 calls · 4 answers                     │┊
+│ ◉ Sort the photos                        │┊
+│   Write a parser for dates, with tests … │┊
+│   Fix the \x1b[2J build                  │┊
+╰──────────────────────────────────────────╯┊
+╭ Sort the photos ─────────────────────────╮┊
+│ What the agent did, step by step.        │┊
 │                                          │┊
 ╰──────────────────────────────────────────╯┊
 ←→ column   ↑↓ choose   enter open   esc hom┊
@@ -122,14 +122,14 @@ expression: "all.join(\"\\n\")"
 ╭ model-http ──────────────────────────────╮┊
 ←→↑↓ choose   esc home   r read again   q le┊
 
- axolet › Data                                                                                      ┊
-╭ Trajectories 3 ─────────────╮   ╭ Envs 1 ──────────────────────╮   ╭ RL envs 0 ──────────────────╮┊
-│ What the agent did, step by ┃   │ The files a conversation     │   │ An env with a task and a    │┊
-│ step.                       ┃   │ started from.                │   │ check.                      │┊
-│                             │ → │                              │ → │                             │┊
-│▌ Sort the photos            │   │  Write a parser for dates, … │   │ None yet: axolet can't add a│┊
-│▌ 9 calls · 4 answers        │   │  /w/app                      │   │ check.                      │┊
-╰─────────────────────────────╯   ╰──────────────────────────────╯   ╰─────────────────────────────╯┊
+       axolet › Data                                                                                ┊
+                                                                                                    ┊
+      ╭ Trajectories 3 ─────────╮   ╭ Envs 1 ──────────────────╮   ╭ RL envs 0 ──────────────╮      ┊
+      │ ◉ Sort the photos       ┃ → │   Write a parser for da… │ → │                         │      ┊
+      ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯      ┊
+      ╭ Sort the photos ─────────────────────────────────────────────────────────────────────╮      ┊
+      │ What the agent did, step by step.                                                    │      ┊
+      ╰──────────────────────────────────────────────────────────────────────────────────────╯      ┊
                ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave               ┊
 0 #d65480+1|a
 0 #db698e+1|x
@@ -139,63 +139,36 @@ expression: "all.join(\"\\n\")"
 0 #fab2c8+1|t
 0 dim| › 
 0 1|Data
-1 you|╭
-1 you+1| Trajectories 3 
-1 you|─────────────╮
-1 border|╭
-1 dim| Envs 1 
-1 border|──────────────────────╮
-1 border|╭
-1 dim| RL envs 0 
-1 border|──────────────────╮
-2 you|│
-2 dim|What the agent did, step by
-2 dim|┃
-2 border|│
-2 dim|The files a conversation
-2 border|│
-2 border|│
-2 dim|An env with a task and a
-2 border|│
+2 you|╭
+2 you+1| Trajectories 3 
+2 you|─────────╮
+2 border|╭
+2 dim| Envs 1 
+2 border|──────────────────╮
+2 border|╭
+2 dim| RL envs 0 
+2 border|──────────────╮
 3 you|│
-3 dim|step.
+3 you|◉
+3 1|Sort the photos
 3 dim|┃
+3 dim|→
 3 border|│
-3 dim|started from.
+3 dim|…
+3 border|│
+3 dim|→
 3 border|│
 3 border|│
-3 dim|check.
-3 border|│
-4 you|│
-4 you|│
-4 dim|→
-4 border|│
-4 border|│
-4 dim|→
-4 border|│
-4 border|│
-5 you|│
-5 you+1|▌
-5 1| Sort the photos            
-5 you|│
-5 border|│
-5 dim|…
-5 border|│
-5 border|│
-5 dim|None yet: axolet can't add a
-5 border|│
-6 you|│▌
-6 dim|9 calls · 4 answers
-6 you|│
+4 you|╰─────────────────────────╯
+4 border|╰──────────────────────────╯
+4 border|╰─────────────────────────╯
+5 border|╭
+5 dim| Sort the photos 
+5 border|─────────────────────────────────────────────────────────────────────╮
 6 border|│
-6 dim|/w/app
+6 dim|What the agent did, step by step.
 6 border|│
-6 border|│
-6 dim|check.
-6 border|│
-7 you|╰─────────────────────────────╯
-7 border|╰──────────────────────────────╯
-7 border|╰─────────────────────────────╯
+7 border|╰──────────────────────────────────────────────────────────────────────────────────────╯
 8 1|←→
 8 dim| column
 8 1|↑↓

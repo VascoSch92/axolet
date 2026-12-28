@@ -15,6 +15,8 @@
 //! Without a `train.toml` the plugins are those that axolet ships, from the
 //! source, and what runs is Docker, or Podman where that does not answer.
 
+mod shown;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::ErrorKind::{NotADirectory, NotFound};
@@ -41,6 +43,8 @@ use crate::harness::{agent_store, now_ms, windows};
 use crate::makers::Makers;
 use crate::snapshot;
 use crate::trainer::Asks;
+
+pub use shown::{Check, Env, Is, RanIn, envs, files, left_out};
 
 /// The generators that axolet ships and that take what you say here, with
 /// what each makes.

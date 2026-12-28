@@ -7,6 +7,7 @@ use crate::cand_cli::listed;
 use crate::names;
 use agent_loop::is_model_call;
 use event_log::{BlobStore, Content, JsonlStore, LocalBlobStore, LogStore};
+use harness::env::Env;
 use kernel::Said;
 use train::Recipe;
 use types::{
@@ -23,6 +24,8 @@ pub struct Overview {
     pub conversations: Vec<Talk>,
     /// The latest first, or why the source can't be read.
     pub agent: Result<Agent, String>,
+    /// The environments that were made of them, or why it can't be told now.
+    pub envs: Result<Vec<Env>, String>,
     /// The logs that can't be read, and why.
     pub unread: Vec<String>,
 }
@@ -136,6 +139,7 @@ impl Overview {
         Ok(Overview {
             conversations,
             agent,
+            envs: source.map_or(Ok(Vec::new()), |source| envs(source, store)),
             unread,
         })
     }
@@ -153,6 +157,19 @@ impl Overview {
         let version = version.clone();
         let ran = move |t: &&Talk| t.versions.contains(&version);
         self.conversations.iter().filter(ran)
+    }
+}
+
+/// The environments of the agent at `source`: none if its store is not the one
+/// that is `shown`. What training holds back can change at any time, so ask
+/// again before you show what is in one.
+pub fn envs(source: &Path, shown: &Path) -> Result<Vec<Env>, String> {
+    let same = |a: &Path| a.canonicalize().ok() == shown.canonicalize().ok();
+    match harness::agent_store(source) {
+        // Without the agent there are none: its own page says why.
+        Err(_) => Ok(Vec::new()),
+        Ok(store) if !same(&store) => Ok(Vec::new()),
+        Ok(_) => harness::env::envs(source).map_err(|e| e.to_string()),
     }
 }
 

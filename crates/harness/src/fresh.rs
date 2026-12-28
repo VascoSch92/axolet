@@ -413,17 +413,17 @@ pub(crate) fn counts(store: &Path) -> Result<HashMap<Digest, usize>, Error> {
 
 /// A run that there is: its log, and the task and the environment that it is
 /// of.
-struct Ran {
-    id: ConversationId,
-    log: JsonlStore,
-    of: [Digest; 2],
+pub(crate) struct Ran {
+    pub(crate) id: ConversationId,
+    pub(crate) log: JsonlStore,
+    pub(crate) of: [Digest; 2],
 }
 
 impl Ran {
     /// All in the store at `store`. One that is damaged says not what it is
     /// of, and stands in the way of no other. One that can't be read now is an
     /// error: it may have what is to be deleted.
-    fn all(store: &Path) -> Result<Vec<Ran>, Error> {
+    pub(crate) fn all(store: &Path) -> Result<Vec<Ran>, Error> {
         let logs = logs(store.into());
         let failed = |at: &Path, e: io::Error| Error::Artifacts(format!("{}: {e}", at.display()));
         let entries = match fs::read_dir(&logs) {
