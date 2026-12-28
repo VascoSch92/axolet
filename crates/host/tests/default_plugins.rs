@@ -212,8 +212,8 @@ fn build(host: &Host, at: u64, budget: u32) -> Result<Vec<Value>, String> {
     Ok(serde_json::from_str(&built).unwrap())
 }
 
-/// A log as eft wrote it before it built messages: two messages of yours
-/// open a turn, a reply makes three calls, and eft crashes while the
+/// A log as axolet wrote it before it built messages: two messages of yours
+/// open a turn, a reply makes three calls, and axolet crashes while the
 /// second runs. Recovery cancels the two left open, and the turn resumes
 /// with a steer.
 #[test]
@@ -318,7 +318,7 @@ fn context_basic_builds_the_chat_from_a_log_made_before_this_change() {
     let tool =
         |id: &str, content: &str| json!({"role": "tool", "tool_call_id": id, "content": content});
     let system = messages[0]["content"].as_str().unwrap();
-    assert!(system.starts_with("You are eft"), "{system}");
+    assert!(system.starts_with("You are axolet"), "{system}");
     assert!(system.ends_with("\n\nThe workspace is /w."), "{system}");
     assert_eq!(
         messages[1..],
@@ -330,11 +330,11 @@ fn context_basic_builds_the_chat_from_a_log_made_before_this_change() {
             tool("call_2_1_1", "{\"version\":7,\"content\":\"fn main() {}\"}"),
             tool(
                 "call_2_1_2",
-                "[eft stopped while this call ran. It may have done part or all of its work.]"
+                "[axolet stopped while this call ran. It may have done part or all of its work.]"
             ),
             tool(
                 "call_2_1_3",
-                "[eft stopped before this call ran. It did not run.]"
+                "[axolet stopped before this call ran. It did not run.]"
             ),
             json!({"role": "user", "content": "Hurry."}),
         ]
@@ -397,7 +397,7 @@ fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
     let messages = build(&host, n, 64_000).unwrap();
     let text = messages[3]["content"].as_str().unwrap();
     // 32 KB stay, half from the start and half from the end.
-    let (head, rest) = text.split_once("\n[eft cut ").unwrap();
+    let (head, rest) = text.split_once("\n[axolet cut ").unwrap();
     let (line, tail) = rest.split_once("]\n").unwrap();
     assert_eq!(out.len(), 100_000);
     assert_eq!(head, &out[..16_383]);
@@ -430,7 +430,7 @@ fn context_basic_says_so_when_your_messages_alone_do_not_fit() {
     append(&store, vec![(None, Body::InputUser(InputBody { message }))]);
     let e = build(&host, 1, 8_000).unwrap_err();
     assert!(e.contains("more than context_tokens = 8000"), "{e}");
-    assert!(e.contains("raise it in eft.toml"), "{e}");
+    assert!(e.contains("raise it in axolet.toml"), "{e}");
     // A large budget is not an empty one.
     assert_eq!(build(&host, 1, u32::MAX).unwrap().len(), 2);
 }
@@ -1138,7 +1138,7 @@ fn tool_fetch_asks_the_model_about_a_page_and_follows_no_redirect_to_another_hos
     assert!(model.0.lock().unwrap().is_empty());
 }
 
-/// Within the limits that eft gives a plugin's call.
+/// Within the limits that axolet gives a plugin's call.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn tool_fetch_reads_a_large_page_and_a_hostile_one_only_ends_its_call() {

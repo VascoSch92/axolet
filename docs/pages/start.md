@@ -7,33 +7,33 @@ There is no release yet: you build it from its source. You need
 the right Rust by itself.
 
 ```sh
-git clone https://github.com/VascoSch92/eft
-cd eft
+git clone https://github.com/VascoSch92/axolet
+cd axolet
 plugins/build.sh
-cargo install --path crates/eft --locked
+cargo install --path crates/axolet --locked
 ```
 
-Build the plugins first, as above: eft carries them inside it.
+Build the plugins first, as above: axolet carries them inside it.
 
 ## Make your agent
 
 ### With OpenAI
 
 ```sh
-eft init
-eft secret set openai
+axolet init
+axolet secret set openai
 ```
 
-`eft secret set` asks for your API key and does not show it. To use another
-model of theirs, add `--model NAME` to `eft init`.
+`axolet secret set` asks for your API key and does not show it. To use another
+model of theirs, add `--model NAME` to `axolet init`.
 
 ### With another provider
 
 Any server that speaks OpenAI's chat completions works. Give its full URL:
 
 ```sh
-eft init --model NAME --url https://example.com/v1/chat/completions
-eft secret set openai
+axolet init --model NAME --url https://example.com/v1/chat/completions
+axolet secret set openai
 ```
 
 The key's secret is called `openai` here too. That is only a name.
@@ -41,7 +41,7 @@ The key's secret is called `openai` here too. That is only a name.
 ### With a model on your machine
 
 ```sh
-eft init --model llama3.2 --url http://localhost:11434/v1/chat/completions
+axolet init --model llama3.2 --url http://localhost:11434/v1/chat/completions
 ```
 
 It needs no key.
@@ -50,14 +50,14 @@ It needs no key.
 
 ```sh
 cd ~/code/app
-eft
+axolet
 ```
 
 Type what you want and press `Enter`. To skip the screen and go straight to
-the chat, use `eft run`:
+the chat, use `axolet run`:
 
 ```sh
-eft run 'Why does the build fail?'
+axolet run 'Why does the build fail?'
 ```
 
 Next: [what is on the screen](tui/screen.md), and
@@ -65,12 +65,12 @@ Next: [what is on the screen](tui/screen.md), and
 
 ## After an update
 
-Install the new eft as above, then bring its plugins into your agent:
+Install the new axolet as above, then bring its plugins into your agent:
 
 ```sh
-eft bump
+axolet bump
 ```
 
-A plugin that is new in eft comes along but is not turned on. Add it to its list
-in `~/.eft/source/eft.toml`, for example `"tool-fetch"` to `tools` or
+A plugin that is new in axolet comes along but is not turned on. Add it to its list
+in `~/.axolet/source/axolet.toml`, for example `"tool-fetch"` to `tools` or
 `"context-agents-md"` to `context`, and commit.

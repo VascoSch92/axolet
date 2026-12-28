@@ -73,14 +73,14 @@ fn params_name_the_plugins_that_a_candidate_changes_and_those_it_does_not() {
 }
 
 #[test]
-fn a_name_that_eft_does_not_read_is_an_error() {
+fn a_name_that_axolet_does_not_read_is_an_error() {
     let why = |params: &str| {
         let e = with(params).unwrap_err();
         assert!(matches!(e, Error::Recipe(_)), "{e}");
         e.to_string()
     };
-    // The names of the sketch in docs/11 are parts of eft, not plugins,
-    // and a slot of eft.toml is no kind.
+    // The names of the sketch in docs/11 are parts of axolet, not plugins,
+    // and a slot of axolet.toml is no kind.
     for name in [
         "kernel",
         "approval",

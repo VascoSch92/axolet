@@ -1,13 +1,14 @@
 //! Runs a program that is not trusted for so long and lets it write so
 //! much, and ends all that it started.
 //!
-//! The program gets a process group of its own. A shell of eft's leads it
-//! and does nothing but wait for eft: when eft is gone, however it ended,
+//! The program gets a process group of its own. A shell of axolet's leads it
+//! and does nothing but wait for axolet: when axolet is gone, however it ended,
 //! the shell ends the group. So Ctrl-C, which no longer reaches the
-//! program itself, still ends it. Not Ctrl-Z: it stops eft and its looks,
+//! program itself, still ends it. Not Ctrl-Z: it stops axolet and its looks,
 //! and the program goes on. If that comes in the middle of a sum and lasts,
-//! the sum took too long, and the program is stopped once eft goes on. eft does not wait for the shell before
-//! it has ended the group: until then no other group can get its number.
+//! the sum took too long, and the program is stopped once axolet goes on.
+//! axolet does not wait for the shell before it has ended the group: until
+//! then no other group can get its number.
 //!
 //! On Linux a program that [`crate::confine`] holds can't leave the group.
 //! On macOS it can, and then it goes on with no bound, held as before.
@@ -38,7 +39,7 @@ pub fn run(program: Command, what: &str, dir: &Path, bounds: &Bounds) -> Result<
     unix::run(program, what, dir, bounds)
 }
 
-/// As on Unix, but with no bound: eft has none for this system yet.
+/// As on Unix, but with no bound: axolet has none for this system yet.
 #[cfg(not(unix))]
 pub fn run(mut program: Command, what: &str, _: &Path, _: &Bounds) -> Result<(), String> {
     let out = program.stdin(std::process::Stdio::null()).output();
@@ -146,7 +147,7 @@ mod unix {
 
     impl Group {
         fn new() -> Io<Group> {
-            // It reads until eft is gone, for eft writes nothing.
+            // It reads until axolet is gone, for axolet writes nothing.
             let mut leader = Command::new("/bin/sh");
             leader.args(["-c", "read x; kill -9 0"]).env_clear();
             leader.stdin(Stdio::piped()).stdout(Stdio::null());
@@ -321,7 +322,7 @@ mod tests {
         let many = "mkdir d; for i in $(seq 1000); do \
                     dd if=/dev/zero of=d/$i bs=100000 count=1 2>/dev/null; done";
         stopped(many, &BOUNDS, "the test wrote more than 10 MB and was");
-        // One file does not get larger than the bound, whenever eft looks.
+        // One file does not get larger than the bound, whenever axolet looks.
         let tmp = tempfile::tempdir().unwrap();
         let one = "dd if=/dev/zero of=one bs=1000000 count=100 2>/dev/null";
         let e = sh(one, tmp.path(), &BOUNDS).unwrap_err();
@@ -460,7 +461,7 @@ mod tests {
     fn what_is_left_running_is_ended() {
         let tmp = tempfile::tempdir().unwrap();
         let start = Instant::now();
-        // One that holds the output too does not keep eft waiting.
+        // One that holds the output too does not keep axolet waiting.
         let script = format!("{BEATS} until test -s beats; do sleep 0.05; done");
         sh(&script, tmp.path(), &BOUNDS).unwrap();
         assert!(start.elapsed() < Duration::from_secs(40));
@@ -494,25 +495,25 @@ mod tests {
         }
     }
 
-    /// However eft ends, what it runs ends too.
+    /// However axolet ends, what it runs ends too.
     #[test]
-    fn nothing_runs_on_without_eft() {
-        const NAME: &str = "bounds::tests::nothing_runs_on_without_eft";
+    fn nothing_runs_on_without_axolet() {
+        const NAME: &str = "bounds::tests::nothing_runs_on_without_axolet";
         if let Some(dir) = std::env::var_os("RUNS_IN") {
             let _ = sh(&format!("{BEATS} wait"), dir.as_ref(), &BOUNDS);
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
-        let mut eft = Command::new(std::env::current_exe().unwrap());
-        eft.args(["--exact", NAME]).env("RUNS_IN", tmp.path());
-        let mut eft = eft.stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut axolet = Command::new(std::env::current_exe().unwrap());
+        axolet.args(["--exact", NAME]).env("RUNS_IN", tmp.path());
+        let mut axolet = axolet.stdout(std::process::Stdio::null()).spawn().unwrap();
         let start = Instant::now();
         while !tmp.path().join("beats").exists() {
             assert!(start.elapsed() < Duration::from_secs(60));
             sleep(Duration::from_millis(20));
         }
-        eft.kill().unwrap();
-        eft.wait().unwrap();
+        axolet.kill().unwrap();
+        axolet.wait().unwrap();
         sleep(Duration::from_millis(300));
         still(tmp.path());
     }

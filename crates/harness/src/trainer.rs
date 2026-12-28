@@ -82,7 +82,7 @@ pub type Tell = Arc<dyn Fn(String) + Send + Sync>;
 /// The model that the plugins ask is the agent's own, with the key from
 /// `secrets`.
 ///
-/// It builds what the search wrote, with nobody watching. Where eft has no
+/// It builds what the search wrote, with nobody watching. Where axolet has no
 /// sandbox for a build that is refused, unless `unconfined`. Where the
 /// sandbox can't hold a build it always is.
 ///
@@ -388,7 +388,7 @@ impl Step {
         let trainers = self.recipe.plugins.as_ref();
         let trains = trainers.is_some_and(|t| t.names().any(|trainer| trainer == name));
         let why = if own()?.iter().any(|plugin| plugin.0 == name) {
-            "eft ships it"
+            "axolet ships it"
         } else if trains {
             "it trains the agent"
         } else if slots.policies.iter().any(|p| p == name) {
@@ -663,7 +663,7 @@ impl From<String> for NoReply {
 }
 
 /// The grant for `proposal` in `turn`, which the kernel makes as it does for
-/// the loop. No policy votes: it is for a call that eft itself makes.
+/// the loop. No policy votes: it is for a call that axolet itself makes.
 pub(crate) fn grant(turn: &Mutex<Turn>, proposal: Proposal) -> Result<Grant, String> {
     let on = |input| {
         let mut turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
@@ -960,7 +960,7 @@ impl Training for Step {
             // It can name what is held back, or say how far the gate came.
             Err(e) if self.recipe.gate.evidence.fresh => {
                 state.gate = Some(e);
-                Err("the gate failed: eft tells the owner why".into())
+                Err("the gate failed: axolet tells the owner why".into())
             }
             Err(e) => Err(text(e)),
         }

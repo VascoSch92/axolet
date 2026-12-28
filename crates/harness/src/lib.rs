@@ -8,19 +8,19 @@
 //!
 //! # The source
 //!
-//! The source is `~/.eft/source/` by default ([`default_source`]), as
-//! `eft init` makes it. Its plugins are crates, each at `plugins/<name>/`
+//! The source is `~/.axolet/source/` by default ([`default_source`]), as
+//! `axolet init` makes it. Its plugins are crates, each at `plugins/<name>/`
 //! and built into a WebAssembly component when a commit that binds it is
-//! first loaded. A default plugin that is still as eft ships it is not
-//! built: eft has its component ([`shipped`]). A plugin may also be a
+//! first loaded. A default plugin that is still as axolet ships it is not
+//! built: axolet has its component ([`shipped`]). A plugin may also be a
 //! component built beforehand and committed as `plugins/<name>.wasm`.
-//! `eft.toml`, at its root, names them and holds the settings:
+//! `axolet.toml`, at its root, names them and holds the settings:
 //!
 //! ```toml
 //! ask_ms = 300000                # how long an ask waits for you; 5 minutes if left out
 //! allow = "edits"                # what a new conversation does without asking you:
 //!                                # ask (nothing, if left out), edits or all
-//! store = "/home/me/.eft/store"  # the log store; ~/.eft/store if left out,
+//! store = "/home/me/logs"        # the log store; ~/.axolet/store if left out,
 //!                                # and relative to the source if relative
 //!
 //! [plugins]                      # each name is the crate plugins/<name>/
@@ -56,7 +56,7 @@
 //!
 //! The model's key names a secret, never its value: the gateway resolves it
 //! from the [`Secrets`](gateway::Secrets) given to [`Harness::load`], such
-//! as [`FileSecrets`], which reads `~/.eft/secrets.toml`. With no key, as
+//! as [`FileSecrets`], which reads `~/.axolet/secrets.toml`. With no key, as
 //! for a server on this machine, no header is added and no secret is read.
 //! Everything is read from one commit of the source with the `git`
 //! command, its `HEAD` unless [`Harness::load`] is given another, so
@@ -118,7 +118,7 @@ pub enum Error {
     /// The source can't be read: it is not a git repo, a name is no commit
     /// of it, or git failed.
     Source(String),
-    /// `eft.toml` is not valid.
+    /// `axolet.toml` is not valid.
     Manifest(String),
     /// `train.toml` is not valid.
     Recipe(String),
@@ -136,13 +136,13 @@ pub enum Error {
     /// nothing: why.
     Makes(String, String),
     /// The plugin with this name, which chooses what a search looks at, chose
-    /// nothing that eft takes: why.
+    /// nothing that axolet takes: why.
     Samples(String, String),
     /// The model did not answer what trains the agent: why.
     Unanswered(String),
     /// This system has no sandbox for the build of what a search writes.
     Unconfined,
-    /// The sandbox that eft has for this system can't hold a build here:
+    /// The sandbox that axolet has for this system can't hold a build here:
     /// why.
     Sandbox(String),
     /// A fresh run may not start: which requirement is not met, or what
@@ -155,7 +155,7 @@ pub enum Error {
     Left(String),
     /// The ledger can't be read or written, or it refused a step.
     Ledger(String),
-    /// Another eft is at the gate of training.
+    /// Another axolet is at the gate of training.
     GateBusy,
     /// The gate of training can't read a conversation of the store.
     GateUnread,
@@ -188,13 +188,13 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Source(why) => write!(f, "the source: {why}"),
-            Error::Manifest(why) => write!(f, "eft.toml: {why}"),
+            Error::Manifest(why) => write!(f, "axolet.toml: {why}"),
             Error::Recipe(why) => write!(f, "train.toml: {why}"),
             Error::Host(why) => write!(f, "the plugin host: {why}"),
             Error::Plugin(name, e) => {
                 write!(f, "plugin `{name}`: {e}")?;
                 let fresh = format!(
-                    "put this eft's plugins/{name}/ in the source in its place, as `eft init` \
+                    "put this axolet's plugins/{name}/ in the source in its place, as `axolet init` \
                      writes it, and commit"
                 );
                 match e {
@@ -204,13 +204,13 @@ impl fmt::Display for Error {
                     ),
                     host::LoadError::Export(x) if x == "files" || x == "view" => write!(
                         f,
-                        "; it is a context plugin, or a build from before eft built messages: \
+                        "; it is a context plugin, or a build from before axolet built messages: \
                          name it in plugins.context, or {fresh}"
                     ),
                     host::LoadError::Import(_)
                     | host::LoadError::Export(_)
                     | host::LoadError::Mismatch(_) => {
-                        write!(f, "; if it was built for another eft, {fresh}")
+                        write!(f, "; if it was built for another axolet, {fresh}")
                     }
                     _ => Ok(()),
                 }
@@ -222,7 +222,7 @@ impl fmt::Display for Error {
             Error::Samples(name, why) => write!(f, "the plugin `{name}` chose nothing: {why}"),
             Error::Unanswered(why) => write!(f, "the model did not answer: {why}"),
             Error::Unconfined => f.write_str(
-                "training builds code that no one looked at, and eft has no sandbox for a \
+                "training builds code that no one looked at, and axolet has no sandbox for a \
                  build on this system yet",
             ),
             Error::Sandbox(why) => write!(f, "nothing can be built here: {why}"),

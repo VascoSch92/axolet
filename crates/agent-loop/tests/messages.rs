@@ -751,11 +751,11 @@ fn a_turn_resumed_after_a_crash_in_a_batch_answers_every_call() {
     assert!(a["call_2_1_1"].ends_with("\n-----\na"), "{a:?}");
     assert_eq!(
         a["call_2_1_2"],
-        "[eft stopped while this call ran. It may have done part or all of its work.]"
+        "[axolet stopped while this call ran. It may have done part or all of its work.]"
     );
     assert_eq!(
         a["call_2_1_3"],
-        "[eft stopped before this call ran. It did not run.]"
+        "[axolet stopped before this call ran. It did not run.]"
     );
 }
 
@@ -919,7 +919,7 @@ fn an_agents_md_that_is_not_text_is_not_loaded_and_the_model_is_told() {
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
     let ms = messages(&server.bodies()[0]);
     let system = ms[0]["content"].as_str().unwrap();
-    let end = "\n\n[eft did not load the workspace's AGENTS.md: AGENTS.md is not UTF-8 text]";
+    let end = "\n\n[axolet did not load the workspace's AGENTS.md: AGENTS.md is not UTF-8 text]";
     assert!(system.ends_with(end), "{system}");
     assert_eq!(context_files(&store), [[("AGENTS.md".to_string(), false)]]);
 }
@@ -945,10 +945,10 @@ fn a_workspace_with_no_agents_md_adds_nothing_and_a_long_one_is_cut() {
         let ms = messages(&server.bodies()[0]);
         let system = ms[0]["content"].as_str().unwrap();
         if text.is_some() {
-            let end = "\nUse tabs.\n[eft cut AGENTS.md here. Read the file for the rest.]\n\
+            let end = "\nUse tabs.\n[axolet cut AGENTS.md here. Read the file for the rest.]\n\
                        </AGENTS.md>";
             assert!(system.ends_with(end), "{system}");
-            // A quarter of the budget, and eft's own words.
+            // A quarter of the budget, and axolet's own words.
             assert!(system.len() < 8_000 + 600, "{}", system.len());
         } else {
             let end = format!("The workspace is {}.", d.work.display());
@@ -1119,14 +1119,14 @@ fn a_60_step_turn_keeps_your_message_and_most_requests_share_their_start() {
 
 /// The time and fuel the messages plugin takes to build the last request
 /// of a 200-step turn whose steps each read 16 KB, with the context of
-/// `eft init`. The budget of each plugin call is 10^9 fuel and 5 s.
+/// `axolet init`. The budget of each plugin call is 10^9 fuel and 5 s.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn the_messages_of_a_200_step_turn_with_16_kb_reads_cost_little() {
     let (d, bodies) = reads(200, 16 << 10, 64_000);
     let last = messages(bodies.last().unwrap());
     assert_eq!(last[1]["content"], "Read big.txt again and again.");
-    assert!(answers(&last).values().all(|a| !a.contains("[eft cut ")));
+    assert!(answers(&last).values().all(|a| !a.contains("[axolet cut ")));
 
     let store = Arc::new(JsonlStore::new(&d.root));
     let blobs = Arc::new(LocalBlobStore::new(&d.root));

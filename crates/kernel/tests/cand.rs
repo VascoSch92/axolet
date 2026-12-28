@@ -107,7 +107,7 @@ fn main_moves_only_under_a_candidate_that_was_submitted_and_has_not_landed() {
         // Only one that waits for a rebase is rebased, and built again.
         let rebased = cand_next(state, S::Rebase);
         assert_eq!(rebased, (state == Superseded).then_some(Building));
-        // Only one that landed can stop working with a new eft.
+        // Only one that landed can stop working with a new axolet.
         let unbound = cand_next(state, S::Unbind);
         let landed = matches!(state, Pending | Live);
         assert_eq!(unbound, landed.then_some(Unbound), "{state:?}");

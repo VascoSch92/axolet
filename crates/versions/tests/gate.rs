@@ -114,7 +114,7 @@ impl Drop for World {
     }
 }
 
-/// The plugins that the tests take for eft's own.
+/// The plugins that the tests take for axolet's own.
 const UPSTREAM: &[&str] = &["bare", "context-basic", "model-http", "tool-fs"];
 
 impl World {
@@ -152,7 +152,7 @@ impl World {
     fn bare() -> World {
         let w = World::new();
         krate(&w.source, "bare", "");
-        fs::write(w.source.join("eft.toml"), BARE).unwrap();
+        fs::write(w.source.join("axolet.toml"), BARE).unwrap();
         commit(&w.source);
         w
     }
@@ -171,7 +171,7 @@ impl World {
             let to = w.source.join(format!("plugins/{name}.wasm"));
             fs::copy(from, to).expect("run plugins/build.sh first");
         }
-        fs::write(w.source.join("eft.toml"), manifest("")).unwrap();
+        fs::write(w.source.join("axolet.toml"), manifest("")).unwrap();
         commit(&w.source);
         w
     }
@@ -183,14 +183,14 @@ impl World {
         (cand.id, cand.dir.unwrap())
     }
 
-    /// A new candidate that adds [`NOTE`] to main's `eft.toml` as it is
+    /// A new candidate that adds [`NOTE`] to main's `axolet.toml` as it is
     /// now, which is all it changes. That needs no review.
     fn notes(&self) -> (CandId, Commit) {
         let (id, dir) = self.candidate();
-        let now = fs::read_to_string(dir.join("eft.toml")).unwrap();
+        let now = fs::read_to_string(dir.join("axolet.toml")).unwrap();
         let bound = now.replace("tools = []", &format!("tools = []{NOTE}"));
         assert_ne!(bound, now);
-        fs::write(dir.join("eft.toml"), bound).unwrap();
+        fs::write(dir.join("axolet.toml"), bound).unwrap();
         (id, commit(&dir))
     }
 
@@ -242,7 +242,7 @@ impl World {
         self.versions.resolve("main").unwrap()
     }
 
-    /// The ledger once more, as another eft has it.
+    /// The ledger once more, as another axolet has it.
     fn ledger(&self) -> Ledger {
         Ledger::open(&self._tmp.path().join("store"))
     }
@@ -255,7 +255,7 @@ impl World {
 
     /// A commit of yours on `main`: another budget.
     fn you_commit(&self, calls: u32) -> Commit {
-        let file = self.source.join("eft.toml");
+        let file = self.source.join("axolet.toml");
         let text = fs::read_to_string(&file).unwrap();
         let (rest, _) = text.split_once("model_calls").unwrap();
         fs::write(file, format!("{rest}model_calls = {calls}\n")).unwrap();
@@ -270,7 +270,7 @@ const BARE: &str = "[plugins]\nmessages = \"bare\"\npolicies = [\"p\"]\nmodels =
 /// A comment under `[plugins]`: a change that needs no review.
 const NOTE: &str = " # none yet";
 
-/// An `eft.toml` that binds the default plugins of [`World::built`], but no
+/// An `axolet.toml` that binds the default plugins of [`World::built`], but no
 /// tool, with this after them.
 fn manifest(note: &str) -> String {
     format!(
@@ -312,7 +312,7 @@ fn plant(dir: &Path, mode: &str, path: &[u8]) -> Commit {
     let what = if mode == "160000" {
         "HEAD"
     } else {
-        "HEAD:eft.toml"
+        "HEAD:axolet.toml"
     };
     let mut entry = format!("{mode},{},", git(dir, &["rev-parse", what])).into_bytes();
     entry.extend_from_slice(path);
@@ -349,7 +349,7 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
     all
 }
 
-/// `files`, as eft ships them.
+/// `files`, as axolet ships them.
 fn lent(files: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
     files.iter().map(|(p, b)| (&p[..], &b[..])).collect()
 }
@@ -377,7 +377,7 @@ fn a_candidate_is_a_branch_at_main_with_a_directory_of_its_own() {
     let branch = format!("cand/{}", id.0);
     assert_eq!(w.versions.resolve(&branch).unwrap(), main);
     assert_eq!(dir.parent().unwrap(), w.cands);
-    assert_eq!(fs::read_to_string(dir.join("eft.toml")).unwrap(), BARE);
+    assert_eq!(fs::read_to_string(dir.join("axolet.toml")).unwrap(), BARE);
     let found = w.found(&id);
     assert_eq!((&found.commit, found.superseded), (&main, 0));
     assert_eq!((found.state, w.states(&id)), (Draft, vec![Draft]));
@@ -390,16 +390,23 @@ fn a_candidate_is_a_branch_at_main_with_a_directory_of_its_own() {
     assert_eq!(w.states(&id), [Draft]);
 
     // A commit on it moves neither main nor what runs.
-    fs::write(dir.join("eft.toml"), BARE.replace("\"p\"", "\"p\", \"q\"")).unwrap();
+    fs::write(
+        dir.join("axolet.toml"),
+        BARE.replace("\"p\"", "\"p\", \"q\""),
+    )
+    .unwrap();
     let tip = commit(&dir);
     assert_eq!(w.found(&id).commit, tip);
     assert_eq!(w.main(), main);
     assert_eq!(w.versions.head().unwrap(), main);
-    assert_eq!(fs::read_to_string(w.source.join("eft.toml")).unwrap(), BARE);
+    assert_eq!(
+        fs::read_to_string(w.source.join("axolet.toml")).unwrap(),
+        BARE
+    );
     assert_eq!(git(&w.source, &["status", "--porcelain"]), "");
 
     // It is not dropped with a change that is not committed.
-    fs::write(dir.join("eft.toml"), "changed").unwrap();
+    fs::write(dir.join("axolet.toml"), "changed").unwrap();
     let e = w
         .versions
         .drop_candidate(&id, &w.ledger)
@@ -431,9 +438,9 @@ fn the_ledger_has_each_step_of_a_candidate_and_the_one_end_of_each_run() {
     let main = w.main();
     // One more policy, which is no plugin: it is built, and does not load.
     let binds = |dir: &Path| {
-        let now = fs::read_to_string(dir.join("eft.toml")).unwrap();
+        let now = fs::read_to_string(dir.join("axolet.toml")).unwrap();
         let more = now.replace("[\"p\"]", "[\"p\", \"q\"]");
-        fs::write(dir.join("eft.toml"), more).unwrap();
+        fs::write(dir.join("axolet.toml"), more).unwrap();
         commit(dir)
     };
     let last = |id: &CandId| w.ledger.history(id).unwrap().pop().unwrap().change;
@@ -536,7 +543,7 @@ fn the_ledger_has_each_step_of_a_candidate_and_the_one_end_of_each_run() {
 fn a_stop_is_of_where_a_submit_that_runs_has_the_candidate() {
     let w = World::bare();
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), BARE.replace("= 1000", "= 2000")).unwrap();
+    fs::write(dir.join("axolet.toml"), BARE.replace("= 1000", "= 2000")).unwrap();
     let tip = commit(&dir);
     // A submit that runs: it has the ledger for its next step when the
     // stop comes, which has read where the candidate was before.
@@ -604,7 +611,7 @@ fn a_ledger_that_takes_no_line_leaves_the_candidates_as_they_are() {
     let e = w.versions.drop_candidate(&id, &w.ledger).err().unwrap();
     assert!(matches!(e, Error::Ledger(_)), "{e}");
     assert_eq!(branches(), had);
-    assert!(dir.join("eft.toml").is_file());
+    assert!(dir.join("axolet.toml").is_file());
 
     fs::write(&file, written).unwrap();
     w.versions.drop_candidate(&id, &w.ledger).unwrap();
@@ -647,7 +654,7 @@ fn no_commit_of_a_candidate_changes_the_recipe() {
 fn a_candidate_changes_only_what_is_the_loops() {
     let w = World::bare();
     // A path that is not the loop's: the kernel, the interfaces, the pin,
-    // a plugin that eft ships, a built file, your checks and your recipe
+    // a plugin that axolet ships, a built file, your checks and your recipe
     // for training (C4), anything else.
     let paths = [
         "kernel/pin",
@@ -683,20 +690,23 @@ fn a_candidate_changes_only_what_is_the_loops() {
         w.versions.drop_candidate(&id, &w.ledger).unwrap();
     }
 
-    // In eft.toml, only [plugins], and no policy out of it.
+    // In axolet.toml, only [plugins], and no policy out of it.
     let frozen = [
         (
             BARE.replace("model_calls = 1", "model_calls = 2"),
-            "eft.toml outside [plugins]",
+            "axolet.toml outside [plugins]",
         ),
         (
             BARE.replace("name = \"x\"", "name = \"y\""),
-            "eft.toml outside [plugins]",
+            "axolet.toml outside [plugins]",
         ),
-        (format!("ask_ms = 1\n{BARE}"), "eft.toml outside [plugins]"),
+        (
+            format!("ask_ms = 1\n{BARE}"),
+            "axolet.toml outside [plugins]",
+        ),
         (
             format!("allow = \"all\"\n{BARE}"),
-            "eft.toml outside [plugins]",
+            "axolet.toml outside [plugins]",
         ),
         (
             BARE.replace("[\"p\"]", "[\"q\"]"),
@@ -709,7 +719,7 @@ fn a_candidate_changes_only_what_is_the_loops() {
     ];
     for (manifest, what) in frozen {
         let (id, dir) = w.candidate();
-        fs::write(dir.join("eft.toml"), manifest).unwrap();
+        fs::write(dir.join("axolet.toml"), manifest).unwrap();
         commit(&dir);
         assert_eq!(w.refused(&id), Rejected::Frozen(what.into()));
         w.versions.drop_candidate(&id, &w.ledger).unwrap();
@@ -724,11 +734,11 @@ fn a_candidate_changes_only_what_is_the_loops() {
         assert_eq!(w.refused(&id), Rejected::Frozen(what.into()));
         w.versions.drop_candidate(&id, &w.ledger).unwrap();
     }
-    // An eft.toml that is none.
+    // An axolet.toml that is none.
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), "[plugins]\n").unwrap();
+    fs::write(dir.join("axolet.toml"), "[plugins]\n").unwrap();
     commit(&dir);
-    assert!(matches!(w.refused(&id), Rejected::Load(why) if why.starts_with("eft.toml:")));
+    assert!(matches!(w.refused(&id), Rejected::Load(why) if why.starts_with("axolet.toml:")));
     assert!(kept(&w.kept).is_empty());
 }
 
@@ -737,7 +747,7 @@ fn a_candidate_changes_only_what_is_the_loops() {
 fn a_candidate_changes_no_path_that_may_be_taken_for_another() {
     let w = World::bare();
     // What git holds as a path, and a file system or a terminal may not:
-    // another case of a plugin that eft ships, a tab before the name, a
+    // another case of a plugin that axolet ships, a tab before the name, a
     // line end or bytes that are no text in it, what a terminal obeys.
     // And a submodule, which is no file.
     let paths: [(&str, &[u8], &str); 8] = [
@@ -746,7 +756,7 @@ fn a_candidate_changes_no_path_that_may_be_taken_for_another() {
             b"plugins/Bare/src/lib.rs",
             "plugins/Bare/src/lib.rs",
         ),
-        ("100644", b"\teft.toml", "\\teft.toml"),
+        ("100644", b"\taxolet.toml", "\\taxolet.toml"),
         (
             "100644",
             b"plugins/a\nb/Cargo.toml",
@@ -800,7 +810,7 @@ fn a_crate_of_a_candidate_builds_into_one_file() {
     commit(&dir);
     assert_eq!(w.refused(&id), Rejected::Unbound("mine".into()));
     let bound = BARE.replace("[\"p\"]", "[\"p\", \"mine\"]");
-    fs::write(dir.join("eft.toml"), &bound).unwrap();
+    fs::write(dir.join("axolet.toml"), &bound).unwrap();
     krate(&dir, "mine", "nothing");
     says(&dir, "mine", "policy", "free", "");
     commit(&dir);
@@ -850,7 +860,7 @@ fn a_crate_of_a_candidate_builds_into_one_file() {
     // Taking the crate out again is a change like another.
     fs::remove_dir_all(dir.join("plugins/mine")).unwrap();
     fs::write(
-        dir.join("eft.toml"),
+        dir.join("axolet.toml"),
         BARE.replace("[\"p\"]", "[\"p\", \"q\"]"),
     )
     .unwrap();
@@ -861,12 +871,12 @@ fn a_crate_of_a_candidate_builds_into_one_file() {
 #[test]
 fn the_candidate_that_main_moved_under_often_goes_first() {
     let w = World::bare();
-    // One more policy, in main's eft.toml as it is now.
+    // One more policy, in main's axolet.toml as it is now.
     let binds = |w: &World| {
         let (id, dir) = w.candidate();
-        let now = fs::read_to_string(dir.join("eft.toml")).unwrap();
+        let now = fs::read_to_string(dir.join("axolet.toml")).unwrap();
         let more = now.replace("[\"p\"]", "[\"p\", \"q\"]");
-        fs::write(dir.join("eft.toml"), more).unwrap();
+        fs::write(dir.join("axolet.toml"), more).unwrap();
         commit(&dir);
         (id, dir)
     };
@@ -945,7 +955,7 @@ fn what_passes_lands_on_main_as_it_was_checked() {
     );
     assert_eq!(git(&w.source, &["symbolic-ref", "HEAD"]), "refs/heads/main");
     assert_eq!(git(&w.source, &["status", "--porcelain"]), "");
-    let bound = fs::read_to_string(w.source.join("eft.toml")).unwrap();
+    let bound = fs::read_to_string(w.source.join("axolet.toml")).unwrap();
     assert_eq!(bound, manifest(NOTE));
     assert!(w.versions.candidates(&w.ledger).unwrap().is_empty() && !dir.exists());
     // It is accepted, at that commit, and the ledger keeps it.
@@ -961,10 +971,10 @@ fn what_passes_lands_on_main_as_it_was_checked() {
     // The next one of the day is the second. A change that came after
     // it passed stays, with its candidate.
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), manifest("")).unwrap();
+    fs::write(dir.join("axolet.toml"), manifest("")).unwrap();
     let second = commit(&dir);
     let passed = w.gate(&id).unwrap();
-    fs::write(dir.join("eft.toml"), manifest(NOTE)).unwrap();
+    fs::write(dir.join("axolet.toml"), manifest(NOTE)).unwrap();
     let later = commit(&dir);
     assert_eq!(
         w.versions.promote(passed, None, &w.ledger).unwrap(),
@@ -1071,7 +1081,7 @@ fn what_may_not_land_any_more_is_known_before_it_is_measured() {
         w.versions.drop_candidate(&id, &w.ledger).unwrap();
     }
 
-    // It landed, and the eft that landed it was stopped before the ledger
+    // It landed, and the axolet that landed it was stopped before the ledger
     // had it: it is not superseded.
     let (id, tip) = w.notes();
     let passed = w.gate(&id).unwrap();
@@ -1086,7 +1096,7 @@ fn what_may_not_land_any_more_is_known_before_it_is_measured() {
 fn one_that_is_left_at_the_gate_keeps_its_turn() {
     let w = World::built();
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), manifest(NOTE)).unwrap();
+    fs::write(dir.join("axolet.toml"), manifest(NOTE)).unwrap();
     commit(&dir);
     for calls in 2..1 + SUPERSEDED {
         w.you_commit(calls);
@@ -1105,7 +1115,7 @@ fn one_that_is_left_at_the_gate_keeps_its_turn() {
     assert!(matches!(e, Error::Rejected(_, why) if why == waits));
     assert_eq!(w.found(&other).state, Gating);
     git(&dir, &["rebase", "-q", "-X", "theirs", "main"]);
-    // At the gate, and left there: another eft was at it, or git refused.
+    // At the gate, and left there: another axolet was at it, or git refused.
     // The others wait for it still, and it goes on with no new line.
     w.gate(&id).unwrap();
     let states = w.states(&id);
@@ -1122,7 +1132,7 @@ fn one_that_is_left_at_the_gate_keeps_its_turn() {
 fn a_candidate_that_landed_without_its_line_is_accepted_and_never_cancelled() {
     let run = [Draft, Submitted, Building, Mechanical, Validating, Gating];
     let landed = [&run[..], &[Accepted]].concat();
-    // An eft that is stopped between `main` and the ledger: `main` has
+    // An axolet that is stopped between `main` and the ledger: `main` has
     // the candidate, and the ledger has it at the gate.
     let left = || {
         let w = World::built();
@@ -1149,10 +1159,10 @@ fn a_candidate_that_landed_without_its_line_is_accepted_and_never_cancelled() {
     assert_eq!(w.states(&id), landed);
 
     // With a commit more, that is another run, and the first is no run
-    // that an eft left on the way.
+    // that an axolet left on the way.
     let (w, id, tip) = (w, id, tip);
     let dir = w.found(&id).dir.unwrap();
-    fs::write(dir.join("eft.toml"), manifest("")).unwrap();
+    fs::write(dir.join("axolet.toml"), manifest("")).unwrap();
     let more = commit(&dir);
     w.gate(&id).unwrap();
     assert_eq!(w.states(&id), [&landed[..], &run[..]].concat());
@@ -1222,7 +1232,7 @@ fn what_passes_can_start_a_loop() {
     // Plugins that load, and that no loop starts with: one tool twice.
     let (id, dir) = w.candidate();
     let twice = manifest("").replace("tools = []", "tools = [\"tool-fs\", \"tool-fs\"]");
-    fs::write(dir.join("eft.toml"), twice).unwrap();
+    fs::write(dir.join("axolet.toml"), twice).unwrap();
     commit(&dir);
     let refused = w.refused(&id);
     assert!(
@@ -1248,7 +1258,7 @@ fn a_rollback_runs_an_earlier_commit_and_main_keeps_the_later_ones() {
     assert_eq!(w.versions.rollback(&first).unwrap(), one);
     assert_eq!(w.versions.head().unwrap(), one);
     assert_eq!(w.main(), two);
-    let bound = fs::read_to_string(w.source.join("eft.toml")).unwrap();
+    let bound = fs::read_to_string(w.source.join("axolet.toml")).unwrap();
     assert_eq!(bound, manifest(NOTE));
     assert_eq!(git(&w.source, &["status", "--porcelain"]), "");
     // Any commit that main has, by any name.
@@ -1258,7 +1268,7 @@ fn a_rollback_runs_an_earlier_commit_and_main_keeps_the_later_ones() {
     // What lands while it is rolled back lands on main, and does not run.
     let (id, dir) = w.candidate();
     let unbound = manifest("").replace("model_calls = 1", "model_calls = 2");
-    fs::write(dir.join("eft.toml"), unbound).unwrap();
+    fs::write(dir.join("axolet.toml"), unbound).unwrap();
     let three = commit(&dir);
     w.versions
         .promote(w.gate(&id).unwrap(), None, &w.ledger)
@@ -1274,16 +1284,16 @@ fn a_rollback_runs_an_earlier_commit_and_main_keeps_the_later_ones() {
 
     // No commit that main lacks, and no file of yours is written over.
     let (_, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), manifest("")).unwrap();
+    fs::write(dir.join("axolet.toml"), manifest("")).unwrap();
     let off = commit(&dir);
     let e = w.versions.rollback(&off.0).err().unwrap().to_string();
     assert!(e.contains("is no commit that main has"), "{e}");
     assert!(w.versions.rollback("nothing").is_err());
-    fs::write(w.source.join("eft.toml"), "yours").unwrap();
+    fs::write(w.source.join("axolet.toml"), "yours").unwrap();
     assert!(w.versions.rollback(&first).is_err());
     assert_eq!(w.versions.head().unwrap(), three);
     assert_eq!(
-        fs::read_to_string(w.source.join("eft.toml")).unwrap(),
+        fs::read_to_string(w.source.join("axolet.toml")).unwrap(),
         "yours"
     );
 }
@@ -1305,10 +1315,10 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     let bound = manifest("")
         .replace("\"context-basic\"", "\"mine\"")
         .replace("models =", "policies = [\"my-policy\"]\nmodels =");
-    fs::write(w.source.join("eft.toml"), format!("# yours\n{bound}")).unwrap();
+    fs::write(w.source.join("axolet.toml"), format!("# yours\n{bound}")).unwrap();
     let zero = commit(&w.source);
 
-    // What an eft ships: the pin and `wit/` that the source has, and the
+    // What an axolet ships: the pin and `wit/` that the source has, and the
     // plugin for the messages as a crate, built already.
     let pin = fs::read(w.source.join("rust-toolchain.toml")).unwrap();
     let wit = files(&w.source.join("wit"));
@@ -1318,7 +1328,7 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     let (wit_lent, context_lent) = (lent(&wit), lent(&context));
     let plugins = [("context-basic", &context_lent[..])];
     let first = Upstream {
-        by: "eft 9",
+        by: "axolet 9",
         toolchain: &pin,
         wit: &wit_lent,
         plugins: &plugins,
@@ -1333,7 +1343,7 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     let bump = |up: &Upstream, shipped: &[Shipped]| w.versions.bump(up, &w.host, &w.kept, shipped);
 
     // One commit on main. The plugin for the messages that is none is
-    // bound no more, and eft's own has its slot. The policy still works.
+    // bound no more, and axolet's own has its slot. The policy still works.
     let bumped = bump(&first, &shipped).unwrap().unwrap();
     let [(name, why)] = &bumped.unbound[..] else {
         panic!("{:?}", bumped.unbound);
@@ -1347,11 +1357,11 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     assert_eq!(said(&["rev-parse", &format!("{}^", one.0)]), zero.0);
     let message = said(&["log", "-1", "--format=%B"]);
     assert!(
-        message.starts_with("Take what eft 9 ships\n\nUnbound `mine`: "),
+        message.starts_with("Take what axolet 9 ships\n\nUnbound `mine`: "),
         "{message}"
     );
-    // Your eft.toml is yours but for that: its comment is still there.
-    let text = fs::read_to_string(w.source.join("eft.toml")).unwrap();
+    // Your axolet.toml is yours but for that: its comment is still there.
+    let text = fs::read_to_string(w.source.join("axolet.toml")).unwrap();
     assert!(
         text.starts_with("# yours\n[plugins]\nmessages = \"context-basic\"\n"),
         "{text}"
@@ -1370,7 +1380,7 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     assert!(bump(&first, &shipped).unwrap().is_none());
     assert_eq!(w.main(), one);
 
-    // The next eft has another interface for a policy. Yours no longer
+    // The next axolet has another interface for a policy. Yours no longer
     // builds with it, and is bound no more.
     let mut next = wit.clone();
     for (path, bytes) in &mut next {
@@ -1383,7 +1393,7 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     }
     let next_lent = lent(&next);
     let second = Upstream {
-        by: "eft 10",
+        by: "axolet 10",
         wit: &next_lent,
         ..first
     };
@@ -1402,7 +1412,7 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     let two = bumped.commit;
     assert_eq!(w.main(), two);
     assert_eq!(said(&["rev-parse", &format!("{}^", two.0)]), one.0);
-    let text = fs::read_to_string(w.source.join("eft.toml")).unwrap();
+    let text = fs::read_to_string(w.source.join("axolet.toml")).unwrap();
     assert!(
         text.starts_with("# yours\n") && text.contains("policies = []\n"),
         "{text}"
@@ -1411,19 +1421,19 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     // The commit before is what it was, and still loads with the policy.
     assert_eq!(loaded(&one, &shipped), 1);
 
-    // A plugin of eft's own that does not load is not unbound: that eft
+    // A plugin of axolet's own that does not load is not unbound: that axolet
     // is not taken, and nothing moves.
     krate(&w.cands, "tool-none", "");
     let none = files(&w.cands.join("plugins/tool-none"));
     let none_lent = lent(&none);
     let with = [plugins[0], ("tool-none", &none_lent[..])];
     let broken = Upstream {
-        by: "eft 11",
+        by: "axolet 11",
         plugins: &with,
         ..first
     };
     fs::write(
-        w.source.join("eft.toml"),
+        w.source.join("axolet.toml"),
         text.replace("tools = []", "tools = [\"tool-none\"]"),
     )
     .unwrap();
@@ -1445,7 +1455,7 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     let library = fs::read_to_string(&odd).unwrap().replace(module, "");
     fs::write(&odd, library).unwrap();
     fs::write(
-        w.source.join("eft.toml"),
+        w.source.join("axolet.toml"),
         text.replace("tools = []", "tools = [\"odd\"]"),
     )
     .unwrap();
@@ -1458,14 +1468,14 @@ fn a_bump_is_one_commit_and_a_plugin_that_no_longer_works_is_unbound() {
     );
     assert_eq!(w.main(), bound);
 
-    // The model's adapter is yours to choose. An eft that it does not
+    // The model's adapter is yours to choose. An axolet that it does not
     // work with moves nothing, and says so.
     krate(&w.source, "adapter", "");
     let yours = text
         .replace("models = [\"model-http\"]", "models = [\"adapter\"]")
         .replace("adapter = \"model-http\"", "adapter = \"adapter\"");
     assert_ne!(yours, text);
-    fs::write(w.source.join("eft.toml"), yours).unwrap();
+    fs::write(w.source.join("axolet.toml"), yours).unwrap();
     let three = commit(&w.source);
     let e = bump(&first, &shipped).err().unwrap().to_string();
     assert!(
@@ -1612,7 +1622,7 @@ fn a_crate_is_bound_only_in_a_slot_of_its_kind_and_tier() {
             "kind = \"tool\"\ntier = \"kernel\"",
             "takes a plugin of the tier free, and its plugin.toml says kernel",
         ),
-        // A file that says neither, or what eft does not read.
+        // A file that says neither, or what axolet does not read.
         (&tool, "kind = \"tool\"", "missing field `tier`"),
         (&tool, "tier = \"free\"", "missing field `kind`"),
         (
@@ -1650,7 +1660,7 @@ fn a_crate_is_bound_only_in_a_slot_of_its_kind_and_tier() {
     for (manifest, says, what) in refusals {
         let (id, dir) = w.candidate();
         krate(&dir, "mine", "");
-        fs::write(dir.join("eft.toml"), manifest).unwrap();
+        fs::write(dir.join("axolet.toml"), manifest).unwrap();
         fs::write(dir.join("plugins/mine/plugin.toml"), says).unwrap();
         commit(&dir);
         let why = w.refused(&id);
@@ -1668,16 +1678,16 @@ fn a_crate_is_bound_only_in_a_slot_of_its_kind_and_tier() {
 fn a_crate_with_no_plugin_toml_stays_and_is_not_changed_without_one() {
     let w = World::bare();
     // A source from before there was the file: a tool of yours that main
-    // binds, one that it does not, and the crate `bare` of eft's own.
+    // binds, one that it does not, and the crate `bare` of axolet's own.
     krate(&w.source, "bound", "");
     krate(&w.source, "spare", "");
     let yours = binds("\"p\"", "tools = [\"bound\"]\n");
-    fs::write(w.source.join("eft.toml"), &yours).unwrap();
+    fs::write(w.source.join("axolet.toml"), &yours).unwrap();
     commit(&w.source);
     let gate = |tools: &str, change: &dyn Fn(&Path)| {
         let (id, dir) = w.candidate();
         let manifest = binds("\"p\"", &format!("tools = [{tools}]\n"));
-        fs::write(dir.join("eft.toml"), manifest).unwrap();
+        fs::write(dir.join("axolet.toml"), manifest).unwrap();
         change(&dir);
         git(&dir, &["add", "."]);
         git(&dir, &["commit", "-q", "--allow-empty", "-m", "change"]);
@@ -1705,14 +1715,14 @@ fn a_crate_with_no_plugin_toml_stays_and_is_not_changed_without_one() {
     commit(&w.source);
     let why = gate("\"bound\"", &|dir| {
         let more = yours.replace("[\"p\"]", "[\"p\", \"old\"]");
-        fs::write(dir.join("eft.toml"), more).unwrap();
+        fs::write(dir.join("axolet.toml"), more).unwrap();
     });
     let what = "the policy `old` of the kernel tier";
     assert_eq!(why, Rejected::Frozen(what.into()));
     // It may take one out.
     let why = gate("", &|_| {});
     assert!(loads(&why), "{why}");
-    // A candidate can't write the file of a crate that eft ships.
+    // A candidate can't write the file of a crate that axolet ships.
     let why = gate("\"bound\", \"bare\"", &|_| {});
     assert!(loads(&why), "{why}");
 }
@@ -1726,7 +1736,7 @@ fn a_candidate_changes_nothing_that_is_frozen() {
     krate(&w.source, "strict", "");
     says(&w.source, "strict", "policy", "kernel", "");
     let bound = binds("\"p\"", "tools = [\"mine\"]\n");
-    fs::write(w.source.join("eft.toml"), &bound).unwrap();
+    fs::write(w.source.join("axolet.toml"), &bound).unwrap();
     commit(&w.source);
 
     let param = |text: &str| vec![Param::parse(text).unwrap()];
@@ -1748,9 +1758,9 @@ fn a_candidate_changes_nothing_that_is_frozen() {
     let changes = |dir: &Path| krate(dir, "mine", " ");
     let removes = |dir: &Path| {
         fs::remove_dir_all(dir.join("plugins/mine")).unwrap();
-        fs::write(dir.join("eft.toml"), BARE).unwrap();
+        fs::write(dir.join("axolet.toml"), BARE).unwrap();
     };
-    let unbinds = |dir: &Path| fs::write(dir.join("eft.toml"), BARE).unwrap();
+    let unbinds = |dir: &Path| fs::write(dir.join("axolet.toml"), BARE).unwrap();
     let (mine, tools, policies) = (param("tool.mine"), param("tool.*"), param("policy.*"));
     let ways: [&dyn Fn(&Path); 3] = [&changes, &removes, &unbinds];
     for change in ways {
@@ -1776,7 +1786,7 @@ fn a_candidate_changes_nothing_that_is_frozen() {
     let trains = lists(Some(&policies), &[]);
     let kernel = Rejected::Frozen("the policy `strict` of the kernel tier".into());
     let strict = binds("\"p\", \"strict\"", "tools = [\"mine\"]\n");
-    let binds_it = |dir: &Path| fs::write(dir.join("eft.toml"), &strict).unwrap();
+    let binds_it = |dir: &Path| fs::write(dir.join("axolet.toml"), &strict).unwrap();
     assert_eq!(gate(trains, &binds_it), kernel);
     let frees = |dir: &Path| {
         binds_it(dir);
@@ -1786,7 +1796,7 @@ fn a_candidate_changes_nothing_that_is_frozen() {
     let new = |dir: &Path| {
         krate(dir, "new", "");
         says(dir, "new", "policy", "kernel", "");
-        fs::write(dir.join("eft.toml"), strict.replace("strict", "new")).unwrap();
+        fs::write(dir.join("axolet.toml"), strict.replace("strict", "new")).unwrap();
     };
     let what = "the policy `new` of the kernel tier";
     assert_eq!(gate(trains, &new), Rejected::Frozen(what.into()));
@@ -1842,9 +1852,10 @@ fn the_frozen_plugins_of_a_slot_stay_in_their_order() {
         says(&w.source, name, kind, tier, "");
     }
     let tools = |list: &str| binds("\"k1\", \"k2\"", &format!("tools = [{list}]\n"));
-    fs::write(w.source.join("eft.toml"), tools("\"a\", \"b\"")).unwrap();
+    fs::write(w.source.join("axolet.toml"), tools("\"a\", \"b\"")).unwrap();
     commit(&w.source);
-    let writes = |text: String| move |dir: &Path| fs::write(dir.join("eft.toml"), &text).unwrap();
+    let writes =
+        |text: String| move |dir: &Path| fs::write(dir.join("axolet.toml"), &text).unwrap();
 
     let held = [param("tool.a"), param("tool.b")];
     let lists = frozen_by(&held);
@@ -1899,13 +1910,13 @@ fn a_crate_whose_kind_main_does_not_say_is_frozen_if_it_may_be() {
             krate(dir, name, " ");
             says(dir, name, "policy", "free", "");
             let bound = binds(&format!("\"p\", \"{name}\""), "");
-            fs::write(dir.join("eft.toml"), bound).unwrap();
+            fs::write(dir.join("axolet.toml"), bound).unwrap();
         }
     };
     let as_tool = |dir: &Path| {
         says(dir, "strict", "tool", "free", "");
         let bound = binds("\"p\"", "tools = [\"strict\"]\n");
-        fs::write(dir.join("eft.toml"), bound).unwrap();
+        fs::write(dir.join("axolet.toml"), bound).unwrap();
     };
     let removes = |dir: &Path| fs::remove_dir_all(dir.join("plugins/strict")).unwrap();
 
@@ -1934,7 +1945,7 @@ fn a_plugin_toml_of_main_that_is_not_right_is_mains_to_fix() {
     let w = World::bare();
     krate(&w.source, "typo", "");
     let bound = binds("\"p\"", "tools = [\"typo\"]\n");
-    fs::write(w.source.join("eft.toml"), &bound).unwrap();
+    fs::write(w.source.join("axolet.toml"), &bound).unwrap();
     let file = "plugins/typo/plugin.toml";
     let good = "kind = \"tool\"\ntier = \"free\"\n";
     for (text, what) in [
@@ -1980,7 +1991,7 @@ fn a_plugin_toml_of_main_that_is_not_right_is_mains_to_fix() {
     )
     .unwrap();
     commit(&w.source);
-    let unbinds = |dir: &Path| fs::write(dir.join("eft.toml"), BARE).unwrap();
+    let unbinds = |dir: &Path| fs::write(dir.join("axolet.toml"), BARE).unwrap();
     for kind in ["tool", "projection"] {
         let held = [param(&format!("{kind}.typo"))];
         let what = format!("the {kind} `typo`, frozen by train.toml");
@@ -2008,7 +2019,7 @@ fn a_plugin_toml_is_a_file_and_what_it_says_is_shown_in_one_line() {
     let binds_it = |dir: &Path| {
         krate(dir, "mine", "");
         let bound = binds("\"p\"", "tools = [\"mine\"]\n");
-        fs::write(dir.join("eft.toml"), bound).unwrap();
+        fs::write(dir.join("axolet.toml"), bound).unwrap();
     };
     let why = w.tries(Lists::default(), |dir| {
         binds_it(dir);
@@ -2038,7 +2049,7 @@ fn the_gate_checks_against_the_commit_that_the_recipe_was_read_at() {
     let w = World::bare();
     let main = w.main();
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), binds("\"p\", \"q\"", "")).unwrap();
+    fs::write(dir.join("axolet.toml"), binds("\"p\", \"q\"", "")).unwrap();
     commit(&dir);
     w.you_commit(2);
     let gate = |main: &Commit| {
@@ -2180,10 +2191,10 @@ impl World {
     /// came as far as your review.
     fn asks(&self) -> (CandId, PathBuf, Commit) {
         let (id, dir) = self.candidate();
-        let now = fs::read_to_string(dir.join("eft.toml")).unwrap();
+        let now = fs::read_to_string(dir.join("axolet.toml")).unwrap();
         let two = now.replace("[\"model-http\"]", "[\"model-http\", \"other\"]");
         assert_ne!(two, now);
-        fs::write(dir.join("eft.toml"), two).unwrap();
+        fs::write(dir.join("axolet.toml"), two).unwrap();
         let tip = commit(&dir);
         self.to_review(&id);
         (id, dir, tip)
@@ -2270,7 +2281,7 @@ fn a_change_to_a_gated_plugin_lands_only_with_your_yes() {
 
     // A no rejects it, with nothing said of why (V6).
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), manifest("")).unwrap();
+    fs::write(dir.join("axolet.toml"), manifest("")).unwrap();
     commit(&dir);
     // Also one that was at the gate already, and goes on from there.
     w.gate(&id).unwrap();
@@ -2291,7 +2302,7 @@ fn a_change_to_a_tool_lands_only_with_your_yes() {
     // It binds the tool, and the next one takes it out.
     for (text, tools) in [(with, 1), (manifest(NOTE), 0)] {
         let (id, dir) = w.candidate();
-        fs::write(dir.join("eft.toml"), text).unwrap();
+        fs::write(dir.join("axolet.toml"), text).unwrap();
         let tip = commit(&dir);
         w.to_review(&id);
         assert_eq!(w.states(&id), TO_REVIEW);
@@ -2364,7 +2375,7 @@ fn a_review_that_nobody_answers_ends_as_rejected() {
     let main = w.main();
     let gating = |note: &str| {
         let (id, dir) = w.candidate();
-        fs::write(dir.join("eft.toml"), manifest(note)).unwrap();
+        fs::write(dir.join("axolet.toml"), manifest(note)).unwrap();
         git(
             &dir,
             &["commit", "-q", "--allow-empty", "-a", "-m", "change"],
@@ -2372,7 +2383,7 @@ fn a_review_that_nobody_answers_ends_as_rejected() {
         w.gate(&id).unwrap();
         (id.clone(), w.found(&id).commit)
     };
-    // Nobody looked at it in time. It ends once, when eft next looks.
+    // Nobody looked at it in time. It ends once, when axolet next looks.
     let (id, tip) = gating("");
     w.asks_until(&id, &tip, in_ms(0));
     let ended = [&TO_REVIEW[..], &[Rejected]].concat();
@@ -2407,7 +2418,7 @@ fn a_yes_that_landed_without_its_line_is_accepted() {
 
     // Also if the time for the review is over by then: it is on main.
     let (id, dir) = w.candidate();
-    fs::write(dir.join("eft.toml"), manifest("")).unwrap();
+    fs::write(dir.join("axolet.toml"), manifest("")).unwrap();
     let tip = commit(&dir);
     w.gate(&id).unwrap();
     w.asks_until(&id, &tip, in_ms(0));
@@ -2422,9 +2433,9 @@ fn a_review_that_ended_holds_no_other_candidate_up() {
     let w = World::two_models();
     // Main moved under it three times, so the others wait for it (W5).
     let (first, dir) = w.candidate();
-    let now = fs::read_to_string(dir.join("eft.toml")).unwrap();
+    let now = fs::read_to_string(dir.join("axolet.toml")).unwrap();
     let two = now.replace("[\"model-http\"]", "[\"model-http\", \"other\"]");
-    fs::write(dir.join("eft.toml"), two).unwrap();
+    fs::write(dir.join("axolet.toml"), two).unwrap();
     commit(&dir);
     for n in 0..3 {
         w.you_commit(n);
@@ -2491,4 +2502,123 @@ fn a_learned_crate_that_main_does_not_bind_is_bound() {
     };
     assert_eq!(learn("loose"), ["p", "loose"]);
     assert_eq!(learn("p"), ["p"]);
+}
+
+/// A source from when axolet was called eft has an `eft.toml`. It works as it
+/// is, and a bump renames the file, which changes nothing that it says.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_source_with_an_eft_toml_works_and_a_bump_renames_it() {
+    let w = World::built();
+    let (old, new) = (w.source.join("eft.toml"), w.source.join("axolet.toml"));
+    git(&w.source, &["mv", "axolet.toml", "eft.toml"]);
+    commit(&w.source);
+    let calls = |commit: &Commit| {
+        let budget = &w.versions.settings(commit).unwrap()["budget"];
+        budget["model_calls"].as_integer().unwrap()
+    };
+    let loads = |commit: &Commit| {
+        let plugins = w.versions.plugins(commit, &w.host, &w.kept, &[]);
+        plugins.unwrap();
+    };
+
+    // A change to a setting is made in that file.
+    let set = |n| {
+        let to = versions::Setting::Number(n);
+        let set = w.versions.set(&["budget", "model_calls"], &to, "set");
+        set.unwrap().unwrap()
+    };
+    let zero = set(7);
+    assert!(old.exists() && !new.exists());
+    assert_eq!(calls(&zero), 7);
+    loads(&zero);
+    // So is one of a candidate, and what is learned is bound there.
+    let (id, dir) = w.candidate();
+    let text = fs::read_to_string(dir.join("eft.toml")).unwrap();
+    fs::write(
+        dir.join("eft.toml"),
+        text.replace("tools = []", &format!("tools = []{NOTE}")),
+    )
+    .unwrap();
+    let late = commit(&dir);
+    w.gate(&id).unwrap();
+    let cand = w.versions.new_candidate(None, &w.ledger).unwrap();
+    let wrote = [("x".to_string(), "z".to_string())].into();
+    let plugin = (PluginKind::Tool, "learned");
+    let learned = w
+        .versions
+        .learn(&cand.id, &zero, plugin, &wrote, "Learn it");
+    let learned = learned.unwrap();
+    let plugins = w.versions.manifest(&learned).unwrap().plugins;
+    assert_eq!(plugins.tools, ["learned"]);
+    let paths = |commit: &Commit| -> Vec<String> {
+        let changed = w.versions.changed_by(commit).unwrap();
+        changed.into_iter().map(|f| f.path).collect()
+    };
+    assert_eq!(paths(&learned), ["eft.toml", "plugins/learned/x"]);
+    // No candidate renames it, nor puts another in front of it.
+    for renames in [true, false] {
+        let (id, dir) = w.candidate();
+        fs::copy(dir.join("eft.toml"), dir.join("axolet.toml")).unwrap();
+        if renames {
+            fs::remove_file(dir.join("eft.toml")).unwrap();
+        }
+        commit(&dir);
+        let what = Rejected::Frozen("the name of eft.toml".into());
+        assert_eq!(w.refused(&id), what);
+        w.versions.drop_candidate(&id, &w.ledger).unwrap();
+    }
+
+    // The rest is as this axolet ships it, so the name is all that changes.
+    let pin = fs::read(w.source.join("rust-toolchain.toml")).unwrap();
+    let wit = files(&w.source.join("wit"));
+    let wit = lent(&wit);
+    let up = Upstream {
+        by: "axolet 9",
+        toolchain: &pin,
+        wit: &wit,
+        plugins: &[],
+        messages: "context-basic",
+    };
+    let bump = || w.versions.bump(&up, &w.host, &w.kept, &[]);
+    // What you did not commit stays, and nothing moves.
+    let text = fs::read_to_string(&old).unwrap();
+    fs::write(&old, format!("{text}# mine\n")).unwrap();
+    assert!(bump().is_err());
+    assert_eq!(w.main(), zero);
+    fs::write(&old, &text).unwrap();
+    let bumped = bump().unwrap().unwrap();
+    assert!(bumped.unbound.is_empty(), "{:?}", bumped.unbound);
+    let one = bumped.commit;
+    assert!(!old.exists());
+    assert_eq!(fs::read_to_string(&new).unwrap(), text);
+    assert_eq!(git(&w.source, &["status", "--porcelain"]), "");
+    assert_eq!(paths(&one), ["axolet.toml", "eft.toml"]);
+    let settings = |commit| w.versions.settings(commit).unwrap();
+    assert_eq!(settings(&zero), settings(&one));
+    loads(&one);
+    assert!(bump().unwrap().is_none());
+
+    // The candidate from before is rebased, and its change moves along.
+    assert_eq!(w.refused(&id), Rejected::Superseded);
+    git(&dir, &["rebase", "-q", "main"]);
+    assert_ne!(Commit(git(&dir, &["rev-parse", "HEAD"])), late);
+    let text = fs::read_to_string(dir.join("axolet.toml")).unwrap();
+    assert!(text.contains(NOTE) && !dir.join("eft.toml").exists());
+    w.gate(&id).unwrap();
+    // The old name means nothing in a candidate now.
+    let (id, dir) = w.candidate();
+    fs::write(dir.join("eft.toml"), "").unwrap();
+    commit(&dir);
+    assert_eq!(w.refused(&id), Rejected::Path("eft.toml".into()));
+
+    // The version before runs again, and the latest after it.
+    w.versions.rollback(&zero.0).unwrap();
+    assert!(old.exists() && !new.exists());
+    loads(&w.versions.head().unwrap());
+    w.versions.rollback("main").unwrap();
+    assert!(!old.exists() && new.exists());
+    let two = set(8);
+    assert_eq!(calls(&two), 8);
+    assert!(!old.exists());
 }

@@ -1,7 +1,7 @@
-//! Embeds the default plugins: the crate of each, as `eft init` writes it
+//! Embeds the default plugins: the crate of each, as `axolet init` writes it
 //! into the agent's source, and the component that `plugins/build.sh` built
-//! of it in `plugins/target/components/`. Without the components eft still
-//! builds, and `eft init` says how to get them.
+//! of it in `plugins/target/components/`. Without the components axolet still
+//! builds, and `axolet init` says how to get them.
 
 use std::env;
 use std::fs;
@@ -49,7 +49,7 @@ fn main() {
     // What a component was built from: its crate, and what every crate is
     // built with. `plugins/build.sh` leaves `began` when it starts, so a
     // source that changed since, or a build that did not finish, is seen:
-    // eft would ship a crate with what the crate does not build into.
+    // axolet would ship a crate with what the crate does not build into.
     let with = [repo.join("wit"), repo.join("rust-toolchain.toml")];
     let began = changed(&built.join("began"));
     let mut entries = String::new();
@@ -60,7 +60,7 @@ fn main() {
             .map(|file| krate.join(file))
             .into();
         // A plugin that trains the agent has none: it is in no slot of
-        // `eft.toml`, and no candidate changes it.
+        // `axolet.toml`, and no candidate changes it.
         files.extend(Some(krate.join("plugin.toml")).filter(|file| file.exists()));
         below(&krate.join("src"), &mut files);
         files.sort();

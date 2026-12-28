@@ -13,7 +13,7 @@ let secrets = Arc::new(FileSecrets::open(&secrets)?);
 let agent = Harness::load(&source, None, secrets)?;
 ```
 
-- **The source:** the agent's git repository, `~/.eft/source` by default.
+- **The source:** the agent's git repository, `~/.axolet/source` by default.
 - **The version:** a commit of it, or `None` for the one that runs now.
 - **The secrets:** where the model's key is. See [below](#your-own-secrets).
 
@@ -27,8 +27,8 @@ Two versions side by side are two `Harness` values.
 | `resume(id)` | gives a handle on one that exists |
 | `replay(id)` | how the policies of this version would decide its calls; nothing runs |
 | `version()` | the commit that was loaded |
-| `model()` | the model, as `eft.toml` sets it |
-| `allow()` | the [permissions](conversation.md#answer-its-questions) that `eft.toml` sets for a new conversation; it is for you to pass them on |
+| `model()` | the model, as `axolet.toml` sets it |
+| `allow()` | the [permissions](conversation.md#answer-its-questions) that `axolet.toml` sets for a new conversation; it is for you to pass them on |
 | `store()` | the folder with the logs |
 
 ## Start in a folder
@@ -49,12 +49,12 @@ spec.budget = Some(Budget {
 let chat = agent.start(spec)?;
 ```
 
-Without a `budget`, it is that of `eft.toml`. `Budget` is in the crate `kernel`,
-at `../eft/crates/kernel`.
+Without a `budget`, it is that of `axolet.toml`. `Budget` is in the crate `kernel`,
+at `../axolet/crates/kernel`.
 
 ## Your own secrets
 
-`FileSecrets` reads `~/.eft/secrets.toml`. To take the keys from somewhere else,
+`FileSecrets` reads `~/.axolet/secrets.toml`. To take the keys from somewhere else,
 write the trait `Secrets` of the crate `gateway`:
 
 ```rust
@@ -74,7 +74,7 @@ impl Secrets for FromEnv {
 }
 ```
 
-`name` is what `eft.toml` calls the secret, such as `openai`. `any_in` says
+`name` is what `axolet.toml` calls the secret, such as `openai`. `any_in` says
 whether a text has one of your keys in it: [training](../learning.md) never gets
 such a text.
 
@@ -84,7 +84,7 @@ What fails gives a `harness::Error`. These are the ones to expect:
 
 | Error | Why |
 |---|---|
-| `Source`, `Manifest` | the source or its `eft.toml` can't be read |
+| `Source`, `Manifest` | the source or its `axolet.toml` can't be read |
 | `Build`, `Plugin` | a plugin was not built, or does not load |
 | `Workspace` | the folder is not one |
 | `NotFound` | no conversation has this id |

@@ -1,11 +1,11 @@
 # How it works
 
 A harness is everything around the model: what the model sees, what it may do,
-and when it stops. eft splits that in two:
+and when it stops. axolet splits that in two:
 
 - **Plugins** do the work. They build the context, talk to the model, run the
   tools and vote on each call. You can change them, and so can the agent.
-- **The core** makes the decisions. It is the `eft` program itself, and no
+- **The core** makes the decisions. It is the `axolet` program itself, and no
   plugin can change it or go around it.
 
 <div class="screen"><pre><code>           plugin         plugin         plugin        plugins         plugin
@@ -25,7 +25,7 @@ tool says what a call would read and write. That is only a claim, never a
 permission. The core decides whether the call runs. Then the gateway, the only
 way to files, commands and the network, checks each file the tool touches
 against the claim. A tool that lied is stopped there. A
-command is the exception: once it runs, eft
+command is the exception: once it runs, axolet
 [can't hold it to its claim](permissions.md#what-is-not-protected) yet.
 
 **Every check is in the core.** So there is one place to look, nothing can go
@@ -44,7 +44,7 @@ around it, and the agent can't edit it.
 
 ## Not there yet
 
-eft is young. These parts are designed and not built:
+axolet is young. These parts are designed and not built:
 
 - a sandbox for the commands the agent runs,
 - several calls at the same time: today they run one after the other,

@@ -77,7 +77,7 @@ fn box_with_the_menu_open_and_little_room() {
         ("/model", "Say which model answers"),
         ("/new", "Start another conversation"),
         ("/quit", "Leave"),
-        ("/status", "Say what eft is doing"),
+        ("/status", "Say what axolet is doing"),
     ];
     let mut i = Input::default();
     i.set_commands(&COMMANDS);

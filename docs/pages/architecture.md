@@ -2,7 +2,7 @@
 
 An agent that improves itself needs three things: something that runs it,
 something that knows which version runs, and something that proposes a better
-one. In eft these are three separate parts, on one core:
+one. In axolet these are three separate parts, on one core:
 
 <div class="screen"><pre><code>         <i class="line">┌───────────────────── </i>your conversations <i class="line">──────────────────────┐</i>
          <i class="line">│                                                               ▼</i>
@@ -14,7 +14,7 @@ one. In eft these are three separate parts, on one core:
 <i class="line">└─────────────────┘             └─────────────────┘             └─────────────────┘</i>
                                          <i class="line">▲</i>
                                     your edits
-                                 and each new eft
+                                and each new axolet
 
 <i class="line">┌─────────────────────────────────────────────────────────────────────────────────┐</i>
 <i class="line">│ </i><i class="ask">the core   </i>the decision on each call · the gateway · the log · the gate         <i class="line">│</i>
@@ -57,21 +57,21 @@ yet.
 
 ## Versions
 
-Three write to the agent: you, each new eft, and learning.
+Three write to the agent: you, each new axolet, and learning.
 
 <div class="screen"><pre><code>                               <i class="line">a change, on a branch of its own</i>
                                 <i class="ask">╭────●────●─── the gate ───╮</i>
 <i class="core">main    ●───────────●───────────●──────────────────────────●───────────●────▶</i>
-    eft init    your edit   a new eft                   learned    your edit</code></pre></div>
+  axolet init   your edit  a new axolet                  learned    your edit</code></pre></div>
 
-- **Each has its own files.** Learning can't touch the plugins that eft ships
-  or your settings, and a new eft doesn't touch your own plugins.
+- **Each has its own files.** Learning can't touch the plugins that axolet ships
+  or your settings, and a new axolet doesn't touch your own plugins.
 - **`main` only grows.** No commit is ever changed, so going back is exact, and
   each turn in the log names the commit it ran.
 - **What lands is what was tested.** If `main` moved while a change was at the
   gate, the change is tested again.
-- **A new eft always gets in.** If one of your plugins no longer works with it,
-  that plugin is turned off, and eft tells you.
+- **A new axolet always gets in.** If one of your plugins no longer works with it,
+  that plugin is turned off, and axolet tells you.
 
 [More about versions](harness/versions.md)
 
@@ -110,10 +110,10 @@ Today it learns one thing: [to refuse what you keep denying](harness/learning.md
 
 | Where | What it is |
 |---|---|
-| `eft` | the program: the core and the screen, one binary written in Rust |
-| `~/.eft/source` | your agent: a git repository with its settings and its plugins |
-| `~/.eft/store` | your history: the log of each conversation, with its texts and files |
-| `~/.eft/secrets.toml` | your keys |
+| `axolet` | the program: the core and the screen, one binary written in Rust |
+| `~/.axolet/source` | your agent: a git repository with its settings and its plugins |
+| `~/.axolet/store` | your history: the log of each conversation, with its texts and files |
+| `~/.axolet/secrets.toml` | your keys |
 
 You can update the program and keep your agent, or go back to an old agent and
 keep your history.
@@ -128,4 +128,4 @@ The program is made of small crates, in `crates/`:
 | **The harness** | `agent-loop` runs a turn · `host` runs the plugins, in WebAssembly |
 | **Versions** | `versions` has the commits and the gate |
 | **Learning** | `train` splits the conversations and scores |
-| **To use it** | `harness` is all of this as [one crate for your program](harness/api/index.md) · `tui` draws · `eft` has the commands, the chat and the screen |
+| **To use it** | `harness` is all of this as [one crate for your program](harness/api/index.md) · `tui` draws · `axolet` has the commands, the chat and the screen |

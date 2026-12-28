@@ -14,7 +14,7 @@ pub fn tiers(kind: PluginKind) -> &'static [Tier] {
     }
 }
 
-/// Whether `eft.toml` can name a plugin so. With a line's end in it, what
+/// Whether `axolet.toml` can name a plugin so. With a line's end in it, what
 /// git is asked would be two things.
 pub fn is_name(name: &str) -> bool {
     let odd = |c: char| c == '/' || c == '\\' || c.is_control();

@@ -15,7 +15,7 @@ use types::{Body, CallState};
 fn main() -> Result<(), Box<dyn Error>> {
     let message = env::args().nth(1).ok_or("say what to send")?;
 
-    // The version that runs now, of the agent in ~/.eft/source.
+    // The version that runs now, of the agent in ~/.axolet/source.
     let source = harness::default_source().ok_or("HOME is not set")?;
     let secrets = harness::default_secrets().ok_or("HOME is not set")?;
     let secrets = Arc::new(FileSecrets::open(&secrets)?);

@@ -1,14 +1,14 @@
 [project]
 docs_dir = "docs/pages"
-site_name = "eft"
+site_name = "axolet"
 site_description = "A personal, self-improving, plugin-based agent harness."
-site_url = "https://vascosch92.github.io/eft/"
-repo_url = "https://github.com/VascoSch92/eft"
-repo_name = "eft"
+site_url = "https://vascosch92.github.io/axolet/"
+repo_url = "https://github.com/VascoSch92/axolet"
+repo_name = "axolet"
 extra_css = ["assets/style.css"]
 nav = [
   { "About" = [
-    { "What eft is" = "index.md" },
+    { "What axolet is" = "index.md" },
     { "Get started" = "start.md" },
     { "Architecture" = "architecture.md" },
   ] },

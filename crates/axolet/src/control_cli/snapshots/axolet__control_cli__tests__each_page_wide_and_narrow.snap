@@ -1,0 +1,210 @@
+---
+source: crates/axolet/src/control_cli/tests.rs
+expression: "all.join(\"\\n\")"
+---
+ axolet › Archive                                                                                             ┊
+╭ 4 conversations ─────────────────╮╭ Sort the photos ───────────────────────────────────────────────────────╮┊
+│▌ Sort the photos                 ││ Workspace  /w/app                                                      │┊
+│▌ 2026-12-04 10:15 · 9 calls · /… ││                                                                        │┊
+│                                  ││                                                                        │┊
+│  Write a parser for dates, with… ││                                                                        │┊
+│  2026-12-03 10:15 · 9 calls · /… ││                                                                        │┊
+│                                  ││                                                                        │┊
+│  (nothing sent)                  ││                                                                        │┊
+│  2026-12-02 10:15 · 9 calls · /… ││                                                                        │┊
+│                                  ││                                                                        │┊
+│  Fix the \x1b[2J build           ││                                                                        │┊
+│  2026-12-01 10:15 · 9 calls · /… ││                                                                        │┊
+│                                  ││                                                                        │┊
+╰──────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────╯┊
+            ↑↓ choose   enter continue   → read   p pin   R rename   D delete   esc home   q leave            ┊
+
+ axolet › Archive                           ┊
+╭ 4 conversations ─────────────────────────╮┊
+│▌ Sort the photos                         ┃┊
+│▌ 2026-12-04 10:15 · 9 calls · /w/app     ┃┊
+│                                          ┃┊
+│  Write a parser for dates, with tests f… ┃┊
+│  2026-12-03 10:15 · 9 calls · /w/app     ┃┊
+│                                          ┃┊
+│  (nothing sent)                          │┊
+│  2026-12-02 10:15 · 9 calls · /w/app     │┊
+╰──────────────────────────────────────────╯┊
+↑↓ choose   enter continue   → read   p pin ┊
+
+ axolet › Data                                                                                                ┊
+╭ Trajectories 3 ─────────────────╮   ╭ Envs 1 ────────────────────────╮   ╭ RL envs 0 ──────────────────────╮┊
+│ What the agent did, step by     │   │ The files a conversation       │   │ An env with a task and a check. │┊
+│ step.                           │   │ started from.                  │   │                                 │┊
+│                                 │   │                                │   │ None yet: axolet can't add a    │┊
+│▌ Sort the photos                │   │  Write a parser for dates, wi… │   │ check.                          │┊
+│▌ 9 calls · 4 answers            │   │  /w/app                        │   │                                 │┊
+│                                 │   │                                │   │                                 │┊
+│  Write a parser for dates, wit… │ → │                                │ → │                                 │┊
+│  9 calls · 4 answers            │   │                                │   │                                 │┊
+│                                 │   │                                │   │                                 │┊
+│  Fix the \x1b[2J build          │   │                                │   │                                 │┊
+│  9 calls · 4 answers            │   │                                │   │                                 │┊
+│                                 │   │                                │   │                                 │┊
+╰─────────────────────────────────╯   ╰────────────────────────────────╯   ╰─────────────────────────────────╯┊
+                    ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊
+
+ axolet › Data                              ┊
+╭ Trajectories 3 ──────────────────────────╮┊
+│ What the agent did, step by step.        ┃┊
+│                                          ┃┊
+│▌ Sort the photos                         ┃┊
+│▌ 9 calls · 4 answers                     ┃┊
+│                                          ┃┊
+│  Write a parser for dates, with tests f… │┊
+│  9 calls · 4 answers                     │┊
+│                                          │┊
+╰──────────────────────────────────────────╯┊
+←→ column   ↑↓ choose   enter open   esc hom┊
+
+            axolet › Versions                                                                                 ┊
+                                                                                                              ┊
+           ╭ 2 versions on main, 1 fork ──────────────╮╭ Not committed in cand/3f9a1c2e ──────────╮           ┊
+           │   ◎ Not committed in cand/3f9a1c2e       ││ on cccccccc · in /c/3f9a1c2e             │           ┊
+           │   │                                      ││                                          │           ┊
+           │   ● Try another policy  rejected cand/3… ││ axolet.toml                              │           ┊
+           │   │                                      ││ new \x1b[2J.md                           │           ┊
+           │ ● │ Add policy-no-rm  main               ││                                          │           ┊
+           │ │ │                                      ││ To make a version of them                │           ┊
+           │ ●─╯ axolet init  live                    ││ cd /c/3f9a1c2e && git add -A && git      │           ┊
+           │                                          ││ commit                                   │           ┊
+           │                                          ││                                          │           ┊
+           │                                          ││                                          │           ┊
+           │                                          ││                                          │           ┊
+           ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯           ┊
+                         ↑↓ choose   enter scroll   esc home   r read again   q leave                         ┊
+
+ axolet › Versions                          ┊
+                                            ┊
+╭ 2 versions on main, 1 fork ──────────────╮┊
+│   ◎ Not committed in cand/3f9a1c2e       ┃┊
+│   │                                      ┃┊
+│   ● Try another policy  rejected cand/3… │┊
+╰──────────────────────────────────────────╯┊
+╭ Not committed in cand/3f9a1c2e ──────────╮┊
+│ on cccccccc · in /c/3f9a1c2e             ┃┊
+│                                          │┊
+╰──────────────────────────────────────────╯┊
+↑↓ choose   enter scroll   esc home   r read┊
+
+            axolet › Plugins                                                                                  ┊
+                                                                                                              ┊
+           ╭ Chat ────────────────────────────────────────────────────────────────────────────────╮           ┊
+           │  context            →  model             →  policies           →  tools              │           ┊
+           │▌ model-http            model-http           policy-base           tool-typo          │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+           ╭ Training ────────────────────────────────────────────────────────────────────────────╮           ┊
+           │  attributor         →  search            →  checks                off                │           ┊
+           │  none                  none                 none                  tool-old           │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+           ╭ model-http ──────────────────────────────────────────────────────────────────────────╮           ┊
+           │ What the model gets to read.                                                         │           ┊
+           │                                                                                      │           ┊
+           │ /no/source/plugins/model-http                                                        │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+                               ←→↑↓ choose   esc home   r read again   q leave                                ┊
+
+ axolet › Plugins                           ┊
+                                            ┊
+╭ Chat ────────────────────────────────────╮┊
+│  context →  model  →  policies→  tools   │┊
+│▌ model-h…   model-…   policy-…   tool-t… │┊
+╰──────────────────────────────────────────╯┊
+╭ Training ────────────────────────────────╮┊
+│  attribut→  search →  checks     off     │┊
+│  none       none      none       tool-o… │┊
+╰──────────────────────────────────────────╯┊
+╭ model-http ──────────────────────────────╮┊
+←→↑↓ choose   esc home   r read again   q le┊
+
+ axolet › Data                                                                                      ┊
+╭ Trajectories 3 ─────────────╮   ╭ Envs 1 ──────────────────────╮   ╭ RL envs 0 ──────────────────╮┊
+│ What the agent did, step by ┃   │ The files a conversation     │   │ An env with a task and a    │┊
+│ step.                       ┃   │ started from.                │   │ check.                      │┊
+│                             │ → │                              │ → │                             │┊
+│▌ Sort the photos            │   │  Write a parser for dates, … │   │ None yet: axolet can't add a│┊
+│▌ 9 calls · 4 answers        │   │  /w/app                      │   │ check.                      │┊
+╰─────────────────────────────╯   ╰──────────────────────────────╯   ╰─────────────────────────────╯┊
+               ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave               ┊
+0 #d65480+1|a
+0 #db698e+1|x
+0 #e07e9d+1|o
+0 #e790ab+1|l
+0 #f0a1ba+1|e
+0 #fab2c8+1|t
+0 dim| › 
+0 1|Data
+1 you|╭
+1 you+1| Trajectories 3 
+1 you|─────────────╮
+1 border|╭
+1 dim| Envs 1 
+1 border|──────────────────────╮
+1 border|╭
+1 dim| RL envs 0 
+1 border|──────────────────╮
+2 you|│
+2 dim|What the agent did, step by
+2 dim|┃
+2 border|│
+2 dim|The files a conversation
+2 border|│
+2 border|│
+2 dim|An env with a task and a
+2 border|│
+3 you|│
+3 dim|step.
+3 dim|┃
+3 border|│
+3 dim|started from.
+3 border|│
+3 border|│
+3 dim|check.
+3 border|│
+4 you|│
+4 you|│
+4 dim|→
+4 border|│
+4 border|│
+4 dim|→
+4 border|│
+4 border|│
+5 you|│
+5 you+1|▌
+5 1| Sort the photos            
+5 you|│
+5 border|│
+5 dim|…
+5 border|│
+5 border|│
+5 dim|None yet: axolet can't add a
+5 border|│
+6 you|│▌
+6 dim|9 calls · 4 answers
+6 you|│
+6 border|│
+6 dim|/w/app
+6 border|│
+6 border|│
+6 dim|check.
+6 border|│
+7 you|╰─────────────────────────────╯
+7 border|╰──────────────────────────────╯
+7 border|╰─────────────────────────────╯
+8 1|←→
+8 dim| column
+8 1|↑↓
+8 dim| choose
+8 1|enter
+8 dim| open
+8 1|esc
+8 dim| home
+8 1|r
+8 dim| read again
+8 1|q
+8 dim| leave

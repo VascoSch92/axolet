@@ -1,86 +1,86 @@
 /* The colours of the TUI, crates/tui/src/draw.rs, and the two pinks of its
    axolotl. The docs are always dark, as it is. */
 :root {
-  --eft-gill: #d65480;
-  --eft-lid: #e288a4;
-  --eft-skin: #fab2c8;
+  --axolet-gill: #d65480;
+  --axolet-lid: #e288a4;
+  --axolet-skin: #fab2c8;
 }
 
 [data-md-color-scheme="slate"] {
-  --eft-you: #c678dd;
-  --eft-answer: #61afef;
-  --eft-code: #56b6c2;
-  --eft-math: #98c379;
-  --eft-ask: #e5c07b;
-  --eft-error: #e87070;
-  --eft-dim: #8a8a8a;
-  --eft-border: #3e3e3e;
-  --eft-text: #dcdcdc;
-  --eft-page: #181818;
-  --eft-box: #1f1f1f;
-  --eft-bar: #242424;
+  --axolet-you: #c678dd;
+  --axolet-answer: #61afef;
+  --axolet-code: #56b6c2;
+  --axolet-math: #98c379;
+  --axolet-ask: #e5c07b;
+  --axolet-error: #e87070;
+  --axolet-dim: #8a8a8a;
+  --axolet-border: #3e3e3e;
+  --axolet-text: #dcdcdc;
+  --axolet-page: #181818;
+  --axolet-box: #1f1f1f;
+  --axolet-bar: #242424;
 
-  --md-default-bg-color: var(--eft-page);
-  --md-default-fg-color: var(--eft-text);
-  --md-default-fg-color--light: var(--eft-dim);
-  --md-default-fg-color--lightest: var(--eft-border);
-  --md-typeset-color: var(--eft-text);
-  --md-typeset-table-color: var(--eft-border);
-  --md-admonition-fg-color: var(--eft-text);
-  --md-admonition-bg-color: var(--eft-page);
+  --md-default-bg-color: var(--axolet-page);
+  --md-default-fg-color: var(--axolet-text);
+  --md-default-fg-color--light: var(--axolet-dim);
+  --md-default-fg-color--lightest: var(--axolet-border);
+  --md-typeset-color: var(--axolet-text);
+  --md-typeset-table-color: var(--axolet-border);
+  --md-admonition-fg-color: var(--axolet-text);
+  --md-admonition-bg-color: var(--axolet-page);
 
-  --md-footer-bg-color: var(--eft-bar);
-  --md-footer-bg-color--dark: var(--eft-bar);
-  --md-footer-fg-color: var(--eft-text);
-  --md-footer-fg-color--light: var(--eft-dim);
-  --md-footer-fg-color--lighter: var(--eft-dim);
+  --md-footer-bg-color: var(--axolet-bar);
+  --md-footer-bg-color--dark: var(--axolet-bar);
+  --md-footer-fg-color: var(--axolet-text);
+  --md-footer-fg-color--light: var(--axolet-dim);
+  --md-footer-fg-color--lighter: var(--axolet-dim);
 
-  --md-code-bg-color: var(--eft-box);
-  --md-code-bg-color--light: var(--eft-box);
-  --md-code-bg-color--lighter: var(--eft-box);
-  --md-code-fg-color: var(--eft-text);
-  --md-code-hl-keyword-color: var(--eft-you);
-  --md-code-hl-function-color: var(--eft-answer);
-  --md-code-hl-name-color: var(--eft-text);
-  --md-code-hl-string-color: var(--eft-math);
-  --md-code-hl-number-color: var(--eft-ask);
-  --md-code-hl-constant-color: var(--eft-ask);
-  --md-code-hl-special-color: var(--eft-code);
-  --md-code-hl-variable-color: var(--eft-code);
-  --md-code-hl-operator-color: var(--eft-dim);
-  --md-code-hl-punctuation-color: var(--eft-dim);
-  --md-code-hl-comment-color: var(--eft-dim);
-  --md-code-hl-generic-color: var(--eft-dim);
+  --md-code-bg-color: var(--axolet-box);
+  --md-code-bg-color--light: var(--axolet-box);
+  --md-code-bg-color--lighter: var(--axolet-box);
+  --md-code-fg-color: var(--axolet-text);
+  --md-code-hl-keyword-color: var(--axolet-you);
+  --md-code-hl-function-color: var(--axolet-answer);
+  --md-code-hl-name-color: var(--axolet-text);
+  --md-code-hl-string-color: var(--axolet-math);
+  --md-code-hl-number-color: var(--axolet-ask);
+  --md-code-hl-constant-color: var(--axolet-ask);
+  --md-code-hl-special-color: var(--axolet-code);
+  --md-code-hl-variable-color: var(--axolet-code);
+  --md-code-hl-operator-color: var(--axolet-dim);
+  --md-code-hl-punctuation-color: var(--axolet-dim);
+  --md-code-hl-comment-color: var(--axolet-dim);
+  --md-code-hl-generic-color: var(--axolet-dim);
 }
 
 [data-md-color-primary="custom"] {
-  --md-primary-fg-color: var(--eft-page);
-  --md-primary-bg-color: var(--eft-text);
-  --md-primary-bg-color--light: var(--eft-dim);
-  --md-typeset-a-color: var(--eft-you);
+  --md-primary-fg-color: var(--axolet-page);
+  --md-primary-bg-color: var(--axolet-text);
+  --md-primary-bg-color--light: var(--axolet-dim);
+  --md-typeset-a-color: var(--axolet-you);
 }
 
 [data-md-color-accent="custom"] {
-  --md-accent-fg-color: var(--eft-lid);
+  --md-accent-fg-color: var(--axolet-lid);
   --md-accent-fg-color--transparent: #d654801a;
 }
 
 .md-search__button,
 .md-search__button::after {
-  color: var(--eft-dim);
-  background: var(--eft-page);
+  color: var(--axolet-dim);
+  background: var(--axolet-page);
 }
 
-.md-search__button { border: 1px solid var(--eft-border); }
+.md-search__button { border: 1px solid var(--axolet-border); }
 
 /* The bars above and below are apart from the page, each with a pink line. */
-.md-footer { border-top: 2px solid var(--eft-gill); }
+.md-footer { border-top: 2px solid var(--axolet-gill); }
 
 /* A title is bold, as in the TUI. */
 .md-typeset h1,
 .md-typeset h2,
 .md-typeset h3 {
-  color: var(--eft-text);
+  color: var(--axolet-text);
   font-weight: 700;
 }
 
@@ -88,15 +88,15 @@
 .md-typeset h2 { font-size: 1.25em; }
 
 /* Code in a text has its colour, and a block of it has a border, as a box. */
-.md-typeset :not(pre, a) > code { color: var(--eft-code); }
+.md-typeset :not(pre, a) > code { color: var(--axolet-code); }
 
 .md-typeset pre > code {
-  border: 1px solid var(--eft-border);
+  border: 1px solid var(--axolet-border);
   border-radius: 0.2rem;
 }
 
 /* The page you are on has the mark and the colour of what is chosen. */
-.md-tabs__item--active .md-tabs__link { color: var(--eft-you); }
+.md-tabs__item--active .md-tabs__link { color: var(--axolet-you); }
 
 .md-nav--primary .md-nav__link--active { position: relative; }
 
@@ -109,18 +109,18 @@
 }
 
 /* What is good to know is blue, and what asks for care is yellow. */
-.md-typeset .admonition.note { border-color: var(--eft-answer); }
-.md-typeset .admonition.warning { border-color: var(--eft-ask); }
+.md-typeset .admonition.note { border-color: var(--axolet-answer); }
+.md-typeset .admonition.warning { border-color: var(--axolet-ask); }
 .md-typeset .admonition { box-shadow: none; }
 .md-typeset .admonition > .admonition-title { background-color: transparent; }
-.md-typeset .note > .admonition-title::before { background-color: var(--eft-answer); }
-.md-typeset .warning > .admonition-title::before { background-color: var(--eft-ask); }
+.md-typeset .note > .admonition-title::before { background-color: var(--axolet-answer); }
+.md-typeset .warning > .admonition-title::before { background-color: var(--axolet-ask); }
 
 .md-header,
 .md-header--shadow {
-  background-color: var(--eft-bar);
+  background-color: var(--axolet-bar);
   box-shadow: none;
-  border-bottom: 2px solid var(--eft-gill);
+  border-bottom: 2px solid var(--axolet-gill);
 }
 
 /* A screen of the terminal: its boxes are drawn with characters. */
@@ -132,19 +132,20 @@
 /* The button to copy would hide [⚙]. */
 .screen .md-code__nav { display: none; }
 .screen i { font-style: normal; }
-.screen .gill { color: var(--eft-gill); }
-.screen .lid { color: var(--eft-lid); }
-.screen .skin { color: var(--eft-skin); }
-.screen .you { color: var(--eft-you); }
-.screen .core { color: var(--eft-answer); }
-.screen .math { color: var(--eft-math); }
-.screen .ask { color: var(--eft-ask); }
-.screen .line { color: var(--eft-dim); }
+.screen .gill { color: var(--axolet-gill); }
+.screen .lid { color: var(--axolet-lid); }
+.screen .skin { color: var(--axolet-skin); }
+.screen .you { color: var(--axolet-you); }
+.screen .core { color: var(--axolet-answer); }
+.screen .math { color: var(--axolet-math); }
+.screen .ask { color: var(--axolet-ask); }
+.screen .line { color: var(--axolet-dim); }
 
 /* The logo of the README, on the first page. */
 .md-typeset .logo {
   display: block;
-  width: 183px;
+  width: 351px;
+  max-width: 100%;
   margin: 0 auto;
 }
 

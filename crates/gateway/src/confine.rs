@@ -38,11 +38,11 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Whether eft has a sandbox for this system. On Linux the kernel must
+/// Whether axolet has a sandbox for this system. On Linux the kernel must
 /// have its part too: see [`check`].
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", target_os = "linux"));
 
-/// Why the sandbox that eft has for this system can't hold a program here.
+/// Why the sandbox that axolet has for this system can't hold a program here.
 pub fn check() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     linux::abi()?;
@@ -141,7 +141,7 @@ mod seatbelt {
     const NAMES: &str = "/private/var/run/mDNSResponder";
 
     /// Has each file that is open but the first three closed when this
-    /// process starts another program. One that eft was started with may
+    /// process starts another program. One that axolet was started with may
     /// be a file of yours, and no rule holds for a file that is open.
     ///
     /// A file may have a number above the limit, if that was lowered after
@@ -197,7 +197,8 @@ mod seatbelt {
             allow(rules, "network-outbound", "literal", &[NAMES]);
             rules.extend(b"(allow network-outbound (remote tcp \"*:*\"))\n");
         }
-        // eft adds up what is in these directories: they stay where they are.
+        // axolet adds up what is in these directories: they stay where they
+        // are.
         rule(rules, "deny file-write-unlink", "literal", reach.write);
         // A file could be marked as one that can't be removed. One that is
         // made with an access list, as `mkfifox_np` does, is not refused.
@@ -357,7 +358,7 @@ mod linux {
         // allocates nothing and takes no lock.
         unsafe {
             held.pre_exec(move || {
-                // One that eft was started with may be a file of yours,
+                // One that axolet was started with may be a file of yours,
                 // and no rule holds for a file that is open.
                 let cloexec = libc::CLOSE_RANGE_CLOEXEC;
                 if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, cloexec) != 0 {
@@ -588,7 +589,7 @@ mod linux {
     /// - A call that is newer than this list is one that the kernel does
     ///   not have, and a program does what it does on an older kernel.
     pub(super) fn filter(network: bool, newest: u32) -> Result<Vec<sock_filter>, String> {
-        let machine = MACHINE.ok_or("eft has no sandbox for this kind of processor yet")?;
+        let machine = MACHINE.ok_or("axolet has no sandbox for this kind of processor yet")?;
         let newer = libc::BPF_JMP | libc::BPF_JGT | libc::BPF_K;
         let mut all = vec![
             // Another kind of call has other numbers.
@@ -895,9 +896,9 @@ mod tests {
         }
     }
 
-    /// eft may be started with a file open that is not its own.
+    /// axolet may be started with a file open that is not its own.
     #[test]
-    fn a_file_that_eft_was_started_with_is_closed() {
+    fn a_file_that_axolet_was_started_with_is_closed() {
         each(closes_files);
     }
 

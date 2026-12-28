@@ -5,25 +5,25 @@ happened. The screen, the context of the model and the answer to "why did it do
 that?" are all made from it.
 
 ```sh
-eft log show conv_01JE7Q      # the events
-eft log tail conv_01JE7Q      # and each new one as it comes
-eft log verify conv_01JE7Q    # check that nothing was changed or is missing
+axolet log show conv_01JE7Q      # the events
+axolet log tail conv_01JE7Q      # and each new one as it comes
+axolet log verify conv_01JE7Q    # check that nothing was changed or is missing
 ```
 
-`eft list` has the ids.
+`axolet list` has the ids.
 
 ## What you can count on
 
 - **It is written first.** A call is in the log before it runs, and its result
   right after. A crash can't hide what happened.
 - **It only grows.** No line is ever changed. Each holds the hash of the line
-  before it, so a line that was edited shows up in `eft log verify`.
+  before it, so a line that was edited shows up in `axolet log verify`.
 - **Only the core writes it.** Plugins can read it, and nothing more.
 - **Everything the model saw is there.** Each request can be built again.
 
 ## Where it is
 
-Everything is on your machine, in `~/.eft/store`:
+Everything is on your machine, in `~/.axolet/store`:
 
 | Folder | What is there |
 |---|---|
@@ -39,11 +39,11 @@ all it holds, press `D` in the [Archive](../tui/screen.md#archive).
 `--json` gives each event as one line of JSON:
 
 ```sh
-eft run -p 'What does this repo do?' --json    # as they happen
-eft log show conv_01JE7Q --json                # from the log, at any time
+axolet run -p 'What does this repo do?' --json    # as they happen
+axolet log show conv_01JE7Q --json                # from the log, at any time
 ```
 
-If you only want the answer, `eft run -p` without `--json` prints just that.
+If you only want the answer, `axolet run -p` without `--json` prints just that.
 
 ```json
 {
@@ -76,19 +76,19 @@ which has only its hash and its size. `--inline-blobs` puts the first 200 bytes
 of each text in:
 
 ```sh
-eft log show conv_01JE7Q --json --inline-blobs
+axolet log show conv_01JE7Q --json --inline-blobs
 ```
 
 With [jq](https://jqlang.org), the commands the agent wanted to run:
 
 ```sh
-eft log show conv_01JE7Q --json --inline-blobs --kind call.proposed |
+axolet log show conv_01JE7Q --json --inline-blobs --kind call.proposed |
   jq -r 'select(.body.tool == "shell").body.args.text'
 ```
 
 How many tokens a conversation used:
 
 ```sh
-eft log show conv_01JE7Q --json --kind model.response,model.answer,agent.ended |
+axolet log show conv_01JE7Q --json --kind model.response,model.answer,agent.ended |
   jq -s 'map(.body.tokens.in + .body.tokens.out) | add'
 ```

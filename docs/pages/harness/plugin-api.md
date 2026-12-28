@@ -3,7 +3,7 @@
 A plugin is a Rust crate that fills one **world**: what it has to give, and
 what it may call. The worlds are written in
 [WIT](https://component-model.bytecodealliance.org/design/wit.html), and your
-agent has them in `~/.eft/source/wit/`. [Write a plugin](plugins.md#write-a-plugin)
+agent has them in `~/.axolet/source/wit/`. [Write a plugin](plugins.md#write-a-plugin)
 goes through one from start to end.
 
 ## The worlds
@@ -16,7 +16,7 @@ goes through one from start to end.
 | `messages` | `build(at, budget_tokens, system) -> messages` | the log |
 | `model-adapter` | `encode(request)`, `decode(response)`, `piece(events)` | nothing |
 
-`wit/agent.wit` has more worlds, such as `driver` and `verifier`. eft does not
+`wit/agent.wit` has more worlds, such as `driver` and `verifier`. axolet does not
 load those yet. The worlds of training are in
 `wit/train.wit` and `wit/tasks.wit`.
 
@@ -29,7 +29,7 @@ wit_bindgen::generate!({ path: "../../wit", world: "harness:api/policy" });
 ## Projection
 
 `files` names the files of the workspace that `view` needs, 16 at most, such as
-`AGENTS.md`. eft reads each once in a conversation and logs it, and `view` finds
+`AGENTS.md`. axolet reads each once in a conversation and logs it, and `view` finds
 it in the log. It returns an empty list if it needs none.
 
 One part of a path may be `*`, as in `.agents/skills/*/SKILL.md`. Of the home
@@ -100,7 +100,7 @@ that you name, and may do only what your call claims.
 
 ### The settings
 
-`settings::get("mcp")` gives the MCP servers of `eft.toml`, as JSON. There is no
+`settings::get("mcp")` gives the MCP servers of `axolet.toml`, as JSON. There is no
 other table yet.
 
 ## The log

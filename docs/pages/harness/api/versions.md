@@ -1,6 +1,6 @@
 # Change the agent
 
-What `eft cand`, `eft bump` and `eft train` do, as functions of the crate. Each
+What `axolet cand`, `axolet bump` and `axolet train` do, as functions of the crate. Each
 takes the path of the source:
 
 | Function | What it does |
@@ -8,7 +8,7 @@ takes the path of the source:
 | `submit(source, id)` | checks a candidate, and lands it if it passes |
 | `review(source, id)` | a candidate that waits for your yes, with its `diff` |
 | `answer(source, review, yes)` | your answer to it |
-| `bump(source)` | takes what this eft ships into the agent |
+| `bump(source)` | takes what this axolet ships into the agent |
 | `train(source, secrets, unconfined, tell, gate)` | one step of [training](../learning.md); `tell` and `gate` get what you should know of it |
 | `ledger(source)` | what happened to each candidate |
 

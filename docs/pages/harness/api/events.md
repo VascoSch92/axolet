@@ -36,7 +36,7 @@ fell behind; nothing is lost, and it goes on from the log.
 | `ConversationState` | `conversation.state` | it runs, waits for your answer or ended |
 | `InputUser` | `input.user` | you sent a message |
 | `InputAllow` | `input.allow` | you changed what runs without asking |
-| `ContextFiles` | `context.files` | eft read files for the context, such as `AGENTS.md` |
+| `ContextFiles` | `context.files` | axolet read files for the context, such as `AGENTS.md` |
 | `ModelResponse` | `model.response` | the model replied; `tokens` says what it cost |
 | `ModelRequest` | `model.request` | a tool asked the model something, such as `fetch` about a page |
 | `ModelAnswer` | `model.answer` | the model answered that tool; it has `tokens` too |
@@ -52,7 +52,7 @@ fell behind; nothing is lost, and it goes on from the log.
 
 The agent's own request to the model is a call too, whose tool is `model`. The
 schema of each kind, with a few rarer ones, is in
-[`schema/events/`](https://github.com/VascoSch92/eft/tree/main/schema/events).
+[`schema/events/`](https://github.com/VascoSch92/axolet/tree/main/schema/events).
 
 Keep a `_ =>` arm in your `match`: new kinds may come.
 

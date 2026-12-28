@@ -16,7 +16,7 @@ use secret_names::may_hold_secret;
 ///
 /// `edits` covers a call that reads files and directories and writes
 /// files, all inside the workspace, none with a name that often holds
-/// secrets or eft's own (`.eft`), and destroys nothing. The gateway does
+/// secrets or axolet's own (`.axolet`), and destroys nothing. The gateway does
 /// those reads and writes itself, within the claims, so the call can't
 /// touch more. A write to a directory would let it write any name below,
 /// a call that names nothing may do what the gateway doesn't see, and a
@@ -41,8 +41,8 @@ pub fn covers(allow: Allow, claims: &Claims, workspace: &str) -> bool {
 }
 
 /// Whether `key` is a file below `root`, or `root` or a directory below
-/// it, and no name below `root` often holds secrets or is `.eft`, where
-/// eft keeps its logs. A root of `/`, or an empty one, of a workspace not
+/// it, and no name below `root` often holds secrets or is `.axolet`, where
+/// axolet keeps its logs. A root of `/`, or an empty one, of a workspace not
 /// known, has nothing below it here.
 fn inside(key: &str, root: &str) -> bool {
     if root.is_empty() || root == "/" {
@@ -54,7 +54,7 @@ fn inside(key: &str, root: &str) -> bool {
             names.split('/').all(|name| {
                 !matches!(name, "" | "." | "..")
                     && !may_hold_secret(name)
-                    && !name.eq_ignore_ascii_case(".eft")
+                    && !name.eq_ignore_ascii_case(".axolet")
             })
         })
     };
@@ -118,9 +118,9 @@ mod tests {
             // A write to a directory: any name below it, `.env` too.
             claims(&[], &["dir:/w/"], Risk::Reversible),
             claims(&[], &["dir:/w/src"], Risk::Reversible),
-            // eft's own logs, where the workspace holds them.
-            claims(&[], &["file:/w/.eft/store/log.jsonl"], Risk::Reversible),
-            claims(&["dir:/w/.eft/"], &[], Risk::ReadOnly),
+            // axolet's own logs, where the workspace holds them.
+            claims(&[], &["file:/w/.axolet/store/log.jsonl"], Risk::Reversible),
+            claims(&["dir:/w/.axolet/"], &[], Risk::ReadOnly),
             // Nothing named, and not only a read.
             claims(&[], &[], Risk::Reversible),
         ];

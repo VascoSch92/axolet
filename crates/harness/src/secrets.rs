@@ -10,15 +10,15 @@ use gateway::{Secret, Secrets};
 
 use crate::Error;
 
-/// `~/.eft/secrets.toml`, or `None` if `HOME` is not set.
+/// `~/.axolet/secrets.toml`, or `None` if `HOME` is not set.
 pub fn default_secrets() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".eft").join("secrets.toml"))
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".axolet").join("secrets.toml"))
 }
 
 /// The secrets in one TOML file, one `name = "value"` per secret. One with
 /// a description is a table: `[name]`, with its `value` and its `about`.
 ///
-/// Like `ssh` with a private key, eft reads the file only if you own it
+/// Like `ssh` with a private key, axolet reads the file only if you own it
 /// and its directory, and nobody else may read, write or enter either. A
 /// symlink is refused. A missing file holds no secrets. A change is
 /// written to a new file, created with mode `0600`, and renamed into
@@ -152,7 +152,7 @@ fn read(path: &Path) -> Result<BTreeMap<String, Kept>, Error> {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
-            let why = format!("{} is a symlink; eft reads only a file", path.display());
+            let why = format!("{} is a symlink; axolet reads only a file", path.display());
             return Err(Error::Secrets(why));
         }
         Err(e) => return Err(io(path, e)),

@@ -1,15 +1,15 @@
 # Plugins
 
 A plugin does one job for the agent. It is a small Rust crate, compiled to
-WebAssembly, and its source is in `~/.eft/source/plugins/`, where you and the
+WebAssembly, and its source is in `~/.axolet/source/plugins/`, where you and the
 agent can read it.
 
 ## The kinds
 
-The kind says what a plugin is *allowed* to do. eft checks it when it loads the
+The kind says what a plugin is *allowed* to do. axolet checks it when it loads the
 plugin: a policy that tries to reach a file does not load at all.
 
-| Kind | Its job | Shipped with eft |
+| Kind | Its job | Shipped with axolet |
 |---|---|---|
 | `messages` | builds what the model sees from the log | `context-basic` |
 | `projection` | adds text to the system prompt | `context-agents-md`, for the `AGENTS.md` of the folder; `context-skills`\* |
@@ -32,7 +32,7 @@ starts afresh: a plugin remembers nothing that is not in the log.
 | Tier | Who changes it |
 |---|---|
 | `kernel` | only you, with a commit on `main`; no candidate can |
-| `gated` | a candidate, once you say yes in `eft cand review` |
+| `gated` | a candidate, once you say yes in `axolet cand review` |
 | `free` | a candidate that passes the checks |
 
 A tool is always `free`, but a candidate that changes one needs your yes too.
@@ -49,7 +49,7 @@ As an example, this is a policy that refuses each command that starts with
 **1. Make a candidate.** It is a branch of the agent, in a folder of its own:
 
 ```sh
-eft cand new
+axolet cand new
 ```
 
 It prints the candidate's id and its folder. Go to that folder.
@@ -108,7 +108,7 @@ export!(NoRm);
 This shows how a policy works; it is not a real protection, since a command
 can remove files in many other ways.
 
-**3. Turn it on** in `eft.toml`:
+**3. Turn it on** in `axolet.toml`:
 
 ```toml
 policies = ["policy-base", "no-rm"]
@@ -120,8 +120,8 @@ policies = ["policy-base", "no-rm"]
 cargo generate-lockfile --manifest-path plugins/no-rm/Cargo.toml
 git add .
 git commit -m "Refuse rm"
-eft cand submit 3f9a1c2e
+axolet cand submit 3f9a1c2e
 ```
 
-eft builds the candidate and checks it. If it passes, it becomes the new
+axolet builds the candidate and checks it. If it passes, it becomes the new
 [version](versions.md). An open chat uses it from its next turn.

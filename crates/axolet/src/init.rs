@@ -1,0 +1,263 @@
+//! `axolet init`: create the source, `~/.axolet/source/`, and the store.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use clap::Args;
+use harness::shipped::{PLUGINS, Plugin, TOOLCHAIN, WIT};
+
+const TOOLCHAIN_FILE: &str = "rust-toolchain.toml";
+
+/// The model, unless `--model` names another: the one OpenAI suggests for
+/// everyday work, coding included.
+/// <https://developers.openai.com/api/docs/models>
+const MODEL: &str = "gpt-6.2-sol";
+
+/// The key's secret, when the model needs one.
+const SECRET: &str = "openai";
+
+#[derive(Args)]
+#[command(after_help = concat!(
+    "Examples:\n",
+    "  axolet init\n",
+    "  axolet init --model llama3.2 --url http://localhost:11434/v1/chat/completions",
+))]
+pub struct InitArgs {
+    /// The model's name at the provider.
+    #[arg(long, value_name = "NAME", default_value = MODEL)]
+    model: String,
+    /// The full chat-completions URL of an OpenAI-compatible server, which
+    /// needs --model too. Without it, axolet uses OpenAI's Responses API.
+    /// `http` only to this machine, which needs no key.
+    #[arg(long, value_name = "URL", value_parser = parse_url, requires = "model")]
+    url: Option<Url>,
+    /// Where conversations are logged [default: ~/.axolet/store]. Secrets stay
+    /// in ~/.axolet/secrets.toml.
+    #[arg(long, value_name = "DIR")]
+    store: Option<PathBuf>,
+}
+
+/// A model server's URL, and whether it is on this machine over `http`.
+#[derive(Clone)]
+struct Url {
+    url: String,
+    local: bool,
+}
+
+fn parse_url(url: &str) -> Result<Url, String> {
+    let host = gateway::host_key(url).map_err(|e| e.to_string())?;
+    let host = host.trim_start_matches("host:");
+    let ip = host.trim_start_matches('[').trim_end_matches(']');
+    let here = host.eq_ignore_ascii_case("localhost")
+        || ip
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    let https = url
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https:"));
+    if !https && !here {
+        return Err("use https, or http to this machine".into());
+    }
+    Ok(Url {
+        url: url.to_string(),
+        local: !https,
+    })
+}
+
+pub fn run(args: InitArgs) -> ExitCode {
+    match init(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(m) => {
+            eprintln!("axolet: {m}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn init(args: &InitArgs) -> Result<(), String> {
+    let plugins = PLUGINS.ok_or(
+        "this axolet was built without its plugins, or before a change to them was built: \
+         run plugins/build.sh, then build axolet again",
+    )?;
+    let source = harness::default_source().ok_or("HOME is not set")?;
+    let dir = source.parent().unwrap();
+    if fs::symlink_metadata(&source).is_ok() {
+        return Err(format!(
+            "{} exists already; nothing changed",
+            source.display()
+        ));
+    }
+
+    // The secrets will live in ~/.axolet too, so only you may read it.
+    let mut mkdir = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut mkdir, 0o700);
+    match mkdir.create(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            return Err(format!("{}: {e}", dir.display()));
+        }
+        _ => {}
+    }
+    let default = event_log::default_store().ok_or("HOME is not set")?;
+    let store = args.store.as_ref().unwrap_or(&default);
+    fs::create_dir_all(store).map_err(|e| format!("{}: {e}", store.display()))?;
+    let made = fs::canonicalize(store).map_err(|e| format!("{}: {e}", store.display()))?;
+    let elsewhere = (*store != default).then_some(made.as_path());
+
+    // Made next to the source and renamed, so there is never half a source.
+    let tmp = dir.join(format!(".source-{}", std::process::id()));
+    let commit = make(&tmp, &manifest(args, elsewhere), plugins)
+        .and_then(|commit| {
+            fs::rename(&tmp, &source).map_err(|e| format!("{}: {e}", source.display()))?;
+            Ok(commit)
+        })
+        .inspect_err(|_| {
+            let _ = fs::remove_dir_all(&tmp);
+        })?;
+
+    eprintln!(
+        "Made {}, the agent: axolet.toml and {} plugins, at commit {}.",
+        source.display(),
+        plugins.len(),
+        &commit[..commit.len().min(12)]
+    );
+    eprintln!("Made {}, where conversations are logged.", made.display());
+    eprintln!("\nNext:");
+    if !args.url.as_ref().is_some_and(|u| u.local) {
+        eprintln!("  axolet secret set {SECRET}    # your API key");
+    }
+    eprintln!("  axolet run");
+    Ok(())
+}
+
+/// Writes the source into `dir` and commits it: `axolet.toml`, the crate of
+/// each plugin, and what a crate is built with. Returns the commit.
+fn make(dir: &Path, manifest: &str, plugins: &[Plugin]) -> Result<String, String> {
+    let write = |path: PathBuf, bytes: &[u8]| {
+        fs::create_dir_all(path.parent().expect("a file in a directory"))
+            .and_then(|()| fs::write(&path, bytes))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    write(dir.join("axolet.toml"), manifest.as_bytes())?;
+    for (name, krate, _) in plugins {
+        for (file, bytes) in *krate {
+            write(dir.join("plugins").join(name).join(file), bytes)?;
+        }
+    }
+    for (name, bytes) in WIT {
+        write(dir.join("wit").join(name), bytes)?;
+    }
+    write(dir.join(TOOLCHAIN_FILE), TOOLCHAIN)?;
+    // What cargo leaves when a plugin is built or checked in the source.
+    write(dir.join(".gitignore"), b"target/\n")?;
+    // No templates, hooks, signing or identity of yours: none is needed,
+    // and any could make the commit fail.
+    // `main` is the agent's history, whatever your git names a first branch.
+    git(dir, &["init", "-q", "--template=", "-b", "main"])?;
+    let config = [
+        "-c",
+        "user.name=axolet",
+        "-c",
+        "user.email=axolet@localhost",
+        "-c",
+        "commit.gpgSign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ];
+    let files = [
+        ".gitignore",
+        "axolet.toml",
+        "plugins",
+        "wit",
+        TOOLCHAIN_FILE,
+    ];
+    let add = [&["add", "-f"][..], &files].concat();
+    git(dir, &[&config[..], &add].concat())?;
+    let commit = ["commit", "-q", "-m", "axolet init"];
+    git(dir, &[&config[..], &commit].concat())?;
+    let out = git(dir, &["rev-parse", "HEAD"])?;
+    Ok(out.trim().to_string())
+}
+
+/// Runs `git` in `dir`, without any `GIT_*` variable: in a git hook,
+/// `GIT_DIR` names another repo.
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let mut git = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            git.env_remove(name);
+        }
+    }
+    let out = git
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("git {}: {}", args.join(" "), err.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `axolet.toml`, with `store` if it is not the default.
+fn manifest(args: &InitArgs, store: Option<&Path>) -> String {
+    let quote = |s: &str| toml::Value::String(s.into()).to_string();
+    let store = match store {
+        Some(p) => format!(
+            "{:<34} # where conversations are logged\n\n",
+            format!("store = {}", quote(&p.to_string_lossy()))
+        ),
+        None => String::new(),
+    };
+    let (adapter, speaks, url) = match &args.url {
+        Some(u) => (
+            "model-http",
+            "OpenAI-compatible chat completions",
+            format!(
+                "{:<34} # the chat-completions URL\n",
+                format!("url = {}", quote(&u.url))
+            ),
+        ),
+        None => ("model-responses", "OpenAI's Responses API", String::new()),
+    };
+    let key = match &args.url {
+        Some(u) if u.local => String::new(),
+        _ => format!(
+            "key = {{ secret = \"{SECRET}\", header = \"authorization\", prefix = \"Bearer \" }}  \
+             # sent as `authorization: Bearer <the secret {SECRET}>`\n"
+        ),
+    };
+    format!(
+        r#"# The agent, made by `axolet init`. axolet reads this file and the plugins from
+# the last commit, so commit each change with git before axolet uses it:
+#   git commit -am "Say what changed"
+
+{store}[plugins]                          # each name is the crate plugins/<name>/, or a built plugins/<name>.wasm
+messages = "context-basic"         # what the model sees: the chat, from the log
+context = ["context-agents-md"]    # adds the workspace's AGENTS.md to the system prompt
+policies = ["policy-base"]         # allows reads in the workspace, asks you about the rest
+tools = ["tool-fs", "tool-shell", "tool-fetch"]  # read and write files, run commands, read web pages
+                                   # `axolet mcp add` adds an MCP server
+{models:<34} # {speaks}
+
+[model]
+{adapter:<34} # one of plugins.models
+{name:<34} # the model's name at the provider
+{url}max_tokens = 25000                 # the most one reply may use, reasoning included
+context_tokens = 64000             # the most of the conversation sent with each request
+# effort = "high"                  # how hard the model reasons, if not its default
+# stream = false                   # wait for each reply whole, if the server can't stream
+{key}
+[budget]                           # what one turn may spend before it stops
+model_calls = 50                   # requests to the model
+tokens = 4500000                   # tokens in and out: each request counts all it sends again
+wall_ms = 1800000                  # in milliseconds, waiting for your answers included
+"#,
+        models = format!("models = [\"{adapter}\"]"),
+        adapter = format!("adapter = \"{adapter}\""),
+        name = format!("name = {}", quote(&args.model)),
+    )
+}

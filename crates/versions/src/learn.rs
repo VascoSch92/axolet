@@ -11,7 +11,7 @@ use crate::bump::Index;
 use crate::gate::{BRANCH, said};
 use crate::{Error, Manifest, Versions, git};
 
-/// The list in `[plugins]` of `eft.toml` that a new plugin of `kind` goes
+/// The list in `[plugins]` of `axolet.toml` that a new plugin of `kind` goes
 /// into. The messages and the model's adapter have none: one plugin has
 /// the slot, and it is taken.
 fn slot(kind: PluginKind) -> Option<&'static str> {
@@ -86,9 +86,9 @@ impl Versions {
             .chain(&single)
             .any(|bound| bound == name)
         {
-            let text = self.read(base, "eft.toml")?;
+            let (file, text) = self.manifest_file(base)?;
             let invalid = |e: String| Error::Manifest(e);
-            let mut all: DocumentMut = String::from_utf8_lossy(&text)
+            let mut all: DocumentMut = text
                 .parse()
                 .map_err(|e: toml_edit::TomlError| invalid(e.to_string()))?;
             let names = slot(kind).and_then(|slot| all["plugins"][slot].as_array_mut());
@@ -99,7 +99,7 @@ impl Versions {
                 ))
             })?;
             names.push(name);
-            index.add("eft.toml", all.to_string().as_bytes())?;
+            index.add(file, all.to_string().as_bytes())?;
         }
         let tree = index.tree()?;
         // Submitted again as it is, it is the same commit.

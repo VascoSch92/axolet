@@ -198,7 +198,7 @@ interface sub-agent {
   run: func(g: borrow<grant>, task: string, tools: list<string>) -> result<string, string>;
 }
 
-/// What you set for the tools in `eft.toml`. It is the same for all calls of
+/// What you set for the tools in `axolet.toml`. It is the same for all calls of
 /// one version of the agent.
 interface settings {
   /// The table `name`, as JSON, or none if no such table is for tools.
@@ -284,7 +284,7 @@ world projection {
   import log-read;
   use types.{seqno};
   /// The files of the workspace that `view` needs, such as `AGENTS.md`, by
-  /// their paths in it: at most 16. eft calls this once, when it loads the
+  /// their paths in it: at most 16. axolet calls this once, when it loads the
   /// plugin, and there is no log to read then. It reads each file once in a
   /// conversation, before the next model call, and logs them in a
   /// `context.files` event, where `view` finds them.

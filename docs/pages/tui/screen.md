@@ -1,8 +1,8 @@
 # The screen
 
-`eft` with no command opens its screen:
+`axolet` with no command opens its screen:
 
-<div class="screen"><pre><code>     <i class="gill">e</i><i class="lid">f</i><i class="skin">t</i>
+<div class="screen"><pre><code>     <i style="color: #d65480">a</i><i style="color: #db698e">x</i><i style="color: #e07e9d">o</i><i style="color: #e790ab">l</i><i style="color: #f0a1ba">e</i><i style="color: #fab2c8">t</i>
                                                                                         [⚙]
 <i class="gill">▀▄█</i> ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮
  <i class="skin">▄▄▄</i>│ 4 conversations                          ││ 3 trajectories                           │
@@ -11,12 +11,12 @@
 <i class="skin">██▀▀</i>╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯
 <i class="skin">▀███</i>╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮
  <i class="gill">▄▄</i> │ 2 versions                               ││ 3 plugins                                │
-<i class="gill">▀ ▀</i> │ eft 0.1.0 · yours aaaaaaaa               ││ 2 active                                 │
+<i class="gill">▀ ▀</i> │ axolet 0.1.0 · yours aaaaaaaa            ││ 2 active                                 │
     │ 1 fork · not all committed               ││ 1 missing                                │
     ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯
 
     ╭ New conversation ────────────────────────────────────────────────────────────────────╮
-    │ ❯ What should eft do?                                                                │
+    │ ❯ What should axolet do?                                                             │
     ╰ /w/app ──────────────────────────────────────────────────────────────────────────────╯
 
       Pinned                        Needs you                     Recent
@@ -36,7 +36,7 @@ and a click works too.
 |---|---|
 | **Archive** | your conversations, to read or go on with |
 | **Data** | what the conversations give to train the agent on |
-| **Versions** | the versions of the agent, drawn as git branches |
+| **Versions** | the versions of the agent, drawn as git branches, and what each one changed |
 | **Plugins** | the plugins of the version that runs, on or off |
 
 `↑` goes from the box to the cards, the arrows choose one and `Enter` opens
@@ -90,8 +90,8 @@ see what it is and what it did.
 The page has three columns, and each is made from the one before it:
 
 - **Trajectories**: what the agent did in a conversation.
-- **Envs**: the files that conversation started from. eft keeps them for each
-  conversation, but not when the folder holds eft's own store, as your home
+- **Envs**: the files that conversation started from. axolet keeps them for each
+  conversation, but not when the folder holds axolet's own store, as your home
   folder does.
 - **RL envs**: an env with a task and a check that says whether the task was
   done. There is no way to name these yet, so the column is empty.

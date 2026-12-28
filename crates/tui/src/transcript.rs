@@ -522,7 +522,7 @@ mod tests {
     fn the_log_is_drawn_again_with_its_folds_in_it() {
         use Logged::*;
         let mut t = Transcript::new();
-        t.end(Title("eft".into()));
+        t.end(Title("axolet".into()));
         t.text(Style::Dim, "model: x");
         t.end(End);
         t.end(End);
@@ -548,7 +548,7 @@ mod tests {
         assert_eq!(
             texts,
             [
-                " eft",
+                " axolet",
                 " model: x",
                 "",
                 " ❯ Read a.txt and then tell me",
@@ -581,7 +581,7 @@ mod tests {
     fn a_conversation_at_three_widths_with_its_folds_closed_and_open() {
         use Logged::*;
         let mut t = Transcript::new();
-        t.end(Title("eft".into()));
+        t.end(Title("axolet".into()));
         t.text(Style::Dim, "model: anthropic/claude · /help for help");
         t.end(End);
         t.end(End);
@@ -758,7 +758,7 @@ mod tests {
                 8 => t.drop_line(),
                 _ => match next(5) {
                     0 => t.end(Logged::Table("t".into(), vec![("a".into(), "b".into())])),
-                    1 => t.end(Logged::Title("eft".into())),
+                    1 => t.end(Logged::Title("axolet".into())),
                     2 => t.rule(Style::Dim),
                     3 if next(2) == 0 => {
                         let cell = |t: &str| vec![(Style::Plain, t.to_string())];

@@ -78,7 +78,7 @@ impl fmt::Display for ArtifactError {
             Refused(why) => f.write_str(why),
             Changed(digest) => write!(f, "`{}` is not as it was written", digest.0),
             ArtifactError::Store(event_log::Error::Leased) => {
-                f.write_str("another eft writes to the registry of artifacts: try it again")
+                f.write_str("another axolet writes to the registry of artifacts: try it again")
             }
             ArtifactError::Store(e) => write!(f, "the store: {e}"),
         }
@@ -127,7 +127,7 @@ impl Access {
         Access::of(Reader::Search, held, placed)
     }
 
-    /// For eft itself, to make and run what the recipe says, in any window.
+    /// For axolet itself, to make and run what the recipe says, in any window.
     pub fn host(held: &Held, placed: &[Placed]) -> std::result::Result<Access, crate::Error> {
         Access::of(Reader::Host, held, placed)
     }
@@ -1008,7 +1008,7 @@ impl Registry {
     }
 
     /// Writes what `drafts` say, and then one line that has them all: if
-    /// eft is stopped or can't write before that, none of them is there. The
+    /// axolet is stopped or can't write before that, none of them is there. The
     /// bytes that it wrote by then stay until a deletion sweeps them. All
     /// that can be refused is refused before the first of them.
     fn make(
@@ -1065,7 +1065,7 @@ impl Registry {
                 recorded: recorded.clone(),
                 parents: parents.clone(),
                 maker: maker.clone(),
-                eft: env!("CARGO_PKG_VERSION").into(),
+                axolet: env!("CARGO_PKG_VERSION").into(),
             };
             let bytes = serde_json::to_vec(&manifest);
             let bytes = bytes.map_err(|e| event_log::Error::Corrupt(e.to_string()))?;
@@ -1384,7 +1384,7 @@ fn one_family(state: &State, all: &[ArtifactRef]) -> Result<Family> {
 }
 
 /// One call of a plugin that makes artifacts. It reads its inputs through
-/// this and nothing else, so eft knows what it read.
+/// this and nothing else, so axolet knows what it read.
 pub struct Making {
     registry: Arc<Registry>,
     access: Access,
@@ -1477,7 +1477,7 @@ impl Making {
         read.blobs.extend(blobs_of(events));
         for mut body in events.iter().filter_map(|e| e.body.to_json().ok()) {
             let _ = sizes_in(&mut body, &mut |blob, size| {
-                // In the log or a derived trajectory, eft wrote it.
+                // In the log or a derived trajectory, axolet wrote it.
                 read.sizes.extend(size.as_u64().map(|size| (blob, size)));
                 Ok(())
             });

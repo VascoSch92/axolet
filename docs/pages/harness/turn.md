@@ -47,8 +47,8 @@ The model is told about each end, so it can try something else.
 - The **budget** is spent: requests, tokens or time. You set
   [the limits](../tui/settings.md#limits).
 - **You stop it** with `Ctrl-C`. That reaches the call that runs too.
-- It **fails**, for example because the model's server doesn't answer. eft
+- It **fails**, for example because the model's server doesn't answer. axolet
   first tries again a few times, for about half a minute.
 
-If eft itself is killed, nothing is lost: when you go on with the conversation,
+If axolet itself is killed, nothing is lost: when you go on with the conversation,
 it closes what was left open and finishes the turn.

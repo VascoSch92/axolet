@@ -29,9 +29,9 @@ use crate::{
 /// Rotate a segment once it would grow past this size (~64 MiB, docs/19).
 const DEFAULT_SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// `~/.eft/store`, or `None` if `HOME` is not set.
+/// `~/.axolet/store`, or `None` if `HOME` is not set.
 pub fn default_store() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".eft").join("store"))
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".axolet").join("store"))
 }
 
 /// The local [`LogStore`]: one directory of JSONL segments per conversation.
@@ -801,7 +801,7 @@ fn end(log_dir: &Path) -> Result<Option<End>> {
 }
 
 /// Every digest that the lines of a log name, whatever kind of event names
-/// it: also one that this eft does not know (F5).
+/// it: also one that this axolet does not know (F5).
 fn digests(log_dir: &Path, mut each: impl FnMut(&str)) -> Result<()> {
     const PREFIX: &str = "sha256:";
     for (_, path) in segments(log_dir)? {
@@ -1592,7 +1592,7 @@ mod tests {
         if let Some(root) = stops::root() {
             let store = Shared::new(&root);
             // Which of both the parent stops says what this child is for.
-            match std::env::var("EFT_TEST_STOP").unwrap().as_str() {
+            match std::env::var("AXOLET_TEST_STOP").unwrap().as_str() {
                 "after a put" => store.says("b", &["Continue."]),
                 _ => store.delete("a"),
             }

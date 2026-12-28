@@ -1,14 +1,14 @@
 ---
-title: What eft is
+title: What axolet is
 ---
 
-# ![eft](assets/logo-side.svg){ .logo }
+# ![axolet](assets/logo-side.svg){ .logo }
 
-eft is probably not the best agent harness out there. But it is the best one
+axolet is probably not the best agent harness out there. But it is the best one
 for you.
 
 Agents are compared on many spectacular benchmarks, but at the end of the day
-what really matters is how well your agent works for you. That is why eft is a
+what really matters is how well your agent works for you. That is why axolet is a
 self-healing, self-improving and fully customizable agent. It learns directly
 from you, in a safe and intelligent way, to give you the best personal
 experience.
@@ -16,7 +16,7 @@ experience.
 ## Philosophy
 
 **An agent is personal.** You have your own projects, your own habits and your
-own idea of what is dangerous. eft doesn't try to be right for everyone: it
+own idea of what is dangerous. axolet doesn't try to be right for everyone: it
 starts small, and grows with one person.
 
 **It learns from you, and has to prove it.** It can turn what you keep denying

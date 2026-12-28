@@ -74,7 +74,7 @@ const DEPTH: usize = 200;
 const ACCEPT: &str = "text/markdown, text/html;q=0.9, text/*;q=0.8, */*;q=0.5";
 
 /// The gateway's header on a body that it cut.
-const CUT_HEADER: &str = "eft-cut";
+const CUT_HEADER: &str = "axolet-cut";
 
 /// What of a page is not its text.
 const SKIPPED: &[&str] = &[
@@ -315,7 +315,7 @@ impl Guest for ToolFetch {
                     ("accept", ACCEPT),
                     (
                         "user-agent",
-                        concat!("eft-fetch/", env!("CARGO_PKG_VERSION")),
+                        concat!("axolet-fetch/", env!("CARGO_PKG_VERSION")),
                     ),
                 ]
                 .map(|(name, value)| (name.into(), value.into()))

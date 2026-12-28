@@ -1,6 +1,6 @@
-//! What eft ships for the agent's source: the default plugins, each as its
-//! crate, and what a crate is built with. `eft init` writes them into a new
-//! source. eft also has the component that each crate builds into, so a
+//! What axolet ships for the agent's source: the default plugins, each as its
+//! crate, and what a crate is built with. `axolet init` writes them into a new
+//! source. axolet also has the component that each crate builds into, so a
 //! source that holds a default plugin as it is here needs no compiler.
 
 use versions::{Files, Shipped};
@@ -9,11 +9,11 @@ use versions::{Files, Shipped};
 /// builds into.
 pub type Plugin = (&'static str, Files<'static>, &'static [u8]);
 
-/// The default plugins, if `plugins/build.sh` had built them when eft was
+/// The default plugins, if `plugins/build.sh` had built them when axolet was
 /// built, and none was changed since. See `build.rs`.
 pub const PLUGINS: Option<&[Plugin]> = include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
 
-/// The default plugin that builds the messages, as `eft init` binds it.
+/// The default plugin that builds the messages, as `axolet init` binds it.
 pub const MESSAGES: &str = "context-basic";
 
 /// `wit/` of the source: the interfaces a plugin fills.

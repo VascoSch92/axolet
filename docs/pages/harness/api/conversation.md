@@ -32,7 +32,7 @@ When a turn ends by an error of the thread, no event says so. Look at
 ## Answer its questions
 
 A call that needs your yes is in the state `Asking`. It waits 5 minutes, unless
-`eft.toml` says otherwise, and is then refused.
+`axolet.toml` says otherwise, and is then refused.
 
 ```rust
 use harness::UserAnswer;

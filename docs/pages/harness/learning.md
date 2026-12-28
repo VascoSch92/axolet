@@ -9,7 +9,7 @@ better.
 
 ## Turn it on
 
-It is off until you write `~/.eft/source/train.toml`:
+It is off until you write `~/.axolet/source/train.toml`:
 
 ```toml
 [objective]
@@ -39,17 +39,17 @@ These numbers are small, to try it out. With more conversations in each window,
 a change has to prove more. Commit the file, and train:
 
 ```sh
-cd ~/.eft/source
+cd ~/.axolet/source
 git add train.toml
 git commit -m "Let the agent learn"
-eft train --once
+axolet train --once
 ```
 
 It says what it tried, and what became the new version. If there are not enough
 conversations yet, it says how many it needs. Only those where you were asked
 something count.
 
-If your agent is older than this feature, run `eft bump` first.
+If your agent is older than this feature, run `axolet bump` first.
 
 ## Why you can trust it
 
@@ -61,7 +61,7 @@ If your agent is older than this feature, run `eft bump` first.
 - **It can't change the rules.** `train.toml` and the checks are yours: a
   candidate that touches them is refused.
 - **You can undo it.** What it learned is a [version](versions.md), and
-  `eft rollback` takes it back.
+  `axolet rollback` takes it back.
 
 What the agent wrote is built in a sandbox, on macOS and on Linux 6.2 or newer.
 An older Linux can't train.

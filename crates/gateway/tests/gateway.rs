@@ -146,9 +146,9 @@ fn a_workspace_file_is_read_only_inside_it_and_never_a_secret_or_a_pipe() {
     symlink("../outside.md", work.join("out.md")).unwrap();
     symlink(".env", work.join("env.md")).unwrap();
     symlink("nothing", work.join("dangling.md")).unwrap();
-    fs::create_dir(work.join(".eft")).unwrap();
-    fs::write(work.join(".eft/log.jsonl"), "{}").unwrap();
-    symlink(".eft/log.jsonl", work.join("log.md")).unwrap();
+    fs::create_dir(work.join(".axolet")).unwrap();
+    fs::write(work.join(".axolet/log.jsonl"), "{}").unwrap();
+    symlink(".axolet/log.jsonl", work.join("log.md")).unwrap();
     let pipe = process::Command::new("mkfifo")
         .arg(work.join("pipe"))
         .status();
@@ -1104,7 +1104,7 @@ fn a_fresh_run_touches_its_workspace_and_its_hosts_and_gets_no_secret() {
         assert!(not_granted(write), "{path:?}");
     }
     assert!(not_granted(gw.list_dir(&turn, &g, s(&beside), 9)));
-    // It takes no space, and would take all of eft's memory.
+    // It takes no space, and would take all of axolet's memory.
     let vast = work.join("vast");
     let sparse = fs::File::create(&vast).unwrap();
     sparse.set_len(gateway::FILE_LIMIT + 1).unwrap();
@@ -1688,7 +1688,9 @@ fn an_http_body_is_cut_at_the_limit() {
     assert!(!cut(&exact.headers));
     let over = gw.fetch(&turn, &g, get(port, "/over")).unwrap();
     assert_eq!(over.body.len(), OUTPUT_LIMIT);
-    assert!(cut(&over.headers), "{:?}", over.headers);
+    // A plugin that was built when axolet was called eft reads the other one.
+    let names: Vec<&str> = over.headers.iter().map(|(n, _)| &n[..]).collect();
+    assert!(names.ends_with(&[CUT_HEADER, "eft-cut"]), "{names:?}");
     server.join().unwrap();
 }
 

@@ -11,7 +11,7 @@ use types::{ArtifactKind, Window};
 pub enum Reader {
     /// What looks for a better agent: a search, or a sampler for it.
     Search,
-    /// eft itself, to make, run or grade what the recipe says.
+    /// axolet itself, to make, run or grade what the recipe says.
     Host,
 }
 
@@ -31,7 +31,7 @@ pub fn may_read(reader: Reader, window: Option<Window>, verifier: bool) -> bool 
 }
 
 /// What a read, a file or a draft counts for at least, in bytes: each costs
-/// eft work, also if it is empty.
+/// axolet work, also if it is empty.
 pub const LEAST: u64 = 16 << 10;
 
 /// What is left of `left` bytes after `bytes` more. `None` if they are too

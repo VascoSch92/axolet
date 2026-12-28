@@ -5,7 +5,7 @@ import sys
 
 START = """# CLI
 
-Every command of `eft`, with each argument it takes. The first block of a command
+Every command of `axolet`, with each argument it takes. The first block of a command
 shows how to type it: you can leave out what is in `[…]`. `-h` or `--help` works
 with each command.
 
@@ -17,7 +17,7 @@ The commands exit with one of these:
 | `1` | error |
 | `2` | the command was typed wrong |
 | `3` | you stopped it with `Ctrl-C` |
-| `4` | `eft log verify` found the log broken |"""
+| `4` | `axolet log verify` found the log broken |"""
 
 # What is code in a text, though the help has no backticks there.
 CODE = r"(`[^`]*`)|((?<!\w)(?:--?[a-z][\w-]*|~/[\w./]*\w|\w+/<\w+>|\w+\.toml|/help|\[plugins\]))"
@@ -46,7 +46,7 @@ def table(head, rows):
 def section(name, body, names):
     """One command: its help, as Markdown."""
     blocks = re.split(r"\n\n", body.strip())
-    out = [f"{'###' if name.count(' ') > 1 else '##'} `{name}`", text(" ".join(blocks[0].split("\n"))) + "."]
+    out = [f"{'###' if name.count(' ') > 1 else '##'} `{name}`", text(" ".join(blocks[0].split("\n")).removeprefix(f"{name}: ")) + "."]
     arguments, notes, usage, examples = [], [], None, None
     for block in blocks[1:]:
         title, _, rest = block.partition("\n")
@@ -80,7 +80,7 @@ def section(name, body, names):
 
 
 with open(sys.argv[1], encoding="utf-8") as f:
-    parts = re.split(r"(?m)^── (eft.*?) ?--help ──$", f.read())
+    parts = re.split(r"(?m)^── (axolet.*?) ?--help ──$", f.read())
 names = parts[1::2]
 assert names, "no help found"
 print(START)

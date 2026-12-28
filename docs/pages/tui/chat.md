@@ -1,7 +1,7 @@
 # Chat
 
 You chat in a box at the bottom of the terminal, either from the screen of
-`eft` or with `eft run`. Type `/` to see the commands, or `/help` for all the
+`axolet` or with `axolet run`. Type `/` to see the commands, or `/help` for all the
 keys.
 
 ## Commands
@@ -12,7 +12,7 @@ keys.
 | `/rename The date parser` | name this conversation |
 | `/clear` | start a new conversation in the same folder |
 | `/help` | show the keys |
-| `/exit` | leave eft |
+| `/exit` | leave axolet |
 
 ## Keys
 
@@ -25,7 +25,7 @@ keys.
 | `Ctrl-O` | open or close the last tool calls |
 | `PgUp` `PgDn` | scroll, as the mouse wheel does |
 | `←` on an empty box | go back to the screen, if you came from there; a turn goes on |
-| `Ctrl-D` on an empty box | the same, or leave if you started with `eft run` |
+| `Ctrl-D` on an empty box | the same, or leave if you started with `axolet run` |
 
 A click on a line of tool calls opens or closes it. A drag selects text and
 copies it.
@@ -37,7 +37,7 @@ waits, and is sent when the turn ends.
 
 You can also go back to the screen with `←` and do something else. The turn goes
 on, and the lists there say whether it works or asks you something. `Enter` opens
-it again. If you leave eft, it asks first, and then stops what still works.
+it again. If you leave axolet, it asks first, and then stops what still works.
 
 A turn also ends when it has spent its [budget](settings.md#limits).
 
@@ -53,8 +53,8 @@ choice between them says yes to more than this one call. See
 Every conversation is kept. Open it from the screen, or by its id:
 
 ```sh
-eft list
-eft run --resume conv_01JE7Q
+axolet list
+axolet run --resume conv_01JE7Q
 ```
 
 It goes on in the folder it started in.
@@ -64,7 +64,7 @@ It goes on in the folder it started in.
 `-p` sends one message, prints the answer and exits:
 
 ```sh
-eft run -p 'What does this repo do?'
+axolet run -p 'What does this repo do?'
 ```
 
 It exits with `0` if the turn completed, `1` if it failed or ran out of

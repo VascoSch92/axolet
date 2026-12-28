@@ -52,7 +52,7 @@ const PEM: &[u8] = b"-----BEGIN ";
 
 /// What to look for.
 pub struct Contents {
-    /// The secrets that `eft.toml` names, by name.
+    /// The secrets that `axolet.toml` names, by name.
     known: Vec<(String, Secret)>,
     /// Those of them that are not looked for, and why, for the owner.
     unknown: Vec<String>,
@@ -113,7 +113,7 @@ impl Contents {
                 Some(_) => format!("is shorter than {} bytes", Secret::SHORTEST),
                 None => "is not set".into(),
             };
-            let why = format!("your secret `{name}`, which eft.toml names, {why}");
+            let why = format!("your secret `{name}`, which axolet.toml names, {why}");
             if !contents.unknown.contains(&why) {
                 contents.unknown.push(why);
             }
@@ -122,7 +122,7 @@ impl Contents {
         contents
     }
 
-    /// The secrets that `eft.toml` names and that are not looked for, each
+    /// The secrets that `axolet.toml` names and that are not looked for, each
     /// with why.
     pub(crate) fn unknown(&self) -> &[String] {
         &self.unknown
@@ -166,7 +166,7 @@ impl Contents {
     }
 
     /// How many texts and files were kept back, and what the first had, if
-    /// there is one. It can name a secret that `eft.toml` does not, so it is
+    /// there is one. It can name a secret that `axolet.toml` does not, so it is
     /// for the owner alone.
     pub(crate) fn kept_back(&self) -> Option<(usize, String)> {
         let kept = self.kept_back.lock();
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(contents.body(value.clone()).0, "null");
     }
 
-    /// Those that `eft.toml` does not name have no name here either.
+    /// Those that `axolet.toml` does not name have no name here either.
     #[test]
     fn all_that_the_secret_file_has_is_looked_for() {
         let dir = tempfile::tempdir().unwrap();

@@ -7,6 +7,6 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- build --strict
 
 uv run --no-project docs/cli.py \
-  crates/eft/tests/snapshots/help__the_help_of_each_command.snap > docs/pages/cli.md
+  crates/axolet/tests/snapshots/help__the_help_of_each_command.snap > docs/pages/cli.md
 
 exec uvx zensical==0.1.7 "$@"

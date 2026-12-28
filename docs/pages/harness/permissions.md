@@ -11,12 +11,12 @@
 
 ## What it asks about
 
-With the policy that eft ships, the agent may do this without asking:
+With the policy that axolet ships, the agent may do this without asking:
 
 - call a tool that touches nothing,
 - read files and folders inside the folder of the conversation.
 
-eft itself reads the `AGENTS.md` of that folder, without a question.
+axolet itself reads the `AGENTS.md` of that folder, without a question.
 
 It asks you about everything else: each change to a file, each command, each
 web page, and each read outside that folder. It also asks before it reads a file
@@ -29,7 +29,7 @@ can change that time in the [settings](../tui/settings.md).
 
 Each conversation has its own level. A new one starts with that of the
 [settings](../tui/settings.md#permissions). Change it with `/permissions` in the
-chat, or start with `eft run --allow`:
+chat, or start with `axolet run --allow`:
 
 | Level | What runs without asking |
 |---|---|
@@ -45,7 +45,7 @@ overrides a policy that says no: that call stays refused.
 !!! warning "Commands are not in a sandbox yet"
 
     A command you allow runs as you. It can read and change anything you can,
-    in any folder, and that includes `~/.eft/secrets.toml` with your keys. Read
+    in any folder, and that includes `~/.axolet/secrets.toml` with your keys. Read
     a command before you say yes, and use `all` only where that is fine.
 
 What the agent reads is sent to your model's provider. A web page is read by the
@@ -54,18 +54,18 @@ question. That answer can still repeat what a bad page says.
 
 ## Secrets
 
-Your keys are in `~/.eft/secrets.toml`, as plain text that only your user can
-read. eft refuses to use the file if others can.
+Your keys are in `~/.axolet/secrets.toml`, as plain text that only your user can
+read. axolet refuses to use the file if others can.
 
 ```sh
-eft secret set openai     # asks for the value, and does not show it
-eft secret list           # the names, never the values
-eft secret rm openai
+axolet secret set openai     # asks for the value, and does not show it
+axolet secret list           # the names, never the values
+axolet secret rm openai
 ```
 
 The [settings](../tui/settings.md#secrets) can do this too.
 
-`eft.toml` holds only the *name* of a secret, so your keys are never in the
+`axolet.toml` holds only the *name* of a secret, so your keys are never in the
 agent's git history.
 
 The agent can also run a command with one of your secrets, which it names and

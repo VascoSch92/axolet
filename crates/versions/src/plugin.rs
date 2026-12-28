@@ -1,8 +1,8 @@
 //! `plugin.toml`: what a plugin says it is. It is in the plugin's crate,
 //! next to its `Cargo.toml` (docs/10).
 //!
-//! It holds only what eft reads so far. A key that eft does not know is an
-//! error, as in `eft.toml`: a tier that is spelt wrong must not be passed
+//! It holds only what axolet reads so far. A key that axolet does not know is
+//! an error, as in `axolet.toml`: a tier that is spelt wrong must not be passed
 //! over in silence.
 
 use std::collections::BTreeSet;
@@ -257,7 +257,7 @@ impl Versions {
     ///
     /// A crate that it changes, or binds to a slot that did not have it,
     /// has a `plugin.toml`, with the kind that its slot takes and a tier
-    /// of that kind. A crate that eft ships may lack the file, in a source
+    /// of that kind. A crate that axolet ships may lack the file, in a source
     /// from before it was there: no candidate can add it.
     ///
     /// A plugin is changed by a change to its crate, and by one to the
@@ -424,7 +424,7 @@ mod tests {
         let dir = tmp.path();
         let init = Command::new("git").arg("init").arg("-q").arg(dir).output();
         assert!(init.unwrap().status.success());
-        fs::write(dir.join("eft.toml"), MAIN).unwrap();
+        fs::write(dir.join("axolet.toml"), MAIN).unwrap();
         // `a` and `b` say no tier: they have the strictest of their kind.
         for (name, says) in [
             ("m", Some(("messages", "gated"))),
@@ -441,12 +441,12 @@ mod tests {
         let context = |list: &str| {
             let text = MAIN.replace("[\"a\", \"free\", \"b\"]", list);
             assert_ne!(text, MAIN);
-            fs::write(dir.join("eft.toml"), text).unwrap();
+            fs::write(dir.join("axolet.toml"), text).unwrap();
         };
         let tools = |list: &str| {
             let text = MAIN.replace("[\"t\", \"s\"]", list);
             assert_ne!(text, MAIN);
-            fs::write(dir.join("eft.toml"), text).unwrap();
+            fs::write(dir.join("axolet.toml"), text).unwrap();
         };
         type Change<'a> = &'a dyn Fn();
         let cases: [(&str, bool, Change); 18] = [
@@ -473,7 +473,7 @@ mod tests {
             ("a new policy", false, &|| {
                 krate(dir, "q", Some(("policy", "free")), "1");
                 let two = MAIN.replace("[\"p\"]", "[\"p\", \"q\"]");
-                fs::write(dir.join("eft.toml"), two).unwrap();
+                fs::write(dir.join("axolet.toml"), two).unwrap();
             }),
             ("a free projection", false, &|| {
                 krate(dir, "free", None, "2")
