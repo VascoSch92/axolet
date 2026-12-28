@@ -164,7 +164,11 @@ impl World {
         };
         let manifest = w.source().join("axolet.toml");
         let was = fs::read_to_string(&manifest).unwrap();
-        fs::write(&manifest, was.replace("# stream = false", "stream = false")).unwrap();
+        let was = was.replace("# stream = false", "stream = false");
+        // By its path, so that a test finds it too: its `HOME` is another.
+        let store = w.store().to_str().unwrap().to_string();
+        let store = toml::Value::from(store);
+        fs::write(&manifest, format!("store = {store}\n{was}")).unwrap();
         git(&w.source(), &["commit", "-q", "-a", "-m", "no stream"]);
         w
     }
