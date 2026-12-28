@@ -6,16 +6,17 @@
 //!
 //! A message is a line of JSON, an object with one key: what it is, with its
 //! fields, as `{"done": {}}`. One that has a `size` is followed by as many raw
-//! bytes. A message, a field or a version that the other side does not know is
-//! an error, so every change here is another version. One program serves one
-//! workspace, and answers one message after the other.
+//! bytes. A message or a version that the other side does not know is an error. A
+//! field is not: each side passes over those that it does not know, so that one
+//! can be added. One program serves one workspace, and answers one message after
+//! the other.
 //!
 //! | axolet says | the program answers |
 //! |---|---|
-//! | `hello {protocol}` | `hello {protocol, version, platform, no_network, memory, life}`: what it can enforce. It needs no secret and no connection for that |
-//! | `open {name, dir, image, network: "none", memory_mb, life_s, now_ns, secrets}` and entries | `opened {memory_mb, life_s}`: what it holds the workspace to |
+//! | `hello {protocol}` | `hello {protocol, version, platform}`. It needs no secret and no connection for that |
+//! | `open {name, dir, image, network: "none", root: false, memory_mb, life_s, secrets}` and entries | `still {}`, at least once a minute until it is done, and then `opened {memory_mb, life_s, cpus, disk_mb}`: what it holds the workspace to. The last two can be left out |
 //! | `put {}` and entries | `done {}` |
-//! | `exec {argv, cwd, size}` and its stdin | `started {}`, any `out {stream, size}`, `ended {exit_code, links}`, and entries |
+//! | `exec {argv, cwd, size}` and its stdin | `started {}`, any `out {stream, size}`, `ended {exit_code, left_out}`, and entries |
 //! | `stop {}`, while a command runs | the same `ended` and entries, soon |
 //! | `remove {name, secrets}` | `removed {}`, also if there is none |
 //!
@@ -24,26 +25,34 @@
 //! The entries are `dir {path}`, `file {path, mode, mtime_ns, size}` and
 //! `gone {path}`, which is a file or a directory with all in it, and then
 //! `end {}`. A path is relative to the workspace, and a directory comes before
-//! what is in it. A time is by the clock of axolet, which was at `now_ns` when it
-//! said `open`: the program adds to each what its own clock was ahead then, and
-//! takes it off again. So the two need not agree, the files keep their order,
-//! and `make` can go by it. Those after `ended` are all that is in the workspace, not
-//! what changed. There a `same {path}` is a file as both sides last had it, and
-//! none is `gone`. A link is no entry: it stays with the program, which only
-//! says how many `links` there are. A hard link is a file.
+//! what is in it. A time is since 1970, by the clock of this machine. If the one
+//! at the service is another, the program always adds the same difference, so
+//! that the files keep their order and `make` can go by it. Those after `ended`
+//! are all that is in the workspace, not what changed. There a `same {path}` is a
+//! file as both sides last had it, and none is `gone`.
 //!
-//! What the program has to see to:
+//! What a program that is right does:
 //!
-//! - A command sees the workspace at the path `dir`, and of what the commands
+//! - A command reaches no network. It is no root, can't become it, and owns the
+//!   files. It sees the workspace at the path `dir`, and of what the commands
 //!   before it wrote nothing else.
-//! - Nothing that a command started runs once it has `ended`.
+//! - The commands get no more memory than `memory_mb` together, however much the
+//!   machine around them has.
+//! - No workspace outlives its `life_s`, whatever happens here.
+//! - Nothing that a command started runs once it has `ended`. If a signal ended
+//!   it, its `exit_code` is 128 and the number of that.
 //! - `stop` when no command runs is nothing: that one has just ended.
+//! - What is no file and no directory is no entry: a link, a pipe, a socket. Nor
+//!   is what has a name that is not UTF-8. `left_out` says how many those are, and
+//!   the commands go on seeing them. A hard link is a file.
+//! - A link at the path of an entry, or above it, is replaced and never followed.
+//! - It says `same` only of a file that nothing wrote to. A command can set the
+//!   time of one back, so the size and the time are not enough to tell.
 //! - `remove` touches the workspace of that name alone.
 //! - When its stdin ends, axolet is gone: it removes its workspace and ends.
-//! - No workspace outlives its `life_s`, whatever happens here.
 
-use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{self, DirBuilder, Permissions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
@@ -62,23 +71,24 @@ use types::Claims;
 
 use crate::container::image;
 use crate::provider::{
-    Dir, Provider, Reaped, Stuck, Workspace, WorkspaceSpec, clean, clear, dead, inside, open,
-    starts_in,
+    Dir, Provider, Reaped, Stuck, Workspace, WorkspaceSpec, all, clean, clear, clear_all, dead,
+    inside, open, starts_in,
 };
 use crate::walk::{COPY_FILES, COPY_LIMIT};
 use crate::{
-    CUT, Command, ExecReport, File, GatewayError, OUTPUT_LIMIT, Out, POLL, Pipe, Result,
-    SandboxBackend, Secret, Stop, failed, kill_group,
+    CUT, Command, ExecReport, File, GatewayError, OUTPUT_LIMIT, Out, POLL, Result, SandboxBackend,
+    Secret, Stop, failed, kill_group, mask, mask_output,
 };
 
 /// The version of the protocol above.
 const PROTOCOL: u32 = 1;
 
 /// How long the program may take for an answer (W1), and how many times as long
-/// to set up a workspace, for which a service may have to fetch an image, and to
-/// take or give the files.
+/// to set up a workspace, for which a service may have to build an image, to say
+/// that it is still at that, and to take or give the files.
 const ANSWERS: Duration = Duration::from_secs(60);
-const OPENS: u32 = 15;
+const OPENS: u32 = 90;
+const STILL: u32 = 2;
 const COPIES: u32 = 10;
 
 /// How much longer than its run a workspace may live, in seconds: its files are
@@ -94,19 +104,19 @@ const SHOWN: usize = 500;
 const TOO_MUCH: &str = "the workspace holds more than 256 MiB or 100,000 files";
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case")]
 enum Said {
     Hello {
         protocol: u32,
         version: String,
         platform: String,
-        no_network: bool,
-        memory: bool,
-        life: bool,
     },
+    Still {},
     Opened {
         memory_mb: u32,
         life_s: u32,
+        cpus: Option<f64>,
+        disk_mb: Option<u64>,
     },
     Done {},
     Started {},
@@ -116,7 +126,7 @@ enum Said {
     },
     Ended {
         exit_code: i32,
-        links: u64,
+        left_out: u64,
     },
     Removed {},
     Error {
@@ -128,7 +138,8 @@ enum Said {
     File {
         path: String,
         mode: u32,
-        mtime_ns: u64,
+        /// A command can set any, so none is an error.
+        mtime_ns: serde_json::Number,
         size: u64,
     },
     Same {
@@ -212,16 +223,14 @@ impl External {
 
     /// Words of the program: with none of its secrets, on one line, cut, and
     /// with nothing that could take over the terminal.
-    fn words(&self, text: &str) -> String {
-        let mut text = text.to_string();
-        for (_, secret) in self.secrets.iter() {
-            let quoted = serde_json::Value::from(secret.expose()).to_string();
-            for form in [secret.expose(), &quoted[1..quoted.len() - 1]] {
-                if !form.is_empty() {
-                    text = text.replace(form, "***");
-                }
-            }
-        }
+    fn words(&self, text: &[u8], cut: bool) -> String {
+        let quoted = |s: &&str| serde_json::Value::from(*s).to_string();
+        let values: Vec<_> = self.told().into_values().collect();
+        let quoted: Vec<_> = values.iter().map(quoted).collect();
+        let inner = quoted.iter().map(|q| &q[1..q.len() - 1]);
+        let all: Vec<_> = values.iter().copied().chain(inner).collect();
+        let text = mask(text, &all, cut);
+        let text = String::from_utf8_lossy(&text);
         let odd = |c: char| {
             let turns = matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
                 | '\u{2066}'..='\u{2069}');
@@ -295,9 +304,6 @@ impl External {
             protocol,
             version,
             platform,
-            no_network,
-            memory,
-            life,
         } = talk.answer(1)?
         else {
             return Err(talk.odd("no `hello`"));
@@ -305,15 +311,6 @@ impl External {
         if protocol != PROTOCOL {
             let why = format!("it speaks version {protocol} of the protocol, not {PROTOCOL}");
             return Err(self.no(why));
-        }
-        for (can, what) in [
-            (no_network, "keep a command from the network"),
-            (memory, "hold a command to its memory"),
-            (life, "end a workspace after a time"),
-        ] {
-            if !can {
-                return Err(self.no(format!("it can't {what}, which a run needs")));
-            }
         }
         // It becomes part of the plan.
         let plain = |text: &String| {
@@ -335,9 +332,7 @@ impl External {
             unsafe { libc::killpg(*group, libc::SIGKILL) };
         }
         // The files go in any case.
-        for half in ["", ".new", ".old"] {
-            let _ = clear(&self.root.join(format!("{workspace}{half}")));
-        }
+        let _ = clear_all(&self.root.join(workspace));
         let mut talk = self.start().map_err(Stuck::Engine)?;
         talk.ask(json!({"remove": {"name": workspace, "secrets": self.told()}}));
         match talk.answer(1) {
@@ -408,7 +403,7 @@ impl Talk {
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
             Ok(Got::Said(Said::Error { text })) => {
                 self.refused = true;
-                return Err(self.of.no(self.of.words(&text)));
+                return Err(self.of.no(self.of.words(text.as_bytes(), false)));
             }
             Ok(Got::Over(why)) => why,
             Err(_) => "it ended".into(),
@@ -416,14 +411,9 @@ impl Talk {
         };
         // What it wrote to stderr comes on another way.
         thread::sleep(POLL * 5);
-        let mut errors = locked(&self.errors).clone();
-        if errors.len() == LINE {
-            // A secret may be cut there.
-            let longest = self.of.secrets.iter().map(|(_, s)| s.expose().len());
-            errors.truncate(LINE - longest.max().unwrap_or(0).min(LINE));
-        }
-        let text = format!("{why}. {}", String::from_utf8_lossy(&errors));
-        Err(self.of.no(self.of.words(&text)))
+        let errors = locked(&self.errors).clone();
+        let text = [why.as_bytes(), b". ", &errors].concat();
+        Err(self.of.no(self.of.words(&text, errors.len() == LINE)))
     }
 
     fn within(&mut self, until: Instant) -> Result<Got> {
@@ -514,6 +504,15 @@ fn nanos(time: SystemTime) -> u64 {
         .as_nanos() as u64
 }
 
+/// Whether a file with that name can't be here though it can be there: the name
+/// is too long or none for this file system, or another differs from it only in
+/// what this one does not tell apart, as `a` and `A`.
+fn cant_be(e: &io::Error) -> bool {
+    use io::ErrorKind::{AlreadyExists, InvalidFilename};
+    let name = matches!(e.kind(), AlreadyExists | InvalidFilename);
+    name || e.raw_os_error() == Some(libc::EILSEQ)
+}
+
 /// What both sides have, by path: a directory is `None`.
 type Known = BTreeMap<String, Option<Stamp>>;
 
@@ -564,6 +563,26 @@ pub fn workspaces(root: &Path) -> io::Result<[usize; 2]> {
     let locks = |e: &&fs::DirEntry| e.path().extension().is_some_and(|x| x == "lock");
     let (all, left) = (entries.iter().filter(locks).count(), dead(root)?.len());
     Ok([all - left.min(all), left])
+}
+
+/// Removes the files of the workspaces in `root` that a stopped axolet left. It
+/// needs no program. With `over` it also forgets those whose longest life is
+/// over: nothing is left of them elsewhere.
+pub fn clear_left(root: &Path, over: bool) -> Result<()> {
+    if !root.exists() {
+        return Ok(());
+    }
+    let _turn = all(root)?;
+    for (name, lock) in dead(root).map_err(failed)? {
+        clear_all(&root.join(name)).map_err(failed)?;
+        let lives = fs::read_to_string(&lock).ok().and_then(|s| s.parse().ok());
+        let made = fs::metadata(&lock).and_then(|is| is.modified());
+        let age = made.map_or(Duration::ZERO, |at| at.elapsed().unwrap_or_default());
+        if over && lives.is_some_and(|lives| age > Duration::from_secs(lives)) {
+            fs::remove_file(&lock).map_err(failed)?;
+        }
+    }
+    Ok(())
 }
 
 /// Makes `link` lead to a directory in `/tmp` that is yours alone. The path of a
@@ -627,37 +646,62 @@ impl Provider for External {
         away(&self.root)?;
         let of = self.clone();
         let dir = Dir::new(&self.root, spec, Arc::new(move |name, _| of.reap(name)))?;
-        let now = all_in(Path::new(&dir.path))?;
         let life_s = spec.seconds.saturating_add(LONGER);
+        // For whoever finds it if this axolet is stopped.
+        let over = u64::from(life_s) + (self.answers * OPENS).as_secs();
+        fs::write(format!("{}.lock", dir.path), over.to_string()).map_err(failed)?;
+        let now = all_in(Path::new(&dir.path))?;
         {
             // Not once all are removed.
             let _open = open();
             locked(&self.running).insert(dir.name.clone(), talk.child.id() as i32);
             talk.ask(json!({"open": {
-                "name": dir.name, "dir": dir.path, "image": image, "network": "none",
-                "memory_mb": spec.memory_mb, "life_s": life_s, "now_ns": nanos(SystemTime::now()),
-                "secrets": self.told(),
+                "name": dir.name, "dir": dir.path, "image": image,
+                "network": "none", "root": false,
+                "memory_mb": spec.memory_mb, "life_s": life_s, "secrets": self.told(),
             }}));
         }
         talk.send(Path::new(&dir.path), &Known::new(), &now, true)?;
+        let until = talk.until(OPENS);
+        let said = loop {
+            match talk.message(until.min(talk.until(STILL)))? {
+                Said::Still {} => {}
+                said => break said,
+            }
+        };
         let Said::Opened {
             memory_mb: held,
-            life_s: s,
-        } = talk.answer(OPENS)?
+            life_s: lives,
+            cpus,
+            disk_mb,
+        } = said
         else {
             return Err(talk.odd("no `opened`"));
         };
-        if !(1..=spec.memory_mb).contains(&held) || !(1..=life_s).contains(&s) {
-            let asked = format!("not to {} MiB and {life_s} s", spec.memory_mb);
-            let why = format!("it holds the workspace to {held} MiB and {s} s, {asked}");
+        let asked = spec.memory_mb;
+        if !(1..=asked).contains(&held) || !(spec.seconds..=life_s).contains(&lives) {
+            let why = format!(
+                "it holds the workspace to {held} MiB and {lives} s, not to {asked} MiB and {} to \
+                 {life_s} s",
+                spec.seconds
+            );
             return Err(self.no(why));
         }
+        let mut says = Vec::new();
+        if held < asked {
+            says.push(format!("{held} MiB of memory, not {asked}"));
+        }
+        says.extend(cpus.map(|n| format!("{n} CPUs")));
+        says.extend(disk_mb.map(|n| format!("{n} MiB of disk")));
         Ok(Box::new(Opened {
             state: Mutex::new(State {
                 talk: Ok(talk),
-                known: now,
-                links: 0,
+                files: Files {
+                    known: now,
+                    ..Files::default()
+                },
             }),
+            says,
             dir,
         }))
     }
@@ -671,12 +715,23 @@ struct Opened {
     /// First, so that its program ends before the workspace is removed.
     state: Mutex<State>,
     dir: Dir,
+    /// What it said of the machine, to show.
+    says: Vec<String>,
 }
 
 struct State {
     talk: std::result::Result<Talk, Over>,
+    files: Files,
+}
+
+#[derive(Default)]
+struct Files {
+    /// What both sides have.
     known: Known,
-    links: u64,
+    /// What the program has and can't be here, by its name.
+    odd: HashSet<String>,
+    /// How many those are, with what the program left out.
+    missing: u64,
 }
 
 /// Why nothing runs in a workspace any more, so that what is here is not what
@@ -689,20 +744,19 @@ impl Opened {
     fn command(
         &self,
         talk: &mut Talk,
-        (known, links): (&mut Known, &mut u64),
+        files: &mut Files,
         cmd: &Command,
         stop: Stop,
-        out: Out,
     ) -> std::result::Result<Result<ExecReport>, Over> {
         let dir = Path::new(&self.dir.path);
         let now = all_in(dir)?;
-        if now != *known {
+        if now != files.known {
             talk.ask(json!({"put": {}}));
-            talk.send(dir, known, &now, false)?;
+            talk.send(dir, &files.known, &now, false)?;
             let Said::Done {} = talk.answer(COPIES)? else {
                 return Err(talk.odd("no `done`").into());
             };
-            *known = now;
+            files.known = now;
         }
         let (argv, size) = (&cmd.argv, cmd.stdin.len());
         talk.ask(json!({"exec": {"argv": argv, "cwd": cmd.cwd, "size": size}}));
@@ -728,9 +782,9 @@ impl Opened {
             match talk.got(Instant::now() + POLL)? {
                 None => {}
                 Some(Got::Said(Said::Out { stream, size })) => {
-                    let (n, pipe) = match stream {
-                        1 => (0, Pipe::Stdout),
-                        2 => (1, Pipe::Stderr),
+                    let n = match stream {
+                        1 => 0,
+                        2 => 1,
                         _ => return Err(talk.odd("an `out` of no stream").into()),
                     };
                     if size > LINE as u64 {
@@ -746,23 +800,23 @@ impl Opened {
                             some.truncate(room);
                             some.extend(CUT.as_bytes());
                         }
-                        out(pipe, &some);
                         kept[n].extend(some);
                         Ok(())
                     })?;
                 }
                 Some(Got::Said(Said::Ended {
                     exit_code,
-                    links: now,
+                    left_out,
                 })) => {
-                    *links = now;
+                    files.missing = left_out;
                     break exit_code;
                 }
                 Some(_) => return Err(talk.odd("no `ended`").into()),
             }
         };
-        self.take(talk, known)?;
-        let [stdout, stderr] = kept;
+        self.take(talk, files)?;
+        let secrets: Vec<_> = talk.of.told().into_values().collect();
+        let [stdout, stderr] = kept.map(|kept| mask_output(&kept, &secrets));
         let report = ExecReport {
             exit_code,
             stdout,
@@ -774,7 +828,9 @@ impl Opened {
 
     /// Puts what the program has in the place of what is here, once all of it is
     /// there and right.
-    fn take(&self, talk: &mut Talk, known: &mut Known) -> std::result::Result<(), Over> {
+    fn take(&self, talk: &mut Talk, files: &mut Files) -> std::result::Result<(), Over> {
+        // Of the last time: the program has them as this side does.
+        let before = std::mem::take(&mut files.odd);
         let until = talk.until(COPIES);
         let dir = Path::new(&self.dir.path);
         let [new, old] = [".new", ".old"].map(|half| format!("{}{half}", self.dir.path));
@@ -787,8 +843,9 @@ impl Opened {
                 Said::End {} => break,
                 Said::Dir { path } => (path, 0),
                 Said::File { path, size, .. } => (path, *size),
-                Said::Same { path } => match known.get(path) {
+                Said::Same { path } => match files.known.get(path) {
                     Some(Some(file)) => (path, file.size),
+                    _ if before.contains(path) => (path, 0),
                     _ => return Err(talk.odd("a `same` that is no file here").into()),
                 },
                 _ => return Err(talk.odd("no entry of a workspace").into()),
@@ -803,43 +860,64 @@ impl Opened {
             let to = inside(new, path)
                 .ok()
                 .filter(|_| plain.as_os_str() == &**path);
-            let shown = talk.of.words(path);
+            let shown = talk.of.words(path.as_bytes(), false);
             let to = to.ok_or_else(|| talk.odd(&format!("`{shown}` is no path in a workspace")))?;
-            // As the second of two names that differ in their case alone, on a Mac.
-            let at = |e: io::Error| talk.of.no(format!("`{shown}` can't be made here: {e}"));
-            match said {
-                Said::Dir { .. } => fs::create_dir(&to).map_err(at)?,
-                Said::Same { path } => fs::hard_link(dir.join(path), &to).map_err(at)?,
-                Said::File { mode, mtime_ns, .. } => {
-                    let file = OpenOptions::new().write(true).create_new(true).open(&to);
-                    let mut file = file.map_err(at)?;
-                    talk.bytes(bytes, until, &mut |some| {
-                        file.write_all(some).map_err(failed)
-                    })?;
-                    let mode = Permissions::from_mode(mode & 0o777 | 0o600);
-                    file.set_permissions(mode).map_err(failed)?;
-                    let changed = UNIX_EPOCH + Duration::from_nanos(mtime_ns);
-                    file.set_modified(changed).map_err(failed)?;
+            let above = path.rsplit_once('/').map(|(above, _)| above);
+            let odd = above.is_some_and(|above| files.odd.contains(above))
+                || matches!(said, Said::Same { .. }) && before.contains(path);
+            let mut file = None;
+            let made = match &said {
+                _ if odd => Err(io::ErrorKind::AlreadyExists.into()),
+                Said::Same { path } => fs::hard_link(dir.join(path), &to),
+                Said::Dir { .. } => fs::create_dir(&to),
+                _ => fs::File::create_new(&to).map(|new| file = Some(new)),
+            };
+            match made {
+                Ok(()) => {}
+                Err(e) if cant_be(&e) => {
+                    files.missing = files.missing.saturating_add(1);
+                    files.odd.insert(path.clone());
                 }
-                _ => unreachable!("it is an entry"),
+                Err(e) => {
+                    let why = format!("`{shown}` can't be made here: {e}");
+                    return Err(talk.of.no(why).into());
+                }
+            }
+            let Said::File { mode, mtime_ns, .. } = &said else {
+                continue;
+            };
+            talk.bytes(bytes, until, &mut |some| match &mut file {
+                Some(file) => file.write_all(some).map_err(failed),
+                None => Ok(()),
+            })?;
+            if let Some(file) = file {
+                let mode = Permissions::from_mode(mode & 0o777 | 0o600);
+                file.set_permissions(mode).map_err(failed)?;
+                // One before 1970 is 0, and one that is too late the last.
+                let far = mtime_ns.as_f64().unwrap_or_default() as u64;
+                let ns = mtime_ns.as_u64().unwrap_or(far);
+                // This system may not have it.
+                let _ = file.set_modified(UNIX_EPOCH + Duration::from_nanos(ns));
             }
         }
         fs::rename(dir, old).map_err(failed)?;
         fs::rename(new, dir).map_err(failed)?;
         clear(old).map_err(failed)?;
-        *known = all_in(dir)?;
+        files.known = all_in(dir)?;
         Ok(())
     }
 }
 
 impl SandboxBackend for Opened {
+    /// The output is there at the end alone: in parts it can't be looked through
+    /// for a secret.
     fn exec(
         &self,
         cmd: &Command,
         _claims: &Claims,
         env: &[(String, Secret)],
         stop: Stop,
-        out: Out,
+        _out: Out,
     ) -> Result<ExecReport> {
         if !env.is_empty() {
             let why = "a workspace of a provider gets no secret";
@@ -852,9 +930,9 @@ impl SandboxBackend for Opened {
         let cmd = Command { cwd, ..cmd.clone() };
         let too_much = || failed(TOO_MUCH);
         let mut state = locked(&self.state);
-        let State { talk, known, links } = &mut *state;
+        let State { talk, files } = &mut *state;
         let ran = match talk {
-            Ok(talk) => self.command(talk, (known, links), &cmd, stop, out),
+            Ok(talk) => self.command(talk, files, &cmd, stop),
             Err(over) => return Err(over.clone().unwrap_or_else(too_much)),
         };
         ran.unwrap_or_else(|over| {
@@ -878,8 +956,21 @@ impl Workspace for Opened {
         }
     }
 
-    fn links(&self) -> u64 {
-        locked(&self.state).links
+    fn over(&self) -> Option<String> {
+        let state = locked(&self.state);
+        let over = state.talk.as_ref().err()?.clone();
+        Some(over.map_or(TOO_MUCH.into(), |e| e.to_string()))
+    }
+
+    fn says(&self) -> Vec<String> {
+        let mut says = self.says.clone();
+        let missing = locked(&self.state).files.missing;
+        if missing > 0 {
+            says.push(format!(
+                "{missing} links or odd names that were not brought back, so no test sees them"
+            ));
+        }
+        says
     }
 
     fn close(self: Box<Self>) -> Result<()> {

@@ -11,7 +11,7 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use gateway::{External, Provider, Secrets, digest, workspaces};
+use gateway::{External, Provider, Secrets, clear_left, digest, workspaces};
 use serde::{Deserialize, Serialize};
 use train::ProviderName;
 
@@ -178,8 +178,9 @@ pub(crate) fn find(name: &str, store: &Path, secrets: &dyn Secrets) -> Result<Ex
 }
 
 /// Removes what a stopped axolet left with the providers that you installed, of
-/// the runs of `store`: an error for each that it can't.
-pub(crate) fn clean(store: &Path) -> Vec<String> {
+/// the runs of `store`: the files here in any case, and the workspaces of those
+/// that `asks` names. Returns an error for each that it can't.
+pub(crate) fn clean(store: &Path, asks: &dyn Fn(&str) -> bool) -> Vec<String> {
     let all = fs::read_dir(root(store, ""))
         .into_iter()
         .flatten()
@@ -187,12 +188,19 @@ pub(crate) fn clean(store: &Path) -> Vec<String> {
     let names = all.filter_map(|e| e.file_name().into_string().ok());
     let own = names.filter(|name| check(name).is_ok());
     let clean = |name: String| -> Result<(), Error> {
-        // Most have none, and then neither program nor secret is needed.
-        if let Ok([_, 0]) = workspaces(&root(store, &name)) {
+        let root = root(store, &name);
+        clear_left(&root, false)?;
+        let none = || matches!(workspaces(&root), Ok([_, 0]));
+        if !asks(&name) || none() {
             return Ok(());
         }
         let path = crate::default_secrets().unwrap_or_default();
-        Ok(find(&name, store, &FileSecrets::open(&path)?)?.clean()?)
+        let own = FileSecrets::open(&path).and_then(|secrets| find(&name, store, &secrets));
+        let Err(e) = own.and_then(|own| Ok(own.clean()?)) else {
+            return Ok(());
+        };
+        clear_left(&root, true)?;
+        if none() { Ok(()) } else { Err(e) }
     };
     own.filter_map(|name| clean(name).err())
         .map(|e| e.to_string())
@@ -219,7 +227,7 @@ pub fn uninstall(name: &str) -> Result<(), Error> {
     let store = idle(name)?;
     let root = root(&store, name);
     if workspaces(&root).map_err(|e| at(&root, e))? != [0, 0] {
-        let left = clean(&store).join("; ");
+        let left = clean(&store, &|of| of == name).join("; ");
         if !left.is_empty() {
             return no(format!(
                 "`{name}` stays, since what it opened could not be removed: {left}"
@@ -249,9 +257,10 @@ fn check(name: &str) -> Result<(), Error> {
     if ProviderName::ALL.iter().any(|own| own.name() == name) {
         return no(format!("`{name}` is a provider that axolet has itself"));
     }
-    if !FileSecrets::is_name(name) || name.starts_with('.') {
+    // Some file systems tell no `a` from `A`.
+    if name != name.to_lowercase() || !FileSecrets::is_name(name) || name.starts_with('.') {
         return no(format!(
-            "`{name}` is no name of a provider: use letters, digits, `-`, `_` and `.`"
+            "`{name}` is no name of a provider: use small letters, digits, `-`, `_` and `.`"
         ));
     }
     Ok(())

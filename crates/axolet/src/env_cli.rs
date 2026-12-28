@@ -118,8 +118,11 @@ pub fn run(args: EnvArgs) -> ExitCode {
     }
     done(match args.command {
         EnvCommand::Make(args) => make(args),
-        EnvCommand::Run { id, yes, provider } => run_in(&id, yes, provider),
-        EnvCommand::List => list(),
+        EnvCommand::Run { id, yes, provider } => {
+            let provider = provider.as_deref();
+            with(provider, |e, s| run_in((e, s), &id, yes, provider))
+        }
+        EnvCommand::List => with(None, |envs, _| list(envs)),
     })
 }
 
@@ -127,8 +130,12 @@ pub(crate) fn said(e: harness::Error) -> String {
     clean(&e.to_string())
 }
 
-/// With the provider, if you name one and agree that it gets the files.
-fn open(provider: Option<&str>) -> Result<(Envs, Arc<FileSecrets>), String> {
+/// Does `what` with the environments. With a provider, if you name one and agree
+/// that it gets the files.
+fn with(
+    provider: Option<&str>,
+    what: impl FnOnce(&Envs, &FileSecrets) -> Result<(), String>,
+) -> Result<(), String> {
     let source = harness::default_source().ok_or("HOME is not set")?;
     let path = harness::default_secrets().ok_or("HOME is not set")?;
     let secrets = Arc::new(FileSecrets::open(&path).map_err(said)?);
@@ -139,11 +146,21 @@ fn open(provider: Option<&str>) -> Result<(Envs, Arc<FileSecrets>), String> {
              what the agent and the tests run there, and what that prints. With tests it also gets\n\
              their files, the expected answers and the known fix."
         );
-        if !provider_cli::agreed(&format!("Send all that to `{name}`?"))? {
+        if !provider_cli::only_you(&format!("Send all that to `{name}`?"))? {
             return Err("nothing was sent".into());
         }
     }
-    Ok((envs, secrets))
+    clean_up(&envs);
+    let did = what(&envs, &secrets);
+    clean_up(&envs);
+    did
+}
+
+/// What can't be removed is said, and stands in the way of nothing.
+fn clean_up(envs: &Envs) {
+    if let Err(e) = envs.clean() {
+        eprintln!("axolet: {}", said(e));
+    }
 }
 
 const STOPPED: &str = "no answer: it was stopped there";
@@ -162,7 +179,7 @@ fn ask(question: &str, default: &str) -> Result<String, String> {
 }
 
 /// Only a yes is one.
-fn agreed(question: &str) -> Result<bool, String> {
+pub fn agreed(question: &str) -> Result<bool, String> {
     match &*answer(&format!("{question} [y/N]: "))? {
         "" => Err(STOPPED.into()),
         answer => Ok(["y", "yes"].contains(&&*answer.trim().to_lowercase())),
@@ -185,11 +202,14 @@ fn make(args: MakeArgs) -> Result<(), String> {
     if args.yes && args.test.is_empty() && (args.fixed.is_some() || !args.test_file.is_empty()) {
         return Err("--fixed and --test-file are for tests: give one with --test".into());
     }
-    let provider = args.provider.as_deref();
-    if let (Some(name), None) = (provider, &args.image) {
+    let provider = args.provider.clone();
+    if let (Some(name), None) = (&provider, &args.image) {
         return Err(format!("`{name}` needs --image <image>@sha256:<digest>"));
     }
-    let (envs, _) = open(provider)?;
+    with(provider.as_deref(), |envs, _| make_in(envs, args))
+}
+
+fn make_in(envs: &Envs, args: MakeArgs) -> Result<(), String> {
     let start = envs
         .start(&ConversationId(args.conversation))
         .map_err(said)?;
@@ -320,9 +340,9 @@ fn right(test: Test, ask_for: bool) -> Result<Option<Test>, String> {
     Ok(right.then_some(test))
 }
 
-fn list() -> Result<(), String> {
+fn list(envs: &Envs) -> Result<(), String> {
     let mut out = io::stdout().lock();
-    for env in open(None)?.0.list().map_err(said)? {
+    for env in envs.list().map_err(said)? {
         let line = match env.shown {
             None => format!("{}  held back by training", env.id),
             Some(e) => {
@@ -345,12 +365,15 @@ fn list() -> Result<(), String> {
     Ok(())
 }
 
-fn run_in(id: &str, yes: bool, provider: Option<String>) -> Result<(), String> {
-    let provider = provider.as_deref();
-    let (envs, secrets) = open(provider)?;
+fn run_in(
+    (envs, secrets): (&Envs, &FileSecrets),
+    id: &str,
+    yes: bool,
+    provider: Option<&str>,
+) -> Result<(), String> {
     let ready = envs.ready(id).map_err(said)?;
     let key = ready.model.key.as_ref();
-    has_key(key.map(|key| &*key.secret), &secrets)?;
+    has_key(key.map(|key| &*key.secret), secrets)?;
     tell(&ready, provider);
     if !yes && !agreed("Run it?")? {
         println!("Nothing was run, and no model was asked.");
@@ -369,16 +392,11 @@ fn run_in(id: &str, yes: bool, provider: Option<String>) -> Result<(), String> {
         (_, RunEnd::SetupFailed) => return Err(format!("it could not be set up{why}")),
         (Some(grade), _) if grade.passed => println!("The agent passed."),
         (Some(_), _) => println!("The agent failed{why}."),
-        (None, RunEnd::Ungraded) => println!("The tests gave no grade{why}."),
+        (None, RunEnd::Ungraded) => {}
         (None, _) => println!("The agent is done. There is no grade: it has no tests."),
     }
-    let links = run.workspace.map_or(0, |workspace| workspace.links());
-    if links > 0 {
-        let tests = match report.grade {
-            Some(_) => " The tests ran without them, so what needs one fails.",
-            None => "",
-        };
-        println!("Links in its workspace that were not brought back: {links}.{tests}");
+    for says in run.workspace.iter().flat_map(|workspace| workspace.says()) {
+        println!("Its workspace had {says}.");
     }
     if report.end == RunEnd::Limit {
         println!("It was stopped at a limit.");
@@ -396,7 +414,10 @@ fn run_in(id: &str, yes: bool, provider: Option<String>) -> Result<(), String> {
             store.display()
         );
     }
-    Ok(())
+    match report.end {
+        RunEnd::Ungraded => Err(format!("there is no grade{why}")),
+        _ => Ok(()),
+    }
 }
 
 /// What a run may take, before anything is sent.

@@ -68,6 +68,16 @@ impl Fixture {
             answers: answers.into(),
         }
     }
+
+    /// A workspace for what the host itself does with files. It has no answers.
+    pub fn plain(&self, spec: &WorkspaceSpec) -> Result<Box<dyn Workspace>> {
+        self.played(spec, vec![])
+    }
+
+    fn played(&self, spec: &WorkspaceSpec, answers: Vec<Answer>) -> Result<Box<dyn Workspace>> {
+        let dir = Dir::new(&self.root, spec, Arc::new(|_, _| Ok(())))?;
+        Ok(Box::new(Played { dir, answers }))
+    }
 }
 
 /// The path and the hash in the name of a runtime.
@@ -105,10 +115,7 @@ impl Provider for Fixture {
             return Err(bad(format!("the file is now sha256:{is}")));
         }
         let answers = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
-        Ok(Box::new(Played {
-            dir: Dir::new(&self.root, spec, Arc::new(|_, _| Ok(())))?,
-            answers,
-        }))
+        self.played(spec, answers)
     }
 
     fn clean(&self) -> Result<()> {

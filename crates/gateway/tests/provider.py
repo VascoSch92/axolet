@@ -64,12 +64,11 @@ def wipe(path):
 
 
 class Workspace:
-    def __init__(self, name, dir, image, network, memory_mb, life_s, now_ns, secrets):
-        self.ahead = time.time_ns() - now_ns
+    def __init__(self, name, dir, image, network, root, memory_mb, life_s, secrets, **_):
         self.name, self.dir, self.image, self.memory = name, dir, image, memory_mb
         self.root = os.path.join(STORE, name)
-        if network != "none":
-            raise Exception("it only knows `none`")
+        if (network, root) != ("none", False):
+            raise Exception("it only knows no network and no root")
         volumes = ["image", "inspect", "--format={{range $at, $_ := .Config.Volumes}}{{$at}} {{end}}"]
         if docker(*volumes, image).returncode != 0:
             asked("pull", "--quiet", image)
@@ -100,13 +99,13 @@ class Workspace:
                 with open(path, "wb") as f:
                     f.write(data)
                 os.chmod(path, fields["mode"])
-                then = fields["mtime_ns"] + self.ahead
+                then = fields["mtime_ns"]
                 os.utime(path, ns=(then, then))
         self.had = self.stamps()
 
     def all(self):
-        """The directories, the files and how many links there are."""
-        dirs, files, links = [], [], 0
+        """The directories, the files and how many others there are."""
+        dirs, files, left_out = [], [], 0
         left = [""]
         while left:
             rel = left.pop()
@@ -116,14 +115,17 @@ class Workspace:
                 continue
             for entry in entries:
                 path, is_ = rel + entry.name, entry.stat(follow_symlinks=False)
+                if any("\udc80" <= c <= "\udcff" for c in entry.name):
+                    left_out += 1
+                    continue
                 if stat.S_ISDIR(is_.st_mode):
                     dirs.append(path)
                     left.append(path + "/")
                 elif stat.S_ISREG(is_.st_mode):
                     files.append((path, is_))
-                elif stat.S_ISLNK(is_.st_mode):
-                    links += 1
-        return dirs, sorted(files, key=lambda f: f[0]), links
+                else:
+                    left_out += 1
+        return dirs, sorted(files, key=lambda f: f[0]), left_out
 
     def stamps(self):
         return {path: self.stamp(s) for path, s in self.all()[1]}
@@ -181,8 +183,8 @@ class Workspace:
         self.give(runs.returncode)
 
     def give(self, code):
-        dirs, files, links = self.all()
-        say("ended", exit_code=code, links=links)
+        dirs, files, left_out = self.all()
+        say("ended", exit_code=code, left_out=left_out)
         for path in dirs:
             say("dir", path=path)
         same = 0
@@ -195,11 +197,34 @@ class Workspace:
                     continue
             with open(os.path.join(self.root, path), "rb") as f:
                 data = f.read()
-            changed = s.st_mtime_ns - self.ahead
+            changed = s.st_mtime_ns
             mode = stat.S_IMODE(s.st_mode)
             say("file", data, path=path, mode=mode, mtime_ns=changed, size=len(data))
         say("end")
         self.had = self.stamps()
+
+
+def opened(fields):
+    here = Workspace(**fields)
+    here.take()
+    return here
+
+
+def still(does):
+    """Says that it is still at it, until it is done."""
+    done = threading.Event()
+
+    def tell():
+        while not done.wait(20):
+            say("still")
+
+    tells = threading.Thread(target=tell)
+    tells.start()
+    try:
+        return does()
+    finally:
+        done.set()
+        tells.join()
 
 
 def serve():
@@ -211,11 +236,9 @@ def serve():
                 version, platform = asked(
                     "version", "--format={{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}"
                 ).split(" ")
-                can = {"no_network": True, "memory": True, "life": True}
-                say("hello", protocol=1, version=f"docker {version}", platform=platform, **can)
+                say("hello", protocol=1, version=f"docker {version}", platform=platform)
             elif what == "open":
-                here = Workspace(**fields)
-                here.take()
+                here = still(lambda: opened(fields))
                 say("opened", memory_mb=fields["memory_mb"], life_s=fields["life_s"])
             elif what == "put":
                 here.take()

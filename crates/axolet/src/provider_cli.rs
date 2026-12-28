@@ -8,8 +8,8 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use harness::providers::{Offered, installed, uninstall};
 
-use crate::cand_cli::{answer, done};
-use crate::env_cli::said;
+use crate::cand_cli::done;
+use crate::env_cli::{agreed, said};
 use crate::text::clean_line;
 
 #[derive(Args)]
@@ -61,12 +61,11 @@ pub fn run(args: ProviderArgs) -> ExitCode {
 }
 
 /// Only what you type at a terminal is a yes: no flag is, and no pipe.
-pub fn agreed(question: &str) -> Result<bool, String> {
+pub fn only_you(question: &str) -> Result<bool, String> {
     if !io::stdin().is_terminal() {
         return Err(format!("{question} Only you can say so, at a terminal"));
     }
-    let answer = answer(&format!("{question} [y/N]: "))?;
-    Ok(["y", "yes"].contains(&&*answer.trim().to_lowercase()))
+    agreed(question)
 }
 
 fn install(name: &str, program: &Path, secrets: &[String]) -> Result<(), String> {
@@ -90,7 +89,7 @@ fn install(name: &str, program: &Path, secrets: &[String]) -> Result<(), String>
         "The agent's file tools can't change it. A shell command that you allow could, as it could\n\
          your secrets.toml."
     );
-    if !agreed(&format!("Install it as `{}`?", clean_line(name)))? {
+    if !only_you(&format!("Install it as `{}`?", clean_line(name)))? {
         println!("Nothing was installed.");
         return Ok(());
     }

@@ -24,8 +24,16 @@ with open(LOG, "a") as log:
             continue
         if what in ("dir", "file", "gone"):
             continue
-        for say in SAYS.get(before if what == "end" else what, []):
-            if say == "hang":
+        of = before if what == "end" else what
+        says = SAYS.get(of, [])
+        # To the next one it may say something else.
+        SAYS[of] = SAYS.get(of + "2", says)
+        for say in says:
+            if say == "wait":
+                time.sleep(0.5)
+                stdout.write(b'{"still": {}}\n')
+                stdout.flush()
+            elif say == "hang":
                 time.sleep(600)
             elif say == "die":
                 sys.exit("it died: " + json.dumps(SAYS.get("why", "")))

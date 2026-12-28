@@ -71,7 +71,11 @@ axolet env run env_3f9a1c2e5b70 --provider NAME
   shell command that you allow could, as it could your `secrets.toml`.
 - Your files leave this machine, and with tests also the expected answers and the
   known fix. axolet asks you each time, even with `--yes`.
-- Links that a command makes stay there: the tests run without them.
+- Links, pipes and files with a name that can't be on this machine stay there: the
+  tests run without them. axolet says how many there were.
+- If the program breaks, the run ends there, without a grade.
+- If something can't be removed at the service, axolet says so. The next run with
+  this provider tries again.
 - Training uses no such provider yet.
 
 To write one, see the protocol at the top of

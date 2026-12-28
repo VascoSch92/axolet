@@ -322,7 +322,7 @@ pub fn delete(root: &Path, id: &ConversationId) -> Result<(), Error> {
         })
     };
     let revoked = revoke()?;
-    let cleaned = fresh::clean(root);
+    let cleaned = fresh::clean(root, &|_| true);
     if there {
         forget()?;
         // Its sub-agents before it: their ids say that they are its.

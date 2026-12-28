@@ -83,9 +83,14 @@ pub trait Workspace: SandboxBackend {
         crate::left_in(Path::new(self.dir()))
     }
 
-    /// How many links the commands see there that are not in [`Workspace::dir`].
-    fn links(&self) -> u64 {
-        0
+    /// Why no command runs in it any more, if something broke it.
+    fn over(&self) -> Option<String> {
+        None
+    }
+
+    /// What is otherwise there than you may think, to show.
+    fn says(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// Stops what still runs and removes the workspace. Dropping it does the
@@ -141,7 +146,7 @@ pub fn remove_all() {
 
 /// Takes the lock of all workspaces in `root`. While it is held, nobody takes
 /// a lock that is not locked yet for one whose axolet is gone.
-fn all(root: &Path) -> Result<fs::File> {
+pub(crate) fn all(root: &Path) -> Result<fs::File> {
     let at = root.join("lock");
     let open = OpenOptions::new().append(true).create(true).open(&at);
     let turn = open.and_then(|turn| turn.lock().map(|()| turn));
@@ -186,7 +191,7 @@ fn reclaim(root: &Path, reap: &dyn Fn(&str, &mut bool) -> Reaped) -> io::Result<
             None => remove(&dir, &lock),
             Some(why) => {
                 left.push(format!("{}: {why}", dir.display()));
-                clear(&dir).map_err(|e| failed(format!("{}: {e}", dir.display())))
+                clear_all(&dir).map_err(|e| failed(format!("{}: {e}", dir.display())))
             }
         };
         left.extend(removed.err().map(|e| e.to_string()));
@@ -309,6 +314,13 @@ fn remove(dir: &Path, lock: &Path) -> Result<()> {
     clear(dir)
         .and_then(|()| found(fs::remove_file(lock)).map(drop))
         .map_err(|e| failed(format!("{}: {e}", dir.display())))
+}
+
+/// [`clear`] for a workspace, with what was on the way into it.
+pub(crate) fn clear_all(dir: &Path) -> io::Result<()> {
+    let halves = ["", ".new", ".old"].map(|half| format!("{}{half}", dir.display()));
+    let all = halves.map(|half| clear(Path::new(&half)));
+    all.into_iter().collect()
 }
 
 /// Removes the directory `top` with all that is in it, also where nobody may

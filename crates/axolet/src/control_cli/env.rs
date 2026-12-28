@@ -223,6 +223,7 @@ impl Control {
         for run in runs {
             let how = match run.ended.as_ref().map(|ended| ended.end) {
                 Some(RunEnd::Finished) => "done",
+                Some(RunEnd::Ungraded) => "broke off",
                 Some(_) => "stopped at a limit",
                 None => "not done",
             };

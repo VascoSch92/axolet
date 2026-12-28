@@ -12,15 +12,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gateway::{
     CUT, Command, ExecReport, External, File, GatewayError, Provider, Secret, Workspace,
-    WorkspaceSpec, digest,
+    WorkspaceSpec, clear_left, digest,
 };
 use serde_json::{Value, json};
 
 const IMAGE: &str = "oci:a@sha256:0123456789012345678901234567890123456789012345678901234567890123";
-const HELLO: &str = r#"{"hello": {"protocol": 1, "version": "v 1", "platform": "linux/amd64", "no_network": true, "memory": true, "life": true}}"#;
+const HELLO: &str = r#"{"hello": {"protocol": 1, "version": "v 1", "platform": "linux/amd64"}}"#;
 const OPENED: &str = r#"{"opened": {"memory_mb": 64, "life_s": 100}}"#;
+const STILL: &str = r#"{"still": {}}"#;
 const STARTED: &str = r#"{"started": {}}"#;
-const ENDED: &str = r#"{"ended": {"exit_code": 0, "links": 0}}"#;
+const ENDED: &str = r#"{"ended": {"exit_code": 0, "left_out": 0}}"#;
 const END: &str = r#"{"end": {}}"#;
 const KEY: &str = "k3y-\"of the service\"";
 
@@ -31,10 +32,10 @@ struct Played {
     provider: External,
 }
 
-/// Lines, but for `hang` and `die`.
+/// Lines, but for `hang`, `die` and `wait`.
 fn lines(all: &[&str]) -> Value {
     let line = |s: &&str| match *s {
-        "hang" | "die" => s.to_string(),
+        "hang" | "die" | "wait" => s.to_string(),
         s => format!("{s}\n"),
     };
     all.iter().map(line).collect()
@@ -158,9 +159,6 @@ fn entry(path: &str, data: &str) -> String {
 #[ignore = "needs Python"]
 fn what_does_not_answer_or_talks_rubbish_opens_nothing() {
     let long = format!("{}\n", "x".repeat(100_000));
-    let without = |what: &str| {
-        json!([HELLO.replace(&format!("\"{what}\": true"), &format!("\"{what}\": false")) + "\n"])
-    };
     let cases = [
         ("hello", lines(&["hang"]), "does not answer in time"),
         ("hello", lines(&["die"]), "it ended. it died"),
@@ -174,21 +172,9 @@ fn what_does_not_answer_or_talks_rubbish_opens_nothing() {
         ),
         (
             "hello",
-            lines(&[&HELLO.replace("{\"protocol", "{\"more\": 1, \"protocol")]),
-            "unknown field",
-        ),
-        (
-            "hello",
             lines(&[&HELLO.replace("v 1", "\\u001b[2J")]),
             "plain text",
         ),
-        (
-            "hello",
-            without("no_network"),
-            "keep a command from the network",
-        ),
-        ("hello", without("memory"), "hold a command to its memory"),
-        ("hello", without("life"), "end a workspace after a time"),
         ("hello", lines(&[OPENED]), "no `hello`"),
         ("open", lines(&["hang"]), "in time"),
         ("open", lines(&["die"]), "it died"),
@@ -200,8 +186,11 @@ fn what_does_not_answer_or_talks_rubbish_opens_nothing() {
         (
             "open",
             lines(&[&OPENED.replace("64", "65")]),
-            "65 MiB and 100 s, not to 64 MiB and 1260 s",
+            "65 MiB and 100 s, not to 64 MiB and 60 to 1260 s",
         ),
+        // It would end before the run does.
+        ("open", lines(&[&OPENED.replace("100", "59")]), "and 59 s"),
+        ("open", lines(&[STILL, "hang"]), "in time"),
         ("open", lines(&[&OPENED.replace("100", "9999")]), "9999 s"),
         ("open", lines(&[STARTED]), "no `opened`"),
     ];
@@ -209,11 +198,14 @@ fn what_does_not_answer_or_talks_rubbish_opens_nothing() {
         let mut played = Played::new(&[(step, says.clone())]);
         played.provider.answers =
             Duration::from_millis(match why.contains("time") && step == "open" {
-                // It has 15 times as long for that.
+                // It has twice as long for that.
                 true => 700,
                 false => 3000,
             });
+        let asked = Instant::now();
         let e = played.open(&[file("a", "1")]).err().unwrap().to_string();
+        // Long before all the time that it may take if it goes on saying so.
+        assert!(asked.elapsed() < Duration::from_secs(30), "{step} {says}");
         assert!(
             e.contains("the provider `p`: ") && e.contains(why),
             "{step} {says}: {e}"
@@ -252,7 +244,6 @@ fn what_a_program_gives_back_stays_in_the_workspace() {
     let huge = json!({"file": {"path": "b", "mode": 0, "mtime_ns": 0, "size": 300 << 20}});
     let same = |path: &str| ended(&format!("{}\n{END}\n", json!({"same": {"path": path}})));
     let deep = format!("{}\n", json!({"dir": {"path": "x/y"}}));
-    let twice = format!("{}{}", entry("b", "1"), entry("b", "2"));
     let cases = [
         (one("../b"), "`../b` is no path in a workspace"),
         (one("/tmp/b"), "no path"),
@@ -262,7 +253,6 @@ fn what_a_program_gives_back_stays_in_the_workspace() {
         (one(""), "no path"),
         (one("no/b"), "`no/b` can't be made here"),
         (ended(&deep), "`x/y` can't be made here"),
-        (ended(&twice), "`b` can't be made here"),
         (same("b"), "a `same` that is no file here"),
         (same("d"), "a `same`"),
         (same("../a"), "a `same`"),
@@ -354,7 +344,7 @@ fn what_is_right_is_taken() {
     let says = json!([
         format!("{STARTED}\n"),
         "{\"out\": {\"stream\": 2, \"size\": 3}}\nerr",
-        "{\"ended\": {\"exit_code\": 7, \"links\": 2}}\n",
+        "{\"ended\": {\"exit_code\": 7, \"left_out\": 2}}\n",
         entries
     ]);
     let played = Played::new(&[("exec", says)]);
@@ -378,13 +368,12 @@ fn what_is_right_is_taken() {
     let sent = of("file")["mtime_ns"].as_u64();
     assert_eq!(left[0].modified, at(sent.unwrap()));
     assert_eq!(sent, Some(CHANGED - 1));
-    assert!(of("open")["now_ns"].as_u64() > sent);
     left.iter_mut().for_each(|f| f.modified = None);
     let b = File {
         executable: true,
         ..file("d/b", "x\ny")
     };
-    assert_eq!((left, ws.links()), (vec![file("a", "1"), b], 2));
+    assert_eq!((left, ws.says()), (vec![file("a", "1"), b], odd(2)));
     // Not one that runs as another user.
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(Path::new(ws.dir()).join("d/b"))
@@ -403,8 +392,142 @@ fn what_is_right_is_taken() {
     assert_eq!(told[1], json!({"gone": {"path": "d", "data": ""}}));
     let a = &told[2]["file"];
     assert_eq!((&a["path"], &a["data"]), (&json!("a"), &json!("new")));
-    assert!(a["mtime_ns"].as_u64() > of("open")["now_ns"].as_u64());
+    assert!(a["mtime_ns"].as_u64() > Some(CHANGED));
     assert!(told[3].get("end").is_some() && told[4].get("exec").is_some());
+}
+
+fn odd(n: u64) -> Vec<String> {
+    let what = "links or odd names that were not brought back, so no test sees them";
+    vec![format!("{n} {what}")]
+}
+
+/// A command can make files that can't be here, and give one any time. That
+/// ends no run: it could hide so that it failed.
+#[test]
+#[ignore = "needs Python"]
+fn what_can_not_be_here_is_left_out_and_counted() {
+    let at = |path: &str, ns: Value| {
+        let file = json!({"path": path, "mode": 0o644, "mtime_ns": ns, "size": 1});
+        format!("{}\nx", json!({ "file": file }))
+    };
+    let (long, dir) = ("n".repeat(300), |path: &str| json!({"dir": {"path": path}}));
+    // As two names that this file system does not tell apart: the first stays.
+    let all = [
+        at("b", json!(-5)),
+        at("b", json!(1)),
+        at("late", json!(1e30)),
+        at("start", json!(0)),
+        at(&long, json!(1)),
+        format!("{}\n", dir("b")),
+        at("b/in", json!(1)),
+        format!("{}\n", dir(&format!("{long}d"))),
+        at(&format!("{long}d/in"), json!(1)),
+        at("last", json!(7)),
+    ];
+    let says = |entries: &str| json!([format!("{STARTED}\n{ENDED}\n{entries}{END}\n")]);
+    let played = Played::new(&[("exec", says(&all.concat()))]);
+    let ws = played.open(&[]).unwrap();
+    assert_eq!(exec(&*ws, LONG).unwrap().exit_code, 0);
+    let left = ws.left().unwrap().unwrap();
+    let mut names: Vec<_> = left.iter().map(|f| &*f.path).collect();
+    names.sort();
+    assert_eq!(names, ["b", "last", "late", "start"]);
+    let b = left.iter().find(|f| f.path == "b").unwrap();
+    assert_eq!(b.modified, Some(SystemTime::UNIX_EPOCH));
+    assert_eq!((ws.says(), ws.over()), (odd(6), None));
+
+    // The program has it, and may call it the same, as any other.
+    let same = format!("{}\n", json!({"same": {"path": long}}));
+    let played = Played::new(&[("exec", says(&at(&long, json!(1)))), ("exec2", says(&same))]);
+    let ws = played.open(&[]).unwrap();
+    for _ in 0..3 {
+        exec(&*ws, LONG).unwrap();
+        assert_eq!(ws.says(), odd(1));
+    }
+}
+
+/// It may take long to open one if it says so. What the machine there has is
+/// said, but for what is as asked. A field that is not known is none's error.
+#[test]
+#[ignore = "needs Python"]
+fn what_opens_slowly_says_so_and_what_it_got() {
+    let opened = r#"{"opened": {"memory_mb": 32, "life_s": 60, "cpus": 0.5, "disk_mb": 9, "more": {"a": 1}}}"#;
+    let hello = HELLO.replace("{\"protocol", "{\"more\": [1], \"protocol");
+    let mut played = Played::new(&[
+        ("hello", lines(&[&hello])),
+        (
+            "open",
+            lines(&["wait", "wait", "wait", "wait", "wait", opened]),
+        ),
+    ]);
+    // The five take longer than it may be silent.
+    played.provider.answers = Duration::from_millis(1000);
+    let ws = played.open(&[]).unwrap();
+    let has = ["32 MiB of memory, not 64", "0.5 CPUs", "9 MiB of disk"];
+    assert_eq!(ws.says(), has);
+    let told = played.told();
+    let open = told.iter().find_map(|t| t.get("open")).unwrap();
+    assert_eq!(
+        (&open["root"], &open["network"]),
+        (&json!(false), &json!("none"))
+    );
+    ws.close().unwrap();
+    let played = Played::new(&[]);
+    assert_eq!(played.open(&[]).unwrap().says(), [""; 0]);
+}
+
+/// The files here go without the program. What is at the service is given up
+/// once it can't live any more, and not before.
+#[test]
+#[ignore = "needs Python"]
+fn what_was_left_goes_without_the_program() {
+    let played = Played::new(&[("remove", lines(&["die"]))]);
+    played.open(&[]).unwrap().close().unwrap_err();
+    let (root, lock) = (played.at.join("workspaces"), played.left().concat());
+    let halves = || {
+        for name in ["run-1", "run-2"] {
+            fs::write(root.join(format!("{name}.lock")), "9000").unwrap();
+            for half in ["", ".new", ".old"] {
+                fs::create_dir(root.join(format!("{name}{half}"))).unwrap();
+            }
+        }
+    };
+    let locks = || {
+        let mut left = played.left();
+        left.sort();
+        left
+    };
+    let mut all = vec!["run-1.lock".into(), lock.clone(), "run-2.lock".into()];
+    all.sort();
+    halves();
+    clear_left(&root, false).unwrap();
+    assert_eq!(locks(), all);
+    // Nor do they stay if the program is asked and is gone.
+    fs::remove_file(played.at.join("program")).unwrap();
+    halves();
+    assert!(played.provider.clean().is_err());
+    assert_eq!(locks(), all);
+
+    let since = |name: &str, s| {
+        let lock = fs::File::options()
+            .write(true)
+            .open(root.join(name))
+            .unwrap();
+        lock.set_modified(SystemTime::now() - Duration::from_secs(s))
+            .unwrap();
+    };
+    // Its run, what it may live longer, and what it may take to open.
+    let lives = 60 + 1200 + 90 * 3;
+    since(&lock, lives - 30);
+    since("run-1.lock", 9100);
+    clear_left(&root, false).unwrap();
+    assert_eq!(locks(), all);
+    clear_left(&root, true).unwrap();
+    all.retain(|name| name != "run-1.lock");
+    assert_eq!(locks(), all);
+    since(&lock, lives + 30);
+    clear_left(&root, true).unwrap();
+    assert_eq!(locks(), ["run-2.lock"]);
 }
 
 /// Output is cut as that of any command, and one that can't be stopped is
@@ -459,6 +582,13 @@ fn the_key_stays_between_axolet_and_the_program() {
     let words = e.strip_prefix("failed: the provider `p`: ").unwrap();
     assert!(words.starts_with("401: *** ]0;x yyy"), "{e:?}");
     assert_eq!(words.chars().count(), 503);
+    // Nor what a command prints, which goes to the model.
+    let size = KEY.len() + 1;
+    let out = format!("{}\n{KEY}!", json!({"out": {"stream": 1, "size": size}}));
+    let says = json!([format!("{STARTED}\n{out}{ENDED}\n{END}\n")]);
+    let prints = Played::new(&[("exec", says)]);
+    let ran = exec(&*prints.open(&[]).unwrap(), LONG).unwrap();
+    assert_eq!(ran.stdout, b"***!");
     // As its last words too.
     let played = Played::new(&[("open", lines(&["die"])), ("why", json!(KEY))]);
     let e = played.open(&[]).err().unwrap().to_string();

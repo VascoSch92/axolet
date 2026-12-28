@@ -1059,6 +1059,10 @@ fn a_provider_that_you_installed_runs_the_same_environment() {
     assert!(!own.exists());
     let named = |name| ["provider", "install", name, &program];
     w.refuses(&named("container"), "y\n", "that axolet has itself");
+    // On some file systems each is another one's directory.
+    for name in ["Container", "Own"] {
+        w.refuses(&named(name), "y\n", "use small letters");
+    }
     w.refuses(&named("../x"), "y\n", "no name of a provider");
     for at in [Path::new(&program), Path::new(&program).parent().unwrap()] {
         use std::os::unix::fs::PermissionsExt;
@@ -1134,7 +1138,7 @@ fn a_provider_that_you_installed_runs_the_same_environment() {
 
     let here = w.does(&["run", &id, "--yes"], "");
     assert!(
-        here.contains("The agent passed.") && !here.contains("Links in"),
+        here.contains("The agent passed.") && !here.contains("Its workspace had"),
         "{here}"
     );
     let there = w.types(&run, "y\n", "The agent passed.");
@@ -1168,7 +1172,7 @@ fn a_provider_that_you_installed_runs_the_same_environment() {
     *w.model.does.lock().unwrap() = vec![shell(&links)];
     let said = w.types(&run, "y\n", "The agent failed.");
     assert!(
-        said.contains("not brought back: 1. The tests ran without them, so what needs one fails."),
+        said.contains("Its workspace had 1 links or odd names that were not brought back, so no"),
         "{said}"
     );
     // The model is not told: it sees them.
@@ -1276,11 +1280,131 @@ fn what_is_stopped_leaves_nothing_at_a_provider() {
             while !w.at_service().is_empty() && Instant::now() < deadline {
                 thread::sleep(Duration::from_millis(100));
             }
-            assert!(fs::read_dir(w.away()).unwrap().count() > 1);
+            // Its files go without the program, which only a run with it asks.
+            assert!(fs::read_dir(w.away()).unwrap().count() > 2);
             w.does(&["list"], "");
+            assert_eq!(fs::read_dir(w.away()).unwrap().count(), 2);
+            *w.model.does.lock().unwrap() = vec![shell("true")];
+            w.types(&run, "y\n", "The agent is done.");
         }
         assert_eq!((w.at_service(), containers(&name)), (vec![], String::new()));
         assert_eq!(fs::read_dir(w.away()).unwrap().count(), 1);
     }
     fs::remove_dir_all(w.away()).unwrap();
+}
+
+/// A program that breaks ends the run there, and what it can't remove is said.
+/// It is started for nothing but its own runs.
+#[test]
+#[ignore = "needs the components from plugins/build.sh, Docker and Python"]
+fn a_provider_that_breaks_costs_no_more_and_is_not_silent() {
+    let w = World::new();
+    let program = w.program();
+    let at = |name: &str| w.home.join(name);
+    let py = |name: &str| format!("open({:?}, 'a').write('x')", at(name));
+    let was = fs::read_to_string(&program).unwrap();
+    let hooked = was
+        .replace("def serve():\n", &format!("def serve():\n    {}\n", py("starts")))
+        .replace("def opened(fields):\n", &format!("def opened(fields):\n    {}\n", py("opens")))
+        .replace(
+            "def remove(name):\n",
+            &format!(
+                "def remove(name):\n    if os.path.exists({:?}):\n        raise Exception('it is stuck')\n",
+                at("stuck")
+            ),
+        )
+        .replace(
+            "def run(self, argv, cwd, size, data):\n",
+            "def run(self, argv, cwd, size, data):\n        if 'zq-break' in ' '.join(argv):\n            os._exit(1)\n",
+        );
+    assert!(hooked.len() - was.len() > 200);
+    fs::write(&program, hooked).unwrap();
+    let count = |name: &str| fs::read(at(name)).unwrap_or_default().len();
+    w.types(
+        &["provider", "install", "own", &program],
+        "y\n",
+        "Installed own",
+    );
+
+    // A secret in a test is found before anything is sent.
+    let mut set = axolet(&w.home, &["secret", "set", "other"]);
+    let mut set = set.stdin(Stdio::piped()).spawn().unwrap();
+    set.stdin
+        .take()
+        .unwrap()
+        .write_all(b"k3y-of-another-one")
+        .unwrap();
+    assert!(set.wait().unwrap().success());
+    let c = w.conversation(&w.dir("work", BUG, &[]), "true");
+    let (fixed, one, none) = (w.fixed(), total("[1, 2]"), total("[]"));
+    let make = [
+        "env",
+        "make",
+        &c,
+        "--yes",
+        "--provider",
+        "own",
+        "--image",
+        PYTHON,
+    ];
+    let make = [&make[..], &["--fixed", &fixed, "--test", &one, "--test"]].concat();
+    let has = "echo k3y-of-another-one";
+    w.refuses(
+        &[&make[..], &[has]].concat(),
+        "y\n",
+        "is in a test, so nothing was made",
+    );
+    assert_eq!(count("opens"), 0);
+    // One each for the start and the fix, and two more to see that they last.
+    let said = w.types(&[&make[..], &[&none]].concat(), "y\n", "with 2 tests");
+    assert_eq!(count("opens"), 6);
+
+    // With tests and without: the model is not asked again.
+    for id in [made(&said), w.make(&c, &[])] {
+        let run = ["env", "run", &id, "--yes", "--provider", "own"];
+        let all = ["zq-break", "true", "true", "true"].map(shell);
+        *w.model.does.lock().unwrap() = all.to_vec();
+        let asked = w.model.asked();
+        w.refuses(
+            &run,
+            "y\n",
+            "there is no grade: failed: the provider `own`: it ended",
+        );
+        assert_eq!(w.model.asked() - asked, 1);
+        *w.model.does.lock().unwrap() = vec![];
+    }
+    let shown = harness::env::envs(&w.source()).unwrap();
+    let runs = shown.iter().flat_map(|env| &env.is.as_ref().unwrap().runs);
+    let ends: Vec<_> = runs.map(|run| run.ended.as_ref().unwrap().end).collect();
+    assert_eq!(ends, [RunEnd::Ungraded; 2]);
+
+    // What stays there is said, and `list` does not ask for it.
+    let id = &shown[0].id;
+    let run = ["env", "run", id, "--yes", "--provider", "own"];
+    fs::write(at("stuck"), "").unwrap();
+    w.types(&run, "y\n", "the provider `own`: it is stuck");
+    let starts = count("starts");
+    let out = w.env(&["list"], "");
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    w.make(&c, &[]);
+    assert_eq!(count("starts"), starts);
+    let rm = || {
+        axolet(&w.home, &["provider", "rm", "own"])
+            .output()
+            .unwrap()
+    };
+    let out = rm();
+    assert!(text(&out.stderr).contains("`own` stays"), "{out:?}");
+    // Not for ever: none lives longer than it may.
+    for lock in fs::read_dir(w.away()).unwrap() {
+        let lock = fs::File::options()
+            .write(true)
+            .open(lock.unwrap().path())
+            .unwrap();
+        lock.set_modified(SystemTime::now() - Duration::from_secs(86_400))
+            .unwrap();
+    }
+    let out = rm();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!w.home.join(".axolet/providers/own").exists());
 }

@@ -1100,14 +1100,24 @@ fn the_files_of_a_program_are_the_same_on_both_sides() {
     );
 
     let builds = "sleep 0.1; cp source built; ln -s built link; ln built hard; chmod 600 run.sh; \
-                  rm -r new; mkdir -p a/b; echo $(cat link)";
+                  rm -r new; mkdir -p a/b; echo $(cat link); \
+                  mkfifo pipe; touch old; python3 -c 'import os; os.utime(\"old\", (-5, -5)); \
+                  open(b\"\\xff\", \"w\")'";
     assert_eq!(text(&sh(&*ws, builds).stdout), "2");
     let now = holds(&dir);
     let names: Vec<_> = now.keys().map(String::as_str).collect();
-    assert_eq!(names, ["built", "hard", "run.sh", "source"]);
+    assert_eq!(names, ["built", "hard", "old", "run.sh", "source"]);
     assert!(dir.join("a/b").is_dir() && !dir.join("new").exists());
     assert_eq!(now["built"], (b"2".to_vec(), false));
-    assert_eq!((now["run.sh"].1, ws.links()), (false, 1));
+    assert!(!now["run.sh"].1);
+    // The link, the pipe, and the name that is no text where one can be there.
+    let odd = ws.says().concat();
+    let n = if cfg!(target_os = "macos") {
+        "2 "
+    } else {
+        "3 "
+    };
+    assert!(odd.starts_with(n), "{odd}");
     // It is still there for the commands, and `built` is newer now.
     let said = text(&sh(&*ws, &format!("cat link; {new} || echo $?")).stdout);
     assert_eq!(said, "2126");

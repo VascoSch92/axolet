@@ -67,7 +67,7 @@ mod walk;
 #[cfg(unix)]
 pub use container::{Container, Engine};
 #[cfg(unix)]
-pub use external::{External, digest, workspaces};
+pub use external::{External, clear_left, digest, workspaces};
 #[cfg(unix)]
 pub use fixture::Fixture;
 #[cfg(unix)]
@@ -1068,13 +1068,8 @@ impl Gateway {
         };
         let mut report = self.sandbox.exec(cmd, g.claims(), &env, &stop, &out)?;
         let values: Vec<&str> = env.iter().map(|(_, s)| s.expose()).collect();
-        // A secret the cut split leaves its start just before `CUT`.
-        let masked = |out: &[u8]| match out.strip_suffix(CUT.as_bytes()) {
-            Some(kept) => [mask(kept, &values, true), CUT.into()].concat(),
-            None => mask(out, &values, false),
-        };
-        report.stdout = masked(&report.stdout);
-        report.stderr = masked(&report.stderr);
+        report.stdout = mask_output(&report.stdout, &values);
+        report.stderr = mask_output(&report.stderr, &values);
         Ok(report)
     }
 
@@ -1591,6 +1586,15 @@ fn mask_response(mut resp: HttpResponse, secrets: &[Secret]) -> HttpResponse {
         *v = String::from_utf8_lossy(&mask(v.as_bytes(), &values, false)).into_owned();
     }
     resp
+}
+
+/// [`mask`] for what a command printed.
+fn mask_output(out: &[u8], values: &[&str]) -> Vec<u8> {
+    // A secret the cut split leaves its start just before `CUT`.
+    match out.strip_suffix(CUT.as_bytes()) {
+        Some(kept) => [mask(kept, values, true), CUT.into()].concat(),
+        None => mask(out, values, false),
+    }
 }
 
 /// `bytes` with each secret value replaced by `***`, in one pass. Where
