@@ -55,5 +55,27 @@ It first says which version and model it uses and what the run may spend, and as
 you. At the end it says which tests passed, what it took, and how to read
 [the log](log.md) of the run.
 
+## Run it somewhere else
+
+A **provider** is a program that runs environments in another place than Docker,
+as at a service. You install it yourself:
+
+```sh
+axolet provider install NAME ./program --secret NAME
+axolet env run env_3f9a1c2e5b70 --provider NAME
+```
+
+- axolet shows you what the program is, and copies it. If it changes, it is not
+  started until you install it again.
+- It runs as you, with no sandbox. The agent's file tools can't change it, but a
+  shell command that you allow could, as it could your `secrets.toml`.
+- Your files leave this machine, and with tests also the expected answers and the
+  known fix. axolet asks you each time, even with `--yes`.
+- Links that a command makes stay there: the tests run without them.
+- Training uses no such provider yet.
+
+To write one, see the protocol at the top of
+[external.rs](https://github.com/VascoSch92/axolet/blob/main/crates/gateway/src/external.rs).
+
 An environment is deleted with its conversation. All options are in
 [the CLI](../cli.md#axolet-env).

@@ -40,6 +40,8 @@ mod names;
 #[cfg(unix)]
 mod overview;
 #[cfg(unix)]
+mod provider_cli;
+#[cfg(unix)]
 mod recent;
 #[cfg(unix)]
 mod rename;
@@ -117,6 +119,9 @@ enum Command {
     /// Add, list and remove MCP servers, whose tools the agent uses.
     #[cfg(unix)]
     Mcp(mcp_cli::McpArgs),
+    /// Install, list and remove the programs that run environments elsewhere.
+    #[cfg(unix)]
+    Provider(provider_cli::ProviderArgs),
     /// Run an earlier version of the agent, or the latest again.
     Rollback(cand_cli::RollbackArgs),
     /// Chat with the agent in the terminal.
@@ -156,6 +161,8 @@ fn main() -> ExitCode {
         Command::Log(args) => log_cli::run(args),
         #[cfg(unix)]
         Command::Mcp(args) => mcp_cli::run(args),
+        #[cfg(unix)]
+        Command::Provider(args) => provider_cli::run(args),
         Command::Rollback(args) => cand_cli::rollback(args),
         #[cfg(unix)]
         Command::Run(args) => run_cli::run(args),

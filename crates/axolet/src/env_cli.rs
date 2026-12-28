@@ -15,6 +15,7 @@ use types::{ConversationId, RunEnd};
 
 use crate::cand_cli::{answer, done, line};
 use crate::ctrl_c;
+use crate::provider_cli;
 use crate::run_cli::has_key;
 use crate::text::{clean, clean_line, cut, took};
 
@@ -26,7 +27,8 @@ use crate::text::{clean, clean_line, cut, took};
     "  axolet env run env_3f9a1c2e5b70\n\n",
     "An environment starts from the files that the conversation started from, in a\n",
     "container with no network. The agent gets the first message again. Tests are\n",
-    "yours to give: with them a run is graded. It needs Docker or Podman.",
+    "yours to give: with them a run is graded. It needs Docker or Podman, or a provider\n",
+    "that you installed: see `axolet provider`.",
 ))]
 pub struct EnvArgs {
     #[command(subcommand)]
@@ -55,6 +57,10 @@ enum EnvCommand {
         /// Run it without asking.
         #[arg(long)]
         yes: bool,
+        /// Run it with this provider, which you installed. Its files are sent
+        /// there: that is always asked.
+        #[arg(long, value_name = "NAME")]
+        provider: Option<String>,
     },
     /// List the environments: id, conversation, image, tests, runs and task.
     List,
@@ -87,6 +93,10 @@ struct MakeArgs {
     /// don't count.
     #[arg(long, value_name = "PATH")]
     test_file: Vec<String>,
+    /// Try the tests with this provider, which you installed. The image needs
+    /// its digest. The files are sent there: that is always asked.
+    #[arg(long, value_name = "NAME")]
+    provider: Option<String>,
     /// Ask nothing: take the defaults, and say yes. Without --test there are no
     /// tests.
     #[arg(long)]
@@ -108,20 +118,31 @@ pub fn run(args: EnvArgs) -> ExitCode {
     }
     done(match args.command {
         EnvCommand::Make(args) => make(args),
-        EnvCommand::Run { id, yes } => run_in(&id, yes),
+        EnvCommand::Run { id, yes, provider } => run_in(&id, yes, provider),
         EnvCommand::List => list(),
     })
 }
 
-fn said(e: harness::Error) -> String {
+pub(crate) fn said(e: harness::Error) -> String {
     clean(&e.to_string())
 }
 
-fn open() -> Result<(Envs, Arc<FileSecrets>), String> {
+/// With the provider, if you name one and agree that it gets the files.
+fn open(provider: Option<&str>) -> Result<(Envs, Arc<FileSecrets>), String> {
     let source = harness::default_source().ok_or("HOME is not set")?;
     let path = harness::default_secrets().ok_or("HOME is not set")?;
     let secrets = Arc::new(FileSecrets::open(&path).map_err(said)?);
-    let envs = Envs::open(&source, secrets.clone(), None).map_err(said)?;
+    let envs = Envs::open(&source, secrets.clone(), provider).map_err(said)?;
+    if let Some(name) = provider {
+        println!(
+            "The files leave this machine. `{name}` gets those that the conversation started from,\n\
+             what the agent and the tests run there, and what that prints. With tests it also gets\n\
+             their files, the expected answers and the known fix."
+        );
+        if !provider_cli::agreed(&format!("Send all that to `{name}`?"))? {
+            return Err("nothing was sent".into());
+        }
+    }
     Ok((envs, secrets))
 }
 
@@ -164,7 +185,11 @@ fn make(args: MakeArgs) -> Result<(), String> {
     if args.yes && args.test.is_empty() && (args.fixed.is_some() || !args.test_file.is_empty()) {
         return Err("--fixed and --test-file are for tests: give one with --test".into());
     }
-    let (envs, _) = open()?;
+    let provider = args.provider.as_deref();
+    if let (Some(name), None) = (provider, &args.image) {
+        return Err(format!("`{name}` needs --image <image>@sha256:<digest>"));
+    }
+    let (envs, _) = open(provider)?;
     let start = envs
         .start(&ConversationId(args.conversation))
         .map_err(said)?;
@@ -297,7 +322,7 @@ fn right(test: Test, ask_for: bool) -> Result<Option<Test>, String> {
 
 fn list() -> Result<(), String> {
     let mut out = io::stdout().lock();
-    for env in open()?.0.list().map_err(said)? {
+    for env in open(None)?.0.list().map_err(said)? {
         let line = match env.shown {
             None => format!("{}  held back by training", env.id),
             Some(e) => {
@@ -320,17 +345,19 @@ fn list() -> Result<(), String> {
     Ok(())
 }
 
-fn run_in(id: &str, yes: bool) -> Result<(), String> {
-    let (envs, secrets) = open()?;
+fn run_in(id: &str, yes: bool, provider: Option<String>) -> Result<(), String> {
+    let provider = provider.as_deref();
+    let (envs, secrets) = open(provider)?;
     let ready = envs.ready(id).map_err(said)?;
     let key = ready.model.key.as_ref();
     has_key(key.map(|key| &*key.secret), &secrets)?;
-    tell(&ready);
+    tell(&ready, provider);
     if !yes && !agreed("Run it?")? {
         println!("Nothing was run, and no model was asked.");
         return Ok(());
     }
-    let report = envs.run(&ready).map_err(said)?.report;
+    let run = envs.run(&ready).map_err(said)?;
+    let report = run.report;
     let why = report.why.as_deref().map(|why| format!(": {}", clean(why)));
     let why = why.unwrap_or_default();
     for (name, passed) in report.grade.iter().flat_map(|grade| &grade.checks) {
@@ -344,6 +371,14 @@ fn run_in(id: &str, yes: bool) -> Result<(), String> {
         (Some(_), _) => println!("The agent failed{why}."),
         (None, RunEnd::Ungraded) => println!("The tests gave no grade{why}."),
         (None, _) => println!("The agent is done. There is no grade: it has no tests."),
+    }
+    let links = run.workspace.map_or(0, |workspace| workspace.links());
+    if links > 0 {
+        let tests = match report.grade {
+            Some(_) => " The tests ran without them, so what needs one fails.",
+            None => "",
+        };
+        println!("Links in its workspace that were not brought back: {links}.{tests}");
     }
     if report.end == RunEnd::Limit {
         println!("It was stopped at a limit.");
@@ -365,7 +400,7 @@ fn run_in(id: &str, yes: bool) -> Result<(), String> {
 }
 
 /// What a run may take, before anything is sent.
-fn tell(ready: &Ready) {
+fn tell(ready: &Ready, provider: Option<&str>) {
     let version = &ready.version.0;
     println!("version  {}", &version[..version.len().min(12)]);
     let (model, server) = (clean_line(&ready.model.name), clean_line(&ready.server));
@@ -377,7 +412,8 @@ fn tell(ready: &Ready) {
     let (calls, seconds) = (ready.calls, ready.seconds);
     println!("at most  {calls} calls of the model, {tokens}, {seconds} s");
     let allow = ready.allow.name();
-    println!("allowed  {allow}, in a container with no network");
+    let place = provider.map_or("a container".into(), |name| format!("`{name}`"));
+    println!("allowed  {allow}, in {place} with no network");
     println!(
         "grade    {}",
         match ready.graded() {
