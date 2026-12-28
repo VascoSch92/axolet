@@ -87,7 +87,8 @@ see what it is and what it did.
 
 ## Data
 
-The page has three columns, and each is made from the one before it:
+The page has three columns, and each is made from the one before it. The window
+under them says what the chosen one is, or why it is no env:
 
 - **Trajectories**: what the agent did in a conversation.
 - **Envs**: the files that conversation started from. axolet keeps them for each

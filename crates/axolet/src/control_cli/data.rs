@@ -1,22 +1,31 @@
 //! The page of data: a column for each kind, made from the one before it.
 
 use harness::env::{Env, Is};
-use tui::Style;
-use tui::buffer::look;
+use tui::buffer::{look, spans};
+use tui::draw::one_row;
 use tui::ratatui::buffer::Buffer;
 use tui::ratatui::layout::{Constraint, Layout, Rect};
+use tui::ratatui::style::{Modifier, Style as Look};
+use tui::ratatui::text::Line;
+use tui::ratatui::widgets::{Paragraph, Widget};
+use tui::{Spans, Style};
 
 use super::archive::{place, task};
 use super::env::image;
-use super::list::{Item, List, count};
+use super::home::middle;
+use super::list::{Item, List, count, day, framed, in_sight, scrollbar, wrapped};
 use super::{Control, Page};
 use crate::overview::Talk;
+use crate::story::thousands;
 use crate::text::clean_line;
 
 /// From this width on the page of data has its columns side by side, and how
 /// much is between two.
-const COLUMNS: u16 = 78;
+const COLUMNS: u16 = 72;
 const BETWEEN: u16 = 3;
+
+/// The rows of the window under them.
+const WINDOW: u16 = 8;
 
 /// The name of an env that training holds back.
 pub(super) const HELD: &str = "Held back by training";
@@ -96,72 +105,77 @@ impl Control {
         }
     }
 
-    /// What a column of the page of data shows.
+    /// What a column of the page of data shows, and what it is.
     pub(super) fn data(&self, column: usize) -> List {
         let all = self.column(column);
-        let mut note = String::from(match column {
+        let what = match column {
             TRAJECTORIES => "What the agent did, step by step.",
-            ENVS => "The files a conversation started from.",
+            ENVS => "The files a conversation started from, to do its task again.",
             _ => "An env with tests: a run of it is graded.",
-        });
-        if column == RL_ENVS && all.is_empty() {
-            note.push_str("\n\nNone yet: `axolet env make` takes tests.");
-        }
-        if column == ENVS {
-            // Why, the most common first.
-            let mut whys: Vec<(usize, &str)> = Vec::new();
-            for why in self
-                .column(TRAJECTORIES)
-                .iter()
-                .filter_map(|d| d.talk.files().err())
-            {
-                match whys.iter_mut().find(|(_, w)| *w == why) {
-                    Some((n, _)) => *n += 1,
-                    None => whys.push((1, why)),
-                }
-            }
-            let none: usize = whys.iter().map(|(n, _)| n).sum();
-            if none > 0 {
-                note.push_str(&format!("\n\n{none} have none:"));
-            }
-            whys.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
-            for (n, why) in whys {
-                note.push_str(&format!("\n{n}: {}", clean_line(why)));
-            }
-        }
-        let item = |d: Datum| {
-            let t = d.talk;
-            let about = match (column, d.is()) {
-                (TRAJECTORIES, _) => format!(
-                    "{} · {}",
-                    count(t.calls, "call"),
-                    count(t.allowed + t.denied, "answer")
-                ),
-                _ if d.held() => return Item::new(HELD.into(), vec![(Style::Dim, d.id().into())]),
-                (_, None) if self.seen.envs.is_err() => place(t),
-                (_, None) => format!("not made yet · {}", place(t)),
-                (_, Some(is)) => [
-                    image(is).into(),
-                    count(is.tests.len(), "test"),
-                    count(is.runs.len(), "run"),
-                ]
-                .join(" · "),
-            };
-            Item::new(task(t), vec![(Style::Dim, about)])
+        };
+        let name = |d: &Datum| match d.held() {
+            true => HELD.into(),
+            false => task(d.talk),
         };
         List {
             title: format!("{} {}", DATA[column], all.len()),
             note: Some(match &self.seen.envs {
                 Err(e) if column != TRAJECTORIES => (Style::Error, clean_line(e)),
-                _ => (Style::Dim, note),
+                _ => (Style::Dim, what.into()),
             }),
-            items: all.into_iter().map(item).collect(),
+            items: all.iter().map(|d| Item::new(name(d), Vec::new())).collect(),
+        }
+    }
+
+    /// What the chosen one is, in a few rows.
+    fn about_datum(&self) -> Vec<Spans> {
+        let plain = |text: String| vec![(Style::Plain, text)];
+        let dim = |text: String| vec![(Style::Dim, text)];
+        let all = self.column(self.column);
+        let Some(d) = all.get(self.chosen[Page::Data as usize]) else {
+            return vec![dim(match self.column {
+                RL_ENVS => "None yet: `axolet env make` takes tests.".into(),
+                _ => "None yet.".into(),
+            })];
+        };
+        let t = d.talk;
+        let from = dim(format!("{} · {}", day(t.last), place(t)));
+        if self.column == TRAJECTORIES {
+            let did = [
+                count(t.calls, "call"),
+                count(t.allowed + t.denied, "answer"),
+                format!("{} tokens", thousands(t.tokens)),
+            ];
+            let mut out = vec![plain(did.join(" · ")), from];
+            if let Err(why) = t.files() {
+                out.push(dim(format!("No env: {}", clean_line(why))));
+            }
+            return out;
+        }
+        match d.is() {
+            _ if d.held() => vec![dim(d.id().into())],
+            Some(is) => {
+                let has = [
+                    image(is).into(),
+                    count(is.tests.len(), "test"),
+                    count(is.runs.len(), "run"),
+                ];
+                vec![plain(has.join(" · ")), from]
+            }
+            None if self.seen.envs.is_err() => vec![from],
+            None => vec![plain("Not made yet".into()), from],
         }
     }
 
     /// The columns of the page of data, each with an arrow to the next, or
-    /// only the one that the keys go to if there is no room.
-    pub(super) fn draw_columns(&mut self, area: Rect, buffer: &mut Buffer) {
+    /// only the one that the keys go to if there is no room; and under them a
+    /// window with what the chosen one is.
+    pub(super) fn draw_data(&mut self, buffer: &mut Buffer) {
+        let [name, rest, keys] = middle(buffer.area);
+        self.bar(name, buffer);
+        let window = WINDOW.min(rest.height / 2);
+        let [area, pane] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(window)]).areas(rest);
         let mut at = [Rect::ZERO; 3];
         if area.width >= COLUMNS {
             at = Layout::horizontal([Constraint::Fill(1); 3])
@@ -176,13 +190,58 @@ impl Control {
         }
         self.frames = at;
         for (k, area) in at.into_iter().enumerate() {
-            let on = k == self.column;
-            let (list, chosen) = if on {
-                (self.items(), Some(self.chosen[self.at()]))
-            } else {
-                (self.data(k), self.related(k))
+            let chosen = match k == self.column {
+                true => Some(self.chosen[Page::Data as usize]),
+                false => self.related(k),
             };
-            self.columns[k] = self.draw_list(list, chosen, on, self.columns[k].1, area, buffer);
+            self.columns[k] = self.draw_column(k, chosen, area, buffer);
         }
+
+        let List { note, items, .. } = self.items();
+        let item = items.into_iter().nth(self.chosen[Page::Data as usize]);
+        let title = item.map_or(DATA[self.column].into(), |item| item.name);
+        let inner = framed(&title, false, pane, buffer);
+        let mut lines: Vec<Spans> = note.into_iter().map(|note| vec![note]).collect();
+        lines.push(Vec::new());
+        lines.extend(self.about_datum());
+        let rows: Vec<Line> = lines.iter().flat_map(|l| wrapped(l, inner.width)).collect();
+        Paragraph::new(rows).render(inner, buffer);
+        self.keys(keys, buffer);
+    }
+
+    /// A column, with a circle at the chosen one, or at the same conversation
+    /// as the one chosen in another. Says where its rows are, and the first one
+    /// it shows.
+    fn draw_column(
+        &self,
+        column: usize,
+        chosen: Option<usize>,
+        area: Rect,
+        buffer: &mut Buffer,
+    ) -> (Rect, usize) {
+        let List { title, items, .. } = self.data(column);
+        let on = column == self.column;
+        let inner = framed(&title, on, area, buffer);
+        if inner.is_empty() {
+            return (inner, 0);
+        }
+        let (top, fit) = in_sight(chosen, self.columns[column].1, items.len(), 1, inner);
+        let width = usize::from(inner.width).saturating_sub(4);
+        for ((k, item), y) in items.iter().enumerate().skip(top).zip(inner.rows()) {
+            let mut name = Line::from(spans(&one_row(
+                &vec![(Style::Plain, item.name.clone())],
+                width,
+            )));
+            if chosen == Some(k) {
+                let mark = if on { Style::You } else { Style::Dim };
+                buffer.set_string(y.x + 1, y.y, "◉", look(mark));
+                if on {
+                    name = name.style(Look::new().add_modifier(Modifier::BOLD));
+                }
+            }
+            buffer.set_line(y.x + 3, y.y, &name, width as u16);
+        }
+        scrollbar(area, items.len(), top, fit, buffer);
+        (inner, top)
     }
 }

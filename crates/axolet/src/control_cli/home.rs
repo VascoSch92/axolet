@@ -41,10 +41,10 @@ pub(super) const GEAR: &str = "[⚙]";
 
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-/// A page of two halves, a list and a window on the chosen one, in the middle
-/// of the screen: where its name, the halves and the keys are. It is as high as
-/// the home page, so that nothing moves from one to the next.
-pub(super) fn halves(all: Rect) -> [Rect; 4] {
+/// A page in the middle of the screen, as wide and high as the home page is at
+/// most, so that nothing moves from one to the next: where its name, the rest
+/// of it and the keys are.
+pub(super) fn middle(all: Rect) -> [Rect; 3] {
     let width = all.width.min(HOME);
     let x = all.x + (all.width - width) / 2;
     let [body, keys] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)])
@@ -59,12 +59,19 @@ pub(super) fn halves(all: Rect) -> [Rect; 4] {
         Constraint::Min(0),
     ])
     .areas(body);
+    let keys = Rect::new(all.x, keys.y, all.width, keys.height);
+    [name, rest, keys]
+}
+
+/// The same of two halves, a list and a window on the chosen one: where the
+/// name, the halves and the keys are.
+pub(super) fn halves(all: Rect) -> [Rect; 4] {
+    let [name, rest, keys] = middle(all);
     let half = [Constraint::Fill(1); 2];
-    let [list, pane] = match width >= BESIDE {
+    let [list, pane] = match rest.width >= BESIDE {
         true => Layout::horizontal(half).areas(rest),
         false => Layout::vertical(half).areas(rest),
     };
-    let keys = Rect::new(all.x, keys.y, all.width, keys.height);
     [name, list, pane, keys]
 }
 

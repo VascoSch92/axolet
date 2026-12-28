@@ -2,19 +2,19 @@
 source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
- axolet › Data                                                                                                ┊
-╭ Trajectories 3 ─────────────────╮   ╭ Envs 1 ────────────────────────╮   ╭ RL envs 0 ──────────────────────╮┊
-│ What the agent did, step by     ┃   │ The files a conversation       │   │ An env with tests: a run of it  │┊
-│ step.                           ┃   │ started from.                  │   │ is graded.                      │┊
-│                                 ┃   │                                │   │                                 │┊
-│  Sort the photos                ┃   │ 2 have none:                   │   │ None yet: `axolet env make`     │┊
-│  9 calls · 4 answers            ┃   │ 1: the workspace has more than │   │ takes tests.                    │┊
-│                                 ┃ → │ 200 MB of files                │ → │                                 │┊
-│▌ Write a parser for dates, wit… ┃   │ 1: it started before axolet    │   │                                 │┊
-│▌ 9 calls · 4 answers            │   │ kept them                      │   │                                 │┊
-│                                 │   │                                │   │                                 │┊
-│                                 │   │▌ Write a parser for dates, wi… │   │                                 │┊
-╰─────────────────────────────────╯   ╰────────────────────────────────╯   ╰─────────────────────────────────╯┊
+            axolet › Data                                                                                     ┊
+                                                                                                              ┊
+           ╭ Trajectories 3 ─────────╮   ╭ Envs 1 ──────────────────╮   ╭ RL envs 0 ──────────────╮           ┊
+           │   Sort the photos       │   │ ◉ Write a parser for da… │   │                         │           ┊
+           │ ◉ Write a parser for d… │   │                          │   │                         │           ┊
+           │   Fix the \x1b[2J build │ → │                          │ → │                         │           ┊
+           │                         │   │                          │   │                         │           ┊
+           ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯           ┊
+           ╭ Write a parser for dates, with tests for leap years ─────────────────────────────────╮           ┊
+           │ What the agent did, step by step.                                                    │           ┊
+           │                                                                                      │           ┊
+           │ 9 calls · 4 answers · 1.2k tokens                                                    │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
                     ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊
 0 #d65480+1|a
 0 #db698e+1|x
@@ -24,101 +24,60 @@ expression: "all.join(\"\\n\")"
 0 #fab2c8+1|t
 0 dim| › 
 0 1|Data
-1 you|╭
-1 you+1| Trajectories 3 
-1 you|─────────────────╮
-1 border|╭
-1 dim| Envs 1 
-1 border|────────────────────────╮
-1 border|╭
-1 dim| RL envs 0 
-1 border|──────────────────────╮
-2 you|│
-2 dim|What the agent did, step by
-2 dim|┃
-2 border|│
-2 dim|The files a conversation
-2 border|│
-2 border|│
-2 dim|An env with tests: a run of it
-2 border|│
+2 you|╭
+2 you+1| Trajectories 3 
+2 you|─────────╮
+2 border|╭
+2 dim| Envs 1 
+2 border|──────────────────╮
+2 border|╭
+2 dim| RL envs 0 
+2 border|──────────────╮
 3 you|│
-3 dim|step.
-3 dim|┃
+3 you|│
 3 border|│
-3 dim|started from.
+3 dim|◉
+3 dim|…
 3 border|│
 3 border|│
-3 dim|is graded.
 3 border|│
 4 you|│
-4 dim|┃
+4 you|◉
+4 1|Write a parser for d
+4 dim+1|…
+4 you|│
 4 border|│
 4 border|│
 4 border|│
 4 border|│
 5 you|│
-5 dim|┃
+5 you|│
+5 dim|→
 5 border|│
-5 dim|2 have none:
 5 border|│
+5 dim|→
 5 border|│
-5 dim|None yet: `axolet env make`
 5 border|│
 6 you|│
-6 dim|9 calls · 4 answers
-6 dim|┃
-6 border|│
-6 dim|1: the workspace has more than
+6 you|│
 6 border|│
 6 border|│
-6 dim|takes tests.
 6 border|│
-7 you|│
-7 dim|┃
-7 dim|→
-7 border|│
-7 dim|200 MB of files
-7 border|│
-7 dim|→
-7 border|│
-7 border|│
-8 you|│
-8 you+1|▌
-8 1| Write a parser for dates, wit
-8 dim+1|…
-8 dim|┃
-8 border|│
-8 dim|1: it started before axolet
-8 border|│
-8 border|│
-8 border|│
-9 you|│▌
-9 dim|9 calls · 4 answers
-9 you|│
+6 border|│
+7 you|╰─────────────────────────╯
+7 border|╰──────────────────────────╯
+7 border|╰─────────────────────────╯
+8 border|╭
+8 dim| Write a parser for dates, with tests for leap years 
+8 border|─────────────────────────────────╮
 9 border|│
-9 dim|kept them
+9 dim|What the agent did, step by step.
 9 border|│
-9 border|│
-9 border|│
-10 you|│
-10 you|│
 10 border|│
 10 border|│
-10 border|│
-10 border|│
-11 you|│
-11 you|│
-11 border|│
-11 border+1|▌
-11 1| Write a parser for dates, wi
-11 dim+1|…
 11 border|│
 11 border|│
-11 border|│
-12 you|╰─────────────────────────────────╯
-12 border|╰────────────────────────────────╯
-12 border|╰─────────────────────────────────╯
+12 border|╰──────────────────────────────────────────────────────────────────────────────────────╯
 13 1|←→
 13 dim| column
 13 1|↑↓
@@ -133,18 +92,18 @@ expression: "all.join(\"\\n\")"
 13 dim| leave
 
  axolet › Data                                                                  ┊
+                                                                                ┊
 ╭ Trajectories 3 ───────╮   ╭ Envs 0 ──────────────╮   ╭ RL envs 0 ────────────╮┊
-│ What the agent did,   │   │ The files a          │   │ An env with tests: a  │┊
-│ step by step.         │   │ conversation started │   │ run of it is graded.  │┊
-│                       │   │ from.                │   │                       │┊
-│  Sort the photos      │   │                      │   │ None yet: `axolet env │┊
-│  9 calls · 4 answers  │   │ 3 have none:         │   │ make` takes tests.    │┊
-│                       │   │ 3: it started before │   │                       │┊
-│▌ Write a parser for … │ → │ axolet kept them     │ → │                       │┊
-│▌ 9 calls · 4 answers  │   │                      │   │                       │┊
+│   Sort the photos     │   │                      │   │                       │┊
+│ ◉ Write a parser for… │   │                      │   │                       │┊
+│   Fix the \x1b[2J bu… │ → │                      │ → │                       │┊
 │                       │   │                      │   │                       │┊
-│  Fix the \x1b[2J bui… │   │                      │   │                       │┊
-│  9 calls · 4 answers  │   │                      │   │                       │┊
 │                       │   │                      │   │                       │┊
 ╰───────────────────────╯   ╰──────────────────────╯   ╰───────────────────────╯┊
+╭ Write a parser for dates, with tests for leap years ─────────────────────────╮┊
+│ What the agent did, step by step.                                            │┊
+│                                                                              │┊
+│ 9 calls · 4 answers · 1.2k tokens                                            │┊
+│ 2026-12-03 10:15 · /w/app                                                    │┊
+╰──────────────────────────────────────────────────────────────────────────────╯┊
      ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave     ┊

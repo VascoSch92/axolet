@@ -115,7 +115,7 @@ impl Control {
                 } else if let Some(k) = self.frames.iter().position(|c| c.contains(at)) {
                     self.go_to_column(k);
                     let (list, top) = self.columns[k];
-                    let row = top + usize::from(m.row.saturating_sub(list.y)) / TALL;
+                    let row = top + usize::from(m.row.saturating_sub(list.y));
                     if list.contains(at) && row < self.column(k).len() {
                         self.chosen[self.page as usize] = row;
                         self.enter();

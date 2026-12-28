@@ -719,11 +719,10 @@ impl Control {
                 return self.draw_env(buffer);
             }
         }
-        self.bar(bar, buffer);
         if self.page == Page::Data && !self.inside() {
-            self.draw_columns(body, buffer);
-            return self.keys(keys, buffer);
+            return self.draw_data(buffer);
         }
+        self.bar(bar, buffer);
         self.load();
         if self.open.is_none() {
             self.focus = Focus::Page;
