@@ -12,6 +12,8 @@ takes the path of the source:
 | `train(source, secrets, unconfined, tell, gate)` | one step of [training](../learning.md); `tell` and `gate` get what you should know of it |
 | `ledger(source)` | what happened to each candidate |
 
+`env::Envs` makes [environments](../environments.md) and runs the agent in them.
+
 One more takes the store: `delete(store, id)` deletes a conversation for good,
 with all its texts and files.
 

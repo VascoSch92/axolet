@@ -2,6 +2,7 @@
 
 import re
 import sys
+import textwrap
 
 START = """# CLI
 
@@ -68,7 +69,7 @@ def section(name, body, names):
                 assert len(entry) == 2, f"{name}: {entry}"
             arguments += [(f"`{a}`", about) for a, about in entries if a != "-h, --help"]
         elif title in ("Example:", "Examples:"):
-            examples = "\n".join(line.strip() for line in rest.split("\n"))
+            examples = textwrap.dedent(block.partition("\n")[2])
         elif title != "Exit codes:":
             notes.append(text(" ".join(block.split("\n"))))
     if arguments:

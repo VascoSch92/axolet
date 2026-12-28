@@ -22,6 +22,7 @@ nav = [
     { "Versions" = "harness/versions.md" },
     { "The log" = "harness/log.md" },
     { "Learning" = "harness/learning.md" },
+    { "Environments" = "harness/environments.md" },
     { "API" = [
       { "Quickstart" = "harness/api/index.md" },
       { "Harness" = "harness/api/harness.md" },

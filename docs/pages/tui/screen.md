@@ -94,4 +94,5 @@ The page has three columns, and each is made from the one before it:
   conversation, but not when the folder holds axolet's own store, as your home
   folder does.
 - **RL envs**: an env with a task and a check that says whether the task was
-  done. There is no way to name these yet, so the column is empty.
+  done. The column is still empty: those that you make with
+  [`axolet env`](../harness/environments.md) are not shown here yet.
