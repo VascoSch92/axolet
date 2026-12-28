@@ -224,17 +224,10 @@ fn cand(command: Cand) -> Result<(), String> {
             let review = harness::review(&source, &CandId(id.clone()));
             let review = review.map_err(|e| e.to_string())?;
             println!("{}\n{}\n", review.diff, review.files);
-            // Nothing typed before the question answers it.
-            #[cfg(unix)]
-            // SAFETY: tcflush takes no pointers.
-            unsafe {
-                libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH);
-            }
-            print!("Candidate {id} passed the gate. Land this on main? [y/n] ");
-            stdout().flush().map_err(|e| e.to_string())?;
-            let mut line = String::new();
-            stdin().read_line(&mut line).map_err(|e| e.to_string())?;
-            let yes = match line.trim() {
+            let answer = answer(&format!(
+                "Candidate {id} passed the gate. Land this on main? [y/n] "
+            ))?;
+            let yes = match answer.trim() {
                 "y" | "yes" => true,
                 "n" | "no" => false,
                 _ => return Err("that is no answer: the candidate still waits for one".into()),
@@ -452,6 +445,26 @@ pub fn rollback(args: RollbackArgs) -> ExitCode {
         Ok(())
     };
     done(roll())
+}
+
+/// What you type at `question`, with the end of the line: nothing at the end of
+/// the input. Nothing typed before the question answers it.
+pub fn answer(question: &str) -> Result<String, String> {
+    #[cfg(unix)]
+    if stdin().is_terminal() {
+        // SAFETY: tcflush takes no pointers.
+        unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
+    }
+    line(question)
+}
+
+/// The same, with what was typed before.
+pub fn line(question: &str) -> Result<String, String> {
+    print!("{question}");
+    stdout().flush().map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+    Ok(line)
 }
 
 #[cfg(test)]

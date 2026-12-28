@@ -20,6 +20,8 @@ mod copy;
 #[cfg(unix)]
 mod ctrl_c;
 #[cfg(unix)]
+mod env_cli;
+#[cfg(unix)]
 mod graph;
 mod help;
 mod init;
@@ -103,6 +105,9 @@ enum Command {
     Bump(cand_cli::BumpArgs),
     /// Make, check and remove candidates: changes to the agent.
     Cand(cand_cli::CandArgs),
+    /// Make environments of conversations, and run the agent in them.
+    #[cfg(unix)]
+    Env(env_cli::EnvArgs),
     /// Make the agent's source, ~/.axolet/source, and the store.
     Init(init::InitArgs),
     /// List the conversations.
@@ -144,6 +149,8 @@ fn main() -> ExitCode {
     match command {
         Command::Bump(args) => cand_cli::bump(args),
         Command::Cand(args) => cand_cli::run(args),
+        #[cfg(unix)]
+        Command::Env(args) => env_cli::run(args),
         Command::Init(args) => init::run(args),
         Command::List(args) => list_cli::run(args),
         Command::Log(args) => log_cli::run(args),

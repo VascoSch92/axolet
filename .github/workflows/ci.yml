@@ -121,7 +121,7 @@ jobs:
         run: |
           candidates="cand path"
           sources="init conversation providers"
-          runs="train fresh"
+          runs="train fresh env"
           files() { printf -- '--test %s ' "$@"; }
           case "$PART" in
             candidates) cargo test --workspace --locked $(files $candidates) -- --include-ignored ;;

@@ -14,12 +14,15 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::process;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kernel::Capabilities;
 use types::Claims;
 
-use crate::provider::{Dir, Provider, Reaped, Stuck, Workspace, WorkspaceSpec, clean, starts_in};
+use crate::provider::{
+    Dir, Provider, Reaped, Stuck, Workspace, WorkspaceSpec, clean, open, starts_in,
+};
 use crate::{
     Command, ExecReport, GatewayError, Out, Result, SandboxBackend, Secret, Stop, failed, run,
 };
@@ -70,6 +73,31 @@ impl Engine {
             return Err(failed(format!("{program} {}: {}", args[0], why.trim())));
         }
         Ok(String::from_utf8_lossy(&said.stdout).trim().into())
+    }
+
+    /// The runtime of `image`, as `python:3.13-slim`, with the digest that it
+    /// has now. It is fetched if it is not here.
+    pub fn pin(self, name: &str) -> Result<String> {
+        let runtime = format!("oci:{name}");
+        if image(&runtime).is_some() {
+            return Ok(runtime);
+        }
+        let bad = |why: &str| failed(format!("the image `{name}`: {why}"));
+        if name.is_empty() || name.starts_with('-') || name.contains('@') {
+            return Err(bad("that is no name of one"));
+        }
+        let about = self.about()?;
+        let platform = about.rsplit(' ').next().unwrap_or_default();
+        let platform = format!("--platform={platform}");
+        let format = "--format={{range .RepoDigests}}{{.}} {{end}}";
+        let digests = || self.ask(&["image", "inspect", format, name], ANSWERS);
+        let digests = digests().or_else(|_| {
+            self.ask(&["pull", "--quiet", &platform, name], FETCHES)?;
+            digests()
+        })?;
+        let mut all = digests.split_whitespace().map(|d| format!("oci:{d}"));
+        let pinned = all.find(|runtime| image(runtime).is_some());
+        pinned.ok_or_else(|| bad("it has no digest, as one that was built here: push it first"))
     }
 
     /// Its version, and the platform that it runs programs on.
@@ -193,7 +221,7 @@ impl Provider for Container {
             dir: Dir::new(
                 &self.root,
                 spec,
-                Box::new(move |name, hung| engine.reap(name, hung)),
+                Arc::new(move |name, hung| engine.reap(name, hung)),
             )?,
         });
         opened.check()?;
@@ -304,7 +332,11 @@ impl Opened {
         let cwd = starts_in(&self.dir.path, &cmd.cwd)?;
         let args = self.create(cmd, &cwd);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let made = self.engine.ask(&args, ANSWERS)?;
+        let made = {
+            // Not once all are removed.
+            let _open = open();
+            self.engine.ask(&args, ANSWERS)?
+        };
         // The engine may warn before it says the id.
         let id = made.lines().last().unwrap_or_default();
         let mut c = process::Command::new(self.engine.program());

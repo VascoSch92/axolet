@@ -74,12 +74,14 @@ struct KeptBack {
 
 impl Contents {
     /// What to look for in what the agent at `source` trains on, as its
-    /// `main` says, with the owner's `secrets`.
+    /// `main` says, with the owner's `secrets`. It need not have a recipe.
     pub fn open(source: &Path, secrets: Arc<dyn Secrets>) -> Result<Contents, Error> {
         let versions = Versions::open(source)?;
         let main = versions.resolve("refs/heads/main")?;
-        let recipe = train::Recipe::parse(&versions.recipe_file(&main)?.text)?;
-        let allowed = recipe.fresh.map_or(vec![], |fresh| fresh.secret_files);
+        let recipe = versions.recipe_text(&main)?;
+        let recipe = recipe.map(|text| train::Recipe::parse(&text)).transpose()?;
+        let allowed = recipe.and_then(|recipe| recipe.fresh);
+        let allowed = allowed.map_or(vec![], |fresh| fresh.secret_files);
         Ok(Contents::of(&versions.manifest(&main)?, secrets, &allowed))
     }
 
