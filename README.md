@@ -8,6 +8,10 @@
   <a href="LICENSE">License</a>
 </p>
 
+> [!WARNING]
+> **axolet is in beta.** Things can still break or change.
+> [Tell us what you find](https://github.com/VascoSch92/axolet/issues).
+
 axolet — a personal, self-improving, plugin-based agent harness.
 
 The design lives in the architecture repo:
