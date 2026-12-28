@@ -6,7 +6,7 @@
                                                                                         [⚙]
 <i class="gill">▀▄█</i> ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮
  <i class="skin">▄▄▄</i>│ 4 conversations                          ││ 3 trajectories                           │
-<i class="skin">██▀▀</i>│ 4 this week                              ││ 1 env                                    │
+<i class="skin">██▀▀</i>│ 4 this week                              ││ 1 env · 0 ready to run                   │
 <i class="skin">████</i>│                                          ││ 0 RL envs                                │
 <i class="skin">██▀▀</i>╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯
 <i class="skin">▀███</i>╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮
@@ -87,12 +87,23 @@ see what it is and what it did.
 
 ## Data
 
-The page has three columns, and each is made from the one before it:
+The page has three columns, and each is made from the one before it. The window
+under them says what the chosen one is, or why it is no env:
 
 - **Trajectories**: what the agent did in a conversation.
 - **Envs**: the files that conversation started from. axolet keeps them for each
   conversation, but not when the folder holds axolet's own store, as your home
   folder does.
-- **RL envs**: an env with a task and a check that says whether the task was
-  done. The column is still empty: those that you make with
-  [`axolet env`](../harness/environments.md) are not shown here yet.
+- **RL envs**: the envs with tests, which say whether the task was done.
+
+[`axolet env make`](../harness/environments.md) gives an env the image, the
+limits and the tests. `Enter` opens an env, with its parts on the left and the
+chosen one on the right:
+
+- **Task**: the message that the agent gets.
+- **Spec**: the image, the limits and what is left out.
+- **Files**: what a run starts from.
+- **Tests**: each command, and what it prints if the program is right.
+- **Runs**: when the agent ran in it, on which version, and how that ended.
+
+An env that training holds back shows none of this.

@@ -1,0 +1,209 @@
+---
+source: crates/axolet/src/control_cli/tests.rs
+expression: "all.join(\"\\n\")"
+---
+                                                                                                    ┊
+       axolet › Data › Env                                                                          ┊
+                                                                                                    ┊
+      ╭ Write a parser for dates, with tests … ──╮╭ Task ────────────────────────────────────╮      ┊
+      │ ◉ Task   Write a parser for dates, with… ││ Write a parser for dates                 │      ┊
+      │                                          ││                                          │      ┊
+      │   Spec   python:3.13-slim                ││ Use no \x1b[2J crate.                    │      ┊
+      │                                          ││                                          │      ┊
+      │   Files  can't be read                   ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │   Tests  2                               ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │   Runs   2                               ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+                                                                                                    ┊
+                           ↑↓ choose   enter scroll   esc data   q leave                            ┊
+
+                                                                                                    ┊
+       axolet › Data › Env                                                                          ┊
+                                                                                                    ┊
+      ╭ Write a parser for dates, with tests … ──╮╭ Spec ────────────────────────────────────╮      ┊
+      │   Task   Write a parser for dates, with… ││ id              env_3f9a1c2e5b70         │      ┊
+      │                                          ││ made from       conv_full                │      ┊
+      │ ◉ Spec   python:3.13-slim                ││                                          │      ┊
+      │                                          ││ image           python:3.13-slim         │      ┊
+      │   Files  can't be read                   ││ digest          sha256:666666666666      │      ┊
+      │                                          ││ network         none                     │      ┊
+      │   Tests  2                               ││ time limit      15m 0s                   │      ┊
+      │                                          ││ memory limit    2048 MiB                 │      ┊
+      │   Runs   2                               ││ left out        notes                    │      ┊
+      │                                          ││ known fix       yes                      │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+                                                                                                    ┊
+                           ↑↓ choose   enter scroll   esc data   q leave                            ┊
+
+                                                                                                    ┊
+       axolet › Data › Env                                                                          ┊
+                                                                                                    ┊
+      ╭ Write a parser for dates, with tests … ──╮╭ Files ───────────────────────────────────╮      ┊
+      │   Task   Write a parser for dates, with… ││ `snapshots.git` in the store can't be    │      ┊
+      │                                          ││ read (git: fatal: not a git repository:  │      ┊
+      │   Spec   python:3.13-slim                ││ '/s/snapshots.git')                      │      ┊
+      │                                          ││                                          │      ┊
+      │ ◉ Files  can't be read                   ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │   Tests  2                               ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │   Runs   2                               ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+                                                                                                    ┊
+                           ↑↓ choose   enter scroll   esc data   q leave                            ┊
+
+                                                                                                    ┊
+       axolet › Data › Env                                                                          ┊
+                                                                                                    ┊
+      ╭ Write a parser for dates, with tests … ──╮╭ Tests ───────────────────────────────────╮      ┊
+      │   Task   Write a parser for dates, with… ││ Test 1                                   │      ┊
+      │                                          ││ python3 leap.py                          │      ┊
+      │   Spec   python:3.13-slim                ││ prints                                   │      ┊
+      │                                          ││ 366                                      │      ┊
+      │   Files  can't be read                   ││ \x1b[2J365                               │      ┊
+      │                                          ││                                          │      ┊
+      │ ◉ Tests  2                               ││ Test 2                                   │      ┊
+      │                                          ││ python3 empty.py                         │      ┊
+      │   Runs   2                               ││ prints                                   │      ┊
+      │                                          ││ none                                     │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+                                                                                                    ┊
+                           ↑↓ choose   enter scroll   esc data   q leave                            ┊
+
+                                                                                                    ┊
+       axolet › Data › Env                                                                          ┊
+                                                                                                    ┊
+      ╭ Write a parser for dates, with tests … ──╮╭ Runs ────────────────────────────────────╮      ┊
+      │   Task   Write a parser for dates, with… ││ 2026-12-05 10:15 · not done              │      ┊
+      │                                          ││ version bbbbbbbb                         │      ┊
+      │   Spec   python:3.13-slim                ││                                          │      ┊
+      │                                          ││ 2026-12-04 10:15 · done                  │      ┊
+      │   Files  can't be read                   ││ version bbbbbbbb · 12.3k tokens · 1m 5s  │      ┊
+      │                                          ││                                          │      ┊
+      │   Tests  2                               ││ Whether one passed is said when it ends, │      ┊
+      │                                          ││ and not kept.                            │      ┊
+      │ ◉ Runs   2                               ││                                          │      ┊
+      │                                          ││ To run it                                │      ┊
+      │                                          ││ axolet env run env_3f9a1c2e5b70          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+                                                                                                    ┊
+                           ↑↓ choose   enter scroll   esc data   q leave                            ┊
+
+ axolet › Data › Env                        ┊
+                                            ┊
+╭ Write a parser for dates, with tests … ──╮┊
+│   Spec   python:3.13-slim                │┊
+│                                          │┊
+│   Files  can't be read                   │┊
+│                                          │┊
+│ ◉ Tests  2                               │┊
+╰──────────────────────────────────────────╯┊
+╭ Tests ───────────────────────────────────╮┊
+│ Test 1                                   ┃┊
+│ python3 leap.py                          │┊
+│ prints                                   │┊
+│ 366                                      │┊
+╰──────────────────────────────────────────╯┊
+↑↓ choose   enter scroll   esc data   q leav┊
+
+       axolet › Data › Env                                                                          ┊
+                                                                                                    ┊
+      ╭ Held back by training ───────────────────╮╭ Env ─────────────────────────────────────╮      ┊
+      │ ◉ Env                                    ││ Training holds it back now, to measure   │      ┊
+      │                                          ││ the agent on it: once you worked with    │      ┊
+      │                                          ││ what is in it, it measures nothing. It   │      ┊
+      │                                          ││ is shown when newer conversations have   │      ┊
+      │                                          ││ taken its place.                         │      ┊
+      │                                          ││                                          │      ┊
+      │                                          ││                                          │      ┊
+      ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+                           ↑↓ choose   enter scroll   esc data   q leave                            ┊
+
+            axolet › Data                                                                                     ┊
+                                                                                                              ┊
+           ╭ Trajectories 3 ─────────╮   ╭ Envs 2 ──────────────────╮   ╭ RL envs 1 ──────────────╮           ┊
+           │   Sort the photos       │   │ ◉ Write a parser for da… │   │ ◉ Write a parser for d… │           ┊
+           │ ◉ Write a parser for d… │   │   Held back by training  │   │                         │           ┊
+           │   Fix the \x1b[2J build │ → │                          │ → │                         │           ┊
+           │                         │   │                          │   │                         │           ┊
+           ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯           ┊
+           ╭ Write a parser for dates, with tests for leap years ─────────────────────────────────╮           ┊
+           │ The files a conversation started from, to do its task again.                         │           ┊
+           │                                                                                      │           ┊
+           │ python:3.13-slim · 2 tests · 2 runs                                                  │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+                    ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊
+
+       axolet                                                                             [⚙]       ┊
+  ▀▄█ ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮      ┊
+   ▄▄▄│ 4 conversations                          ││ 3 trajectories                           │      ┊
+  ██▀▀│ 4 this week                              ││ 2 envs · 1 ready to run                  │      ┊
+  ████│                                          ││ 1 RL env                                 │      ┊
+  ██▀▀╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+  ▀███╭ Versions ────────────────────────────────╮╭ Plugins ─────────────────────────────────╮      ┊
+   ▄▄ │ 2 versions                               ││ 3 plugins                                │      ┊
+  ▀ ▀ │ 1 fork · not all committed               ││ 1 missing                                │      ┊
+      ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯      ┊
+      ╭ New conversation ────────────────────────────────────────────────────────────────────╮      ┊
+      │ ❯ What should axolet do?                                                             │      ┊
+      ╰ /w/app ──────────────────────────────────────────────────────────────────────────────╯      ┊
+            n new chat   ←→↑↓ choose   enter open   s settings   r read again   q leave             ┊
+
+            axolet › Data                                                                                     ┊
+                                                                                                              ┊
+           ╭ Trajectories 3 ─────────╮   ╭ Envs 1 ──────────────────╮   ╭ RL envs 0 ──────────────╮           ┊
+           │   Sort the photos       │   │ ◉ Write a parser for da… │   │                         │           ┊
+           │ ◉ Write a parser for d… │ → │                          │ → │                         │           ┊
+           ╰─────────────────────────╯   ╰──────────────────────────╯   ╰─────────────────────────╯           ┊
+           ╭ Write a parser for dates, with tests for leap years ─────────────────────────────────╮           ┊
+           │ training is at work                                                                  │           ┊
+           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+                    ←→ column   ↑↓ choose   enter open   esc home   r read again   q leave                    ┊

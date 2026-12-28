@@ -92,11 +92,15 @@ impl Control {
     /// What is chosen.
     pub(super) fn draw_pane(&mut self, area: Rect, buffer: &mut Buffer) {
         self.pane = area;
+        let part = self.parts().map(|p| (p.part().name.to_string(), p.reading));
         let name = {
             let k = self.chosen[self.at()];
             self.items().items.into_iter().nth(k).map(|i| i.name)
         };
-        let inside = self.inside();
+        let (name, inside) = match part {
+            Some((name, reading)) => (Some(name), reading),
+            None => (name, self.inside()),
+        };
         let mut inner = framed(&name.unwrap_or_default(), inside, area, buffer);
         // A column between it and the scrollbar.
         inner.width = inner.width.saturating_sub(1);
@@ -111,13 +115,17 @@ impl Control {
                 story.draw(inner, buffer, inside);
                 story.place()
             }
-            Some((.., Open::Lines(lines, top))) => {
+            Some((.., open)) => {
+                let (lines, top) = open.lines().unwrap_or_default();
                 let rows: Vec<Line> = lines.iter().flat_map(|l| wrapped(l, inner.width)).collect();
                 let all = rows.len();
-                *top = (*top).min(all.saturating_sub(height));
-                let shown: Vec<Line> = rows.into_iter().skip(*top).take(height).collect();
+                let to = top.min(all.saturating_sub(height));
+                let shown: Vec<Line> = rows.into_iter().skip(to).take(height).collect();
                 Paragraph::new(shown).render(inner, buffer);
-                (all, *top)
+                if let Some(top) = open.top() {
+                    *top = to;
+                }
+                (all, to)
             }
             None => (0, 0),
         };
