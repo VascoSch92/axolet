@@ -159,7 +159,7 @@ mod tests {
                     \n- b: other (/home/me/.agents/skills/b/SKILL.md)\
                     \n[axolet did not load the skill .agents/skills/c/SKILL.md: no]";
         assert_eq!(said, format!("{INTRO}{list}"));
-        let said = section(&files, 60, str::to_string);
+        let said = section(&files, 63, str::to_string);
         assert!(
             said.ends_with("\n[axolet left out 1 more: the list is too long]"),
             "{said}"
