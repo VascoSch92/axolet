@@ -1,16 +1,29 @@
 //! The page of versions: the graph of the commits and the candidates.
 
-use tui::{Spans, Style};
-use versions::Version;
+use std::collections::BTreeMap;
 
-use super::Control;
-use super::archive::task;
-use super::list::{Item, TALL, command, count, day, field, short, some, title};
+use tui::buffer::spans;
+use tui::draw::one_row;
+use tui::ratatui::buffer::Buffer;
+use tui::ratatui::layout::{Constraint, Layout, Rect};
+use tui::ratatui::style::Modifier;
+use tui::ratatui::text::Line;
+use tui::{Spans, Style};
+use versions::{FileChange, Version, Versions};
+
+use super::home::{HIGH, HOME};
+use super::list::{
+    Item, List, command, count, day, framed, in_sight, line, noted, scrollbar, short, title,
+};
+use super::{Control, Focus, Page};
 use crate::graph;
-use crate::graph::Node;
-use crate::overview::{Agent, Candidate, Changes, Talk, manifest};
-use crate::story::thousands;
+use crate::graph::{Node, ROWS};
+use crate::overview::{Agent, Candidate, Changes};
 use crate::text::{clean_line, home_short};
+
+/// From this width on the window with what the chosen one changed is beside the
+/// graph, and else under it.
+const BESIDE: u16 = 72;
 
 /// What is in the graph of the versions, from the top.
 pub(super) enum Shown<'a> {
@@ -51,22 +64,20 @@ impl Control {
         let main = agent.versions.first().map_or("", |v| &v.commit.0);
         let drawn = graph::draw(&nodes, main);
         let items = shown.iter().zip(drawn);
-        let item = |(shown, drawn): (&Shown, [Vec<graph::Piece>; TALL])| {
+        let item = |(shown, drawn): (&Shown, [Vec<graph::Piece>; ROWS])| {
             let mut item = match shown {
                 Shown::Commit(v) => self.commit(agent, v),
                 Shown::Changes(c) => {
-                    let files = count(c.files.len(), "file");
-                    let about = format!("{files} · eft uses only what is committed");
                     let of = |cand: &&Candidate| cand.dir.as_ref() == Some(&c.dir);
                     let on = match agent.candidates.iter().find(of) {
                         Some(cand) => format!("cand/{}", cand.id),
                         None => "the source".into(),
                     };
                     let name = format!("Not committed in {}", clean_line(&on));
-                    Item::new(name, vec![(Style::Dim, about)])
+                    Item::new(name, Vec::new())
                 }
             };
-            item.before = drawn.map(|row| {
+            item.graph = drawn.map(|row| {
                 let piece = |(lane, c): (usize, char)| (LINES[lane % LINES.len()], c.into());
                 row.into_iter().map(piece).collect()
             });
@@ -75,20 +86,21 @@ impl Control {
         items.map(item).collect()
     }
 
-    /// A commit in the list: its message, and the branches it is the last
-    /// of.
+    /// A commit in the graph: its message, and the branches it is the last of.
     fn commit(&self, agent: &Agent, v: &Version) -> Item {
         let mut about: Spans = Vec::new();
         let mut say = |style, text: String| {
+            about.push((
+                Style::Dim,
+                if about.is_empty() { "  " } else { " · " }.into(),
+            ));
             about.push((style, text));
-            about.push((Style::Dim, " · ".into()));
         };
         if v.commit == agent.live {
             say(Style::Math, "live".into());
         }
         for branch in &v.branches {
-            let cand = agent.candidate(branch);
-            match cand {
+            match agent.candidate(branch) {
                 None if branch == "main" => say(LINES[0], "main".into()),
                 None => say(Style::Ask, clean_line(branch)),
                 Some(c) => {
@@ -96,93 +108,187 @@ impl Control {
                         Some(_) => Style::Error,
                         None => Style::Ask,
                     };
-                    say(style, format!("{} {}", clean_line(branch), c.state));
+                    say(style, format!("{} {}", c.state, clean_line(branch)));
                 }
             }
         }
-        let mut rest = format!(
-            "{} · {}",
-            short(&v.commit),
-            day(v.at).split(' ').next().unwrap_or_default()
-        );
-        match self.seen.ran_on(&v.commit).count() {
-            0 => {}
-            n => rest.push_str(&format!(" · ran {}", count(n, "time"))),
-        }
-        about.push((Style::Dim, rest));
         Item::new(clean_line(&v.subject), about)
     }
 
-    /// What a commit opens on.
-    pub(super) fn about_version(&self, agent: &Agent, v: &Version) -> Vec<Spans> {
-        let mut out = vec![
-            field("version", &v.commit.0),
-            field("change", &v.subject),
-            field("date", &day(v.at)),
-        ];
-        if !v.tags.is_empty() {
-            out.push(field("tags", &v.tags.join(", ")));
+    /// The graph, and beside it a window with what the chosen one changed, in the middle of the screen, and the keys in its last row.
+    pub(super) fn draw_versions(&mut self, buffer: &mut Buffer) {
+        self.choose(|n| n);
+        self.load();
+        if self.open.is_none() {
+            self.focus = Focus::Page;
         }
-        for branch in &v.branches {
-            let far = match agent.apart(v) {
-                _ if branch == "main" => String::new(),
-                (0, 0) => ", where main is".into(),
-                (ahead, behind) => {
-                    format!(", {ahead} ahead of main and {behind} behind")
+        let all = buffer.area;
+        let width = all.width.min(HOME);
+        let x = all.x + (all.width - width) / 2;
+        let [body, keys] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)])
+            .areas(Rect::new(x, all.y, width, all.height));
+        // The name and an empty row, and the rest: as high as the home page, so
+        // that nothing moves from one version to the next.
+        let high = body.height.min(HIGH);
+        let above = (body.height - high) / 2;
+        let [_, name, _, rest, _] = Layout::vertical([
+            Constraint::Length(above),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(high.saturating_sub(2)),
+            Constraint::Min(0),
+        ])
+        .areas(body);
+        let half = [Constraint::Fill(1); 2];
+        let [graph, pane] = match width >= BESIDE {
+            true => Layout::horizontal(half).areas(rest),
+            false => Layout::vertical(half).areas(rest),
+        };
+        let list = self.items();
+        self.bar(name, buffer);
+        self.draw_graph(list, graph, buffer);
+        self.draw_pane(pane, buffer);
+        self.keys(Rect::new(all.x, keys.y, all.width, keys.height), buffer);
+    }
+
+    /// The commits, each beside its place in the graph, with a circle around
+    /// that of the chosen one.
+    fn draw_graph(&mut self, list: List, area: Rect, buffer: &mut Buffer) {
+        let List { title, note, items } = list;
+        let inner = framed(&title, !self.inside(), area, buffer);
+        let inner = noted(note, inner, buffer);
+        let chosen = self.chosen[Page::Versions as usize];
+        let (top, fit) = in_sight(Some(chosen), self.top, items.len(), ROWS, inner);
+        (self.list, self.top) = (inner, top);
+        let width = usize::from(inner.width).saturating_sub(2);
+        for (k, item) in items.iter().enumerate().skip(top).take(fit) {
+            let y = inner.y + ((k - top) * ROWS) as u16;
+            let mut graph = item.graph.clone();
+            if k == chosen {
+                for piece in &mut graph[0] {
+                    match piece.1.as_str() {
+                        "●" => *piece = (Style::You, "◉".into()),
+                        "○" => *piece = (Style::You, "◎".into()),
+                        _ => {}
+                    }
                 }
-            };
-            out.push(field("branch", &format!("{branch}{far}")));
-            let Some(c) = agent.candidate(branch) else {
-                continue;
-            };
-            out.push(field("state", &c.state));
-            if let Some(why) = &c.rejected {
-                out.push(field("rejected", why));
             }
-            if let Some(dir) = &c.dir {
-                out.push(field("directory", &home_short(&dir.display().to_string())));
+            // At least half of the room is for the message.
+            let graph = graph.map(|row| Line::from(line(&row)));
+            let far = graph[0].width().min(width / 2);
+            for (row, y) in graph.iter().zip(y..inner.bottom()) {
+                buffer.set_line(inner.x + 1, y, row, far as u16);
             }
+            if y >= inner.bottom() {
+                break;
+            }
+            // Where the branches are is in sight, however long the message.
+            let width = width - far;
+            let about = one_row(&item.about, width / 2);
+            let about = Line::from(spans(&about));
+            let room = width.saturating_sub(about.width());
+            let mut row = spans(&one_row(&vec![(Style::Plain, item.name.clone())], room));
+            if k == chosen {
+                for span in &mut row {
+                    span.style = span.style.add_modifier(Modifier::BOLD);
+                }
+            }
+            row.extend(about.spans);
+            buffer.set_line(inner.x + 1 + far as u16, y, &Line::from(row), width as u16);
         }
-        out.push(Vec::new());
-        match manifest(self.source.as_deref(), &v.commit) {
-            Ok(m) => out.extend([
-                field("model", &m.model.name),
-                field("policies", &some(m.plugins.policies.join(", "))),
-                field("tools", &some(m.plugins.tools.join(", "))),
-                field("context", &some(m.plugins.context.join(", "))),
-            ]),
-            Err(e) => out.push(field("eft.toml", &e)),
+        scrollbar(area, items.len(), top, fit, buffer);
+    }
+
+    /// What a commit changed, and what to do with it.
+    pub(super) fn about_version(&self, agent: &Agent, v: &Version) -> Vec<Spans> {
+        let mut facts = vec![short(&v.commit), day(v.at)];
+        facts.extend(v.tags.iter().map(|tag| clean_line(tag)));
+        match self.seen.ran_on(&v.commit).count() {
+            0 => {}
+            n => facts.push(format!("ran {}", count(n, "time"))),
         }
-        out.push(Vec::new());
-        // Yes and no to a conversation of two versions count in both.
-        let on: Vec<&Talk> = self.seen.ran_on(&v.commit).collect();
-        if !on.is_empty() {
-            let sum = |of: fn(&Talk) -> u64| thousands(on.iter().map(|t| of(t)).sum());
-            out.push(title("Conversations that ran on it"));
+        for branch in v.branches.iter().filter(|b| *b != "main") {
+            let (ahead, behind) = agent.apart(v);
+            facts.push(format!(
+                "{}: {ahead} ahead of main, {behind} behind",
+                clean_line(branch)
+            ));
+        }
+        let mut out = vec![vec![(Style::Dim, facts.join(" · "))]];
+        let cands: Vec<&Candidate> = v
+            .branches
+            .iter()
+            .filter_map(|b| agent.candidate(b))
+            .collect();
+        for why in cands.iter().filter_map(|c| c.rejected.as_ref()) {
             out.push(vec![(
-                Style::Dim,
-                format!(
-                    "you allowed {} calls and denied {}, for {} tokens",
-                    sum(|t| t.allowed as u64),
-                    sum(|t| t.denied as u64),
-                    sum(|t| t.tokens)
-                ),
+                Style::Error,
+                format!("rejected: {}", clean_line(why)),
             )]);
-            for t in on {
-                out.push(field(&day(t.last), &format!("{}  {}", t.id, task(t))));
-            }
-            out.push(Vec::new());
         }
+        out.push(Vec::new());
+        let source = self.source.as_deref().ok_or("HOME is not set".to_string());
+        let changes = source.and_then(|source| {
+            let changes = Versions::open(source).and_then(|s| s.changed_by(&v.commit));
+            changes.map_err(|e| e.to_string())
+        });
+        match changes {
+            Ok(files) if files.is_empty() => {
+                out.push(vec![(Style::Dim, "No file changed.".into())])
+            }
+            Ok(files) => out.extend(changed(&files)),
+            Err(e) => out.push(vec![(Style::Error, clean_line(&e))]),
+        }
+        out.push(Vec::new());
         out.push(command(&format!("eft run --version {}", short(&v.commit))));
         // Only a commit of main can be gone back to.
         if agent.versions.iter().any(|m| m.commit == v.commit) {
             out.push(command(&format!("eft rollback {}", short(&v.commit))));
         }
-        for c in v.branches.iter().filter_map(|b| agent.candidate(b)) {
+        for c in cands {
             out.push(command(&format!("eft cand submit {}", c.id)));
         }
         out
     }
+}
+
+/// What was changed, in the order of its names: a plugin is one, whatever its
+/// files, and so is any other directory at the top.
+pub(super) fn changed(files: &[FileChange]) -> Vec<Spans> {
+    let mut all: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
+    for file in files {
+        let parts: Vec<&str> = file.path.split('/').collect();
+        let what = match parts[..] {
+            ["plugins", _] => file.path.clone(),
+            ["plugins", plugin, _, ..] => format!("plugins/{plugin}"),
+            [dir, _, ..] => dir.into(),
+            _ => file.path.clone(),
+        };
+        let (n, added, removed) = all.entry(what).or_default();
+        *n += 1;
+        *added += file.added;
+        *removed += file.removed;
+    }
+    let wide = |of: fn(&(usize, usize, usize)) -> usize| {
+        let wide = all.values().map(|c| of(c).to_string().len() + 1);
+        wide.max().unwrap_or(0)
+    };
+    let (adds, removes) = (wide(|c| c.1), wide(|c| c.2));
+    let row = |(what, (n, added, removed)): (&String, &(usize, usize, usize))| {
+        let mut row = vec![
+            (Style::Math, format!("{:>adds$} ", format!("+{added}"))),
+            (
+                Style::Error,
+                format!("{:>removes$}  ", format!("-{removed}")),
+            ),
+            (Style::Plain, clean_line(what)),
+        ];
+        if *n > 1 {
+            row.push((Style::Dim, format!("  {}", count(*n, "file"))));
+        }
+        row
+    };
+    all.iter().map(row).collect()
 }
 
 impl Changes {
@@ -239,12 +345,8 @@ pub(super) fn shown(agent: &Agent) -> Vec<Shown<'_>> {
 pub(super) fn about_changes(c: &Changes) -> Vec<Spans> {
     const FILES: usize = 30;
     let dir = home_short(&c.dir.display().to_string());
-    let mut out = vec![
-        field("directory", &dir),
-        field("changed from", &short(&c.on)),
-        Vec::new(),
-        title("Files that are not committed"),
-    ];
+    let from = format!("on {} · in {dir}", short(&c.on));
+    let mut out = vec![vec![(Style::Dim, from)], Vec::new()];
     let files = c.files.iter().take(FILES);
     out.extend(files.map(|file| vec![(Style::Plain, clean_line(file))]));
     if c.files.len() > FILES {

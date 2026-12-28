@@ -406,7 +406,14 @@ impl Control {
                     ("esc", "home"),
                     ("q", "leave"),
                 ],
-                Page::Archive | Page::Versions => &[
+                Page::Versions => &[
+                    ("↑↓", "choose"),
+                    ("enter", "scroll"),
+                    ("esc", "home"),
+                    ("r", "read again"),
+                    ("q", "leave"),
+                ],
+                Page::Archive => &[
                     ("↑↓", "choose"),
                     ("enter", "open"),
                     ("esc", "home"),

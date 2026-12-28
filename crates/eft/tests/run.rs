@@ -4797,7 +4797,8 @@ fn a_setting_changed_in_control_is_a_commit() {
     s.shows("What should eft do?");
     s.send("\x1b[A");
     s.shows("s settings");
-    s.send("3");
+    // The first is still chosen: to the last.
+    s.send("3\x1b[H");
     s.shows("Set allow to edits");
     s.shows("Set model.max_tokens to 2,000");
     s.shows("Set model.name to smaller");

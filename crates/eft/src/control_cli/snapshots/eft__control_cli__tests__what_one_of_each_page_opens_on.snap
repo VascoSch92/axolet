@@ -1,5 +1,5 @@
 ---
-source: crates/eft/src/control_cli.rs
+source: crates/eft/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
  eft › Data                                                                     ┊
@@ -24,66 +24,66 @@ expression: "all.join(\"\\n\")"
                          ↑↓ scroll   esc list   q leave                         ┊
 
  eft › Versions                                                                 ┊
-╭ Not committed in cand/3f9a1c2e ──────────────────────────────────────────────╮┊
-│ directory       /c/3f9a1c2e                                                  │┊
-│ changed from    cccccccc                                                     │┊
-│                                                                              │┊
-│ Files that are not committed                                                 │┊
-│ eft.toml                                                                     │┊
-│ new \x1b[2J.md                                                               │┊
-│                                                                              │┊
-│ To make a version of them                                                    │┊
-│ cd /c/3f9a1c2e && git add -A && git commit                                   │┊
-│                                                                              │┊
-│                                                                              │┊
-│                                                                              │┊
-│                                                                              │┊
-│                                                                              │┊
-│                                                                              │┊
-│                                                                              │┊
-╰──────────────────────────────────────────────────────────────────────────────╯┊
+                                                                                ┊
+╭ 2 versions on main, 1 fork ──────────╮╭ Not committed in cand/3f9a1c2e ──────╮┊
+│   ◎ Not committed in cand/3f9a1c2e   ││ on cccccccc · in /c/3f9a1c2e         │┊
+│   │                                  ││                                      │┊
+│   ● Try another pol…  rejected cand… ││ eft.toml                             │┊
+│   │                                  ││ new \x1b[2J.md                       │┊
+│ ● │ Add policy-no-rm  main           ││                                      │┊
+│ │ │                                  ││ To make a version of them            │┊
+│ ●─╯ eft init  live                   ││ cd /c/3f9a1c2e && git add -A && git  │┊
+│                                      ││ commit                               │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
                          ↑↓ scroll   esc list   q leave                         ┊
 
  eft › Versions                                                                 ┊
-╭ Try another policy ──────────────────────────────────────────────────────────╮┊
-│ version         cccccccccccccccccccccccccccccccccccccccc                     │┊
-│ change          Try another policy                                           │┊
-│ date            2026-12-03 10:15                                             │┊
-│ branch          cand/3f9a1c2e, 1 ahead of main and 1 behind                  │┊
-│ state           rejected                                                     │┊
-│ rejected        it does not build                                            │┊
-│ directory       /c/3f9a1c2e                                                  │┊
-│                                                                              │┊
-│ eft.toml        the source: /no/source is not a git repo                     │┊
-│                                                                              │┊
-│ eft run --version cccccccc                                                   │┊
-│ eft cand submit 3f9a1c2e                                                     │┊
-│                                                                              │┊
-│                                                                              │┊
-│                                                                              │┊
-│                                                                              │┊
-╰──────────────────────────────────────────────────────────────────────────────╯┊
+                                                                                ┊
+╭ 2 versions on main, 1 fork ──────────╮╭ Try another policy ──────────────────╮┊
+│   ○ Not committed in cand/3f9a1c2e   ││ cccccccc · 2026-12-03 10:15 ·        │┊
+│   │                                  ││ cand/3f9a1c2e: 1 ahead of main, 1    │┊
+│   ◉ Try another pol…  rejected cand… ││ behind                               │┊
+│   │                                  ││ rejected: it does not build          │┊
+│ ● │ Add policy-no-rm  main           ││                                      │┊
+│ │ │                                  ││ the source: /no/source is not a git  │┊
+│ ●─╯ eft init  live                   ││ repo                                 │┊
+│                                      ││                                      │┊
+│                                      ││ eft run --version cccccccc           │┊
+│                                      ││ eft cand submit 3f9a1c2e             │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
                          ↑↓ scroll   esc list   q leave                         ┊
 
  eft › Versions                                                                 ┊
-╭ Add policy-no-rm ────────────────────────────────────────────────────────────╮┊
-│ version         bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb                     ┃┊
-│ change          Add policy-no-rm                                             ┃┊
-│ date            2026-12-02 10:15                                             ┃┊
-│ tags            h/2026-12-02.1                                               ┃┊
-│ branch          main                                                         ┃┊
-│                                                                              ┃┊
-│ eft.toml        the source: /no/source is not a git repo                     ┃┊
-│                                                                              ┃┊
-│ Conversations that ran on it                                                 ┃┊
-│ you allowed 9 calls and denied 3, for 3.7k tokens                            ┃┊
-│ 2026-12-04 10:15 conv_big  Sort the photos                                   ┃┊
-│ 2026-12-03 10:15 conv_full  Write a parser for dates, with tests for leap    ┃┊
-│                  years                                                       ┃┊
-│ 2026-12-02 10:15 conv_empty  (nothing sent)                                  ┃┊
-│                                                                              ┃┊
-│ eft run --version bbbbbbbb                                                   │┊
-╰──────────────────────────────────────────────────────────────────────────────╯┊
+                                                                                ┊
+╭ 2 versions on main, 1 fork ──────────╮╭ Add policy-no-rm ────────────────────╮┊
+│   ○ Not committed in cand/3f9a1c2e   ││ bbbbbbbb · 2026-12-02 10:15 ·        │┊
+│   │                                  ││ h/2026-12-02.1 · ran 3 times         │┊
+│   ● Try another pol…  rejected cand… ││                                      │┊
+│   │                                  ││ the source: /no/source is not a git  │┊
+│ ◉ │ Add policy-no-rm  main           ││ repo                                 │┊
+│ │ │                                  ││                                      │┊
+│ ●─╯ eft init  live                   ││ eft run --version bbbbbbbb           │┊
+│                                      ││ eft rollback bbbbbbbb                │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+│                                      ││                                      │┊
+╰──────────────────────────────────────╯╰──────────────────────────────────────╯┊
                          ↑↓ scroll   esc list   q leave                         ┊
 
  eft › Plugins                                                                  ┊

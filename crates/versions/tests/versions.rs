@@ -1408,6 +1408,31 @@ fn the_plugins_in_a_version_say_what_they_are() {
 }
 
 #[test]
+fn a_commit_says_which_files_it_changed_and_a_merge_what_it_brought() {
+    let (_tmp, source) = source();
+    // The first of all has all its files.
+    let first = commit(&source, "one\n");
+    git(&source, &["checkout", "-q", "-b", "fork"]);
+    fs::write(source.join("a \u{e9}\t.md"), "1\n2\n").unwrap();
+    fs::write(source.join("b.wasm"), b"\0\x01").unwrap();
+    let fork = commit(&source, "one\n");
+    git(&source, &["checkout", "-q", "main"]);
+    commit(&source, "two\n2\n");
+    git(&source, &["merge", "-q", "--no-edit", "fork"]);
+    let versions = Versions::open(&source).unwrap();
+    let merge = versions.head().unwrap();
+    let of = |c: &Commit| -> Vec<(String, usize, usize)> {
+        let files = versions.changed_by(c).unwrap();
+        let files = files.into_iter();
+        files.map(|f| (f.path, f.added, f.removed)).collect()
+    };
+    let new = vec![("a \u{e9}\t.md".into(), 2, 0), ("b.wasm".into(), 0, 0)];
+    assert_eq!(of(&fork), new);
+    assert_eq!(of(&merge), new);
+    assert!(of(&first).contains(&("eft.toml".into(), 1, 0)));
+}
+
+#[test]
 fn the_graph_has_every_branch_with_what_each_commit_was_made_from() {
     let (_tmp, source) = source();
     let first = commit(&source, &manifest("one", ""));

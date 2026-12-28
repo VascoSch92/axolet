@@ -684,6 +684,9 @@ impl Control {
         if self.page == Page::Plugins && self.plugins().is_ok() {
             return self.draw_plugins(buffer);
         }
+        if self.page == Page::Versions && self.seen.agent.is_ok() {
+            return self.draw_versions(buffer);
+        }
         self.bar(bar, buffer);
         self.choose(|n| n);
         if self.page == Page::Data && !self.inside() {
@@ -697,11 +700,7 @@ impl Control {
         let [list, pane] = if self.page == Page::Data {
             [Rect::ZERO, body]
         } else if body.width >= WIDE {
-            // The graph of the versions has more to show.
-            let list = match self.page {
-                Page::Versions => (body.width * 9 / 20).clamp(40, 80),
-                _ => (body.width / 3).clamp(34, 56),
-            };
+            let list = (body.width / 3).clamp(34, 56);
             Layout::horizontal([Constraint::Length(list), Constraint::Min(0)]).areas(body)
         } else if self.inside() {
             [Rect::ZERO, body]
