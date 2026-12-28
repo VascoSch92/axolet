@@ -4874,7 +4874,8 @@ fn a_secret_is_set_and_deleted_in_the_settings() {
     s.shows("enter start");
     s.send("\x1b[As");
     s.shows("its key is not set");
-    s.send("\x1b[F\r");
+    // The one before the last.
+    s.send("\x1b[F\x1b[A\r");
     s.shows("Settings › Secrets");
     s.send("\x1b[F\ropenai\r");
     s.shows("enter save");
