@@ -141,6 +141,19 @@
 .screen .ask { color: var(--axolet-ask); }
 .screen .line { color: var(--axolet-dim); }
 
+/* The line above all pages asks for care, so it is yellow. */
+.md-banner {
+  color: var(--axolet-ask);
+  background: var(--axolet-page);
+}
+
+.md-banner__inner {
+  margin: 0.4rem auto;
+  text-align: center;
+}
+
+.md-banner a { color: inherit; text-decoration: underline; }
+
 /* The logo of the README, on the first page. */
 .md-typeset .logo {
   display: block;
