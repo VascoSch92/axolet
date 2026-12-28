@@ -18,6 +18,7 @@ const WHEEL: usize = 3;
 impl Control {
     pub(super) fn unselect(&mut self) {
         (self.pressed, self.selection, self.copied) = (None, None, false);
+        self.docs_opened = false;
     }
 
     /// The text of what is chosen, all its rows, and the first shown.
@@ -76,6 +77,9 @@ impl Control {
                 if self.gear.contains(at) && !self.start.picking() {
                     self.open_settings();
                     return Then::Stay;
+                }
+                if self.docs.contains(at) && !self.start.picking() {
+                    return self.open_docs();
                 }
                 if self.home() {
                     if self.start.click(at) {

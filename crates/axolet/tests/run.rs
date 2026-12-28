@@ -4746,6 +4746,40 @@ fn the_skills_are_listed_and_turned_on_in_the_settings() {
 }
 
 #[test]
+fn a_click_on_the_docs_in_control_opens_the_browser() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home();
+    let source = h.home.join(".axolet/source");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir_all(h.home.join(".axolet/store")).unwrap();
+    fs::write(source.join("axolet.toml"), "[plugins]\nmessages = \"m\"\n").unwrap();
+    // What opens a browser only writes down what it is told to open.
+    let (bin, told) = (h.home.join("bin"), h.home.join("told"));
+    fs::create_dir_all(&bin).unwrap();
+    for name in ["open", "xdg-open"] {
+        let script = format!("#!/bin/sh\nprintf %s \"$1\" > '{}'\n", told.display());
+        fs::write(bin.join(name), script).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
+    cmd.env("HOME", &h.home)
+        .env("PATH", path)
+        .env_remove("SSH_CONNECTION")
+        .current_dir(&h.work);
+    let mut s = Session::spawn(cmd, Some((20, 90)), false);
+    s.shows("[docs]");
+    s.send("\x1b[<0;80;2M\x1b[<0;80;2m");
+    let url = "https://vascosch92.github.io/axolet/tui/screen/";
+    s.shows(url);
+    let began = std::time::Instant::now();
+    while fs::read_to_string(&told).unwrap_or_default() != url {
+        assert!(began.elapsed().as_secs() < 20, "no browser was opened");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
 fn a_setting_changed_in_control_is_a_commit() {
     let h = home();
     let source = h.home.join(".axolet/source");
