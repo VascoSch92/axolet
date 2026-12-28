@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
+  pull_request:
   # Builds the archives that the release of a tag doesn't have yet.
   workflow_dispatch:
     inputs:
@@ -39,7 +40,7 @@ jobs:
     name: ${{ matrix.target }}
     needs: release-please
     if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      !cancelled() && (github.event_name == 'pull_request' ||
       needs.release-please.outputs.release_created == 'true')
     strategy:
       fail-fast: false
@@ -53,6 +54,6 @@ jobs:
       contents: write # only its job that uploads takes it
     uses: ./.github/workflows/release-archive.yml
     with:
-      tag: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      tag: v0.2.0
       target: ${{ matrix.target }}
       os: ${{ matrix.os }}
