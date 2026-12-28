@@ -1,0 +1,82 @@
+---
+source: crates/axolet/src/control_cli/tests.rs
+expression: "all.join(\"\\n\")"
+---
+                                            ┊
+                                            ┊
+                                            ┊
+                                            ┊
+ axolet › Plugins                           ┊
+                                            ┊
+╭──────────────────────────────────────────╮┊
+│ context    ▌ model-http                  │┊
+│ model        model-http                  │┊
+│ policies     policy-base                 │┊
+│ tools        tool-typo                   │┊
+│ attributor   none                        │┊
+│ search       none                        │┊
+│ checks       none                        │┊
+│ off          tool-old                    │┊
+╰──────────────────────────────────────────╯┊
+╭ model-http ──────────────────────────────╮┊
+│ What the model gets to read.             │┊
+│                                          │┊
+│ /no/source/plugins/model-http            │┊
+│                                          │┊
+│                                          │┊
+│                                          │┊
+╰──────────────────────────────────────────╯┊
+                                            ┊
+                                            ┊
+                                            ┊
+                                            ┊
+                                            ┊
+   ←→↑↓ choose   esc home   r read again    ┊
+
+ axolet › Plugins                           ┊
+                                            ┊
+╭──────────────────────────────────────────╮┊
+│ search       none                        │┊
+│ checks       none                        │┊
+│ off        ▌ tool-old                    │┊
+╰──────────────────────────────────────────╯┊
+╭ tool-old ────────────────────────────────╮┊
+│ axolet uses these for nothing now.       │┊
+│                                          │┊
+│ An old \x1b[2J tool.                     │┊
+│ /no/source/plugins/tool-old              │┊
+│                                          │┊
+│                                          │┊
+╰──────────────────────────────────────────╯┊
+   ←→↑↓ choose   esc home   r read again    ┊
+
+                                            ┊
+                                            ┊
+                                            ┊
+                                            ┊
+ axolet › Plugins                           ┊
+                                            ┊
+╭──────────────────────────────────────────╮┊
+│ context      model-http                  │┊
+│ model        model-http                  │┊
+│ policies     policy-base                 │┊
+│ tools        tool-typo                   │┊
+│ attributor   none                        │┊
+│ search       none                        │┊
+│ checks     ▌ none                        │┊
+│ off          tool-old                    │┊
+╰──────────────────────────────────────────╯┊
+╭──────────────────────────────────────────╮┊
+│ Run a task again, and check the change   │┊
+│ before it can land.                      │┊
+│                                          │┊
+│ None yet: train.toml names them.         │┊
+│                                          │┊
+│                                          │┊
+╰──────────────────────────────────────────╯┊
+                                            ┊
+                                            ┊
+                                            ┊
+                                            ┊
+                                            ┊
+   ←→↑↓ choose   esc home   r read again    ┊

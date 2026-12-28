@@ -22,7 +22,7 @@ use crate::{axolotl, recent};
 pub(super) const HOME: u16 = 88;
 
 /// From this width on the cards are two by two. How high one is.
-const TWO_BY_TWO: u16 = 56;
+pub(super) const TWO_BY_TWO: u16 = 56;
 const CARD: u16 = 5;
 
 /// The most rows each of the lists under the box has.

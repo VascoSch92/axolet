@@ -73,7 +73,7 @@ something typed, it goes to the cards first:
 
 The plugins are drawn as the steps of a turn, from the context to the tools.
 Under them are the steps of [training](../harness/learning.md). Choose one to
-see what it is and what it did.
+see what it is and what it did. On a narrow screen the steps are one list.
 
 ## Data
 

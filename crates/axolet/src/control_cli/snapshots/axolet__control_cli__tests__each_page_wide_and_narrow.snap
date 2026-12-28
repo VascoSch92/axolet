@@ -81,15 +81,15 @@ expression: "all.join(\"\\n\")"
 
  axolet › Plugins                           ┊
                                             ┊
-╭ Chat ────────────────────────────────────╮┊
-│  context →  model  →  policies→  tools   │┊
-│▌ model-h…   model-…   policy-…   tool-t… │┊
-╰──────────────────────────────────────────╯┊
-╭ Training ────────────────────────────────╮┊
-│  attribut→  search →  checks     off     │┊
-│  none       none      none       tool-o… │┊
+╭──────────────────────────────────────────╮┊
+│ context    ▌ model-http                  │┊
 ╰──────────────────────────────────────────╯┊
 ╭ model-http ──────────────────────────────╮┊
+│ What the model gets to read.             │┊
+│                                          │┊
+│ /no/source/plugins/model-http            │┊
+│                                          │┊
+╰──────────────────────────────────────────╯┊
    ←→↑↓ choose   esc home   r read again    ┊
 
        axolet › Data                                                                                ┊

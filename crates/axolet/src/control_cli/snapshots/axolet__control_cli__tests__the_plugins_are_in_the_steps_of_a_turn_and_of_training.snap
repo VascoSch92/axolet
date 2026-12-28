@@ -98,18 +98,18 @@ expression: "all.join(\"\\n\")"
 
  axolet › Plugins                                 ┊
                                                   ┊
-╭ Chat ──────────────────────────────────────────╮┊
-│  context  →  model    →  policies →  tools     │┊
-│  model-ht…   model-ht…   policy-b… ▌ tool-b    │┊
-╰────────────────────────────────────────────────╯┊
-╭ Training ──────────────────────────────────────╮┊
-│  attributo→  search   →  checks      off       │┊
-│  attrib-t…   search-p…   no-task-…   tool-old  │┊
+╭────────────────────────────────────────────────╮┊
+│ model        model-http                        │┊
+│ policies     policy-base                       │┊
+│ tools        tool-typo                         │┊
+│              tool-a                            │┊
+│            ▌ tool-b                            │┊
 ╰────────────────────────────────────────────────╯┊
 ╭ tool-b ────────────────────────────────────────╮┊
 │ Run the call. Then the model goes on.          │┊
 │                                                │┊
 │ /no/source/plugins/tool-b                      │┊
+│                                                │┊
 │                                                │┊
 │                                                │┊
 ╰────────────────────────────────────────────────╯┊
