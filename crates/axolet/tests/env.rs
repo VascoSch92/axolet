@@ -814,7 +814,7 @@ fn an_older_source_needs_a_bump_once() {
         said.contains("`verify-tests`") && said.contains("Run `axolet bump` once"),
         "{said}"
     );
-    let out = axolet(&w.home, &["bump"]).output().unwrap();
+    let out = axolet(&w.home, &["bump", "--yes"]).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     w.make(&c, &[]);
 }

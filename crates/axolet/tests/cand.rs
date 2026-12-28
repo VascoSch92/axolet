@@ -325,8 +325,8 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     assert_ne!(git(&source, &["rev-parse", "main"]), tip);
 
     // The source has what this axolet ships. After a change of yours to one
-    // of axolet's plugins it has not, and a bump takes axolet's again, as one
-    // commit.
+    // of axolet's plugins it has not, and with your yes a bump takes axolet's
+    // again, as one commit.
     let has = "The agent's source has what this axolet ships.\n";
     assert_eq!(says(home, &["bump"]), has);
     let file = source.join("plugins/tool-fs/src/lib.rs");
@@ -354,7 +354,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     }
     let path = std::env::var("PATH").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_axolet"))
-        .arg("bump")
+        .args(["bump", "--yes"])
         .env("HOME", home)
         .env("PATH", format!("{}:{path}", bin.display()))
         .stdin(Stdio::null())
@@ -367,7 +367,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
         "{e}"
     );
     assert_eq!(git(&source, &["rev-parse", "main"]), before);
-    let said = says(home, &["bump"]);
+    let said = says(home, &["bump", "--yes"]);
     let now = git(&source, &["rev-parse", "main"]);
     let took = |main: &str| format!("Took what this axolet ships: main is at {}.\n", &main[..12]);
     assert_eq!(said, took(&now));
@@ -389,7 +389,7 @@ fn a_candidate_that_passes_is_the_agent_and_one_that_does_not_says_why() {
     fs::write(&file, format!("{shipped}// yours\n")).unwrap();
     git(&source, &["commit", "-q", "-a", "-m", "yours"]);
     says(home, &["rollback", &now[..12]]);
-    let said = says(home, &["bump"]);
+    let said = says(home, &["bump", "--yes"]);
     let main = git(&source, &["rev-parse", "main"]);
     let back = "The agent is rolled back: `axolet rollback main` runs the latest.\n";
     assert_eq!(said, format!("{}{back}", took(&main)));
@@ -816,6 +816,74 @@ fn a_submit_that_is_not_the_first_any_more_spends_nothing() {
     assert_eq!(git(&source, &["rev-parse", "main"]), recipe.0);
 }
 
+/// Makes what is staged a part of the first commit, as if the axolet of `email`
+/// had written it so.
+fn shipped_so(source: &Path, email: &str, says: &str) {
+    let email = format!("user.email={email}");
+    let amend = ["-c", &email, "commit", "-q", "--amend", "-m", says];
+    git(source, &amend);
+}
+
+/// A bump that would replace what you edited names it and asks. Only a yes, or
+/// `--yes`, replaces it.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_bump_asks_before_it_replaces_what_you_edited() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    says(home, &["init"]);
+    let source = home.join(".axolet/source");
+    let (lib, pin) = ("plugins/tool-fs/src/lib.rs", "rust-toolchain.toml");
+    let shipped = [lib, pin].map(|file| fs::read_to_string(source.join(file)).unwrap());
+    let edit = || {
+        for (file, was) in [lib, pin].iter().zip(&shipped) {
+            fs::write(source.join(file), format!("{was}# yours\n")).unwrap();
+        }
+        git(&source, &["commit", "-q", "-a", "-m", "yours"]);
+        git(&source, &["rev-parse", "main"])
+    };
+    let is_shipped = || {
+        let now = [lib, pin].map(|file| fs::read_to_string(source.join(file)).unwrap());
+        now == shipped
+    };
+    let yours = edit();
+    let names = format!("this replaces them:\n  {pin}\n  {lib}\n\n");
+    let same = || {
+        assert_eq!(git(&source, &["rev-parse", "main"]), yours);
+        assert_eq!(git(&source, &["status", "--porcelain"]), "");
+        assert!(!is_shipped());
+    };
+
+    // Without a terminal it stops, and says what to do.
+    let e = fails(home, &["bump"]);
+    assert!(e.starts_with("axolet: nothing was changed.\n"), "{e}");
+    assert!(e.contains(&names) && e.contains("--yes"), "{e}");
+    assert!(e.contains("a name of its own"), "{e}");
+    same();
+    // On one it asks. What was typed before is no answer, and only a yes is
+    // one.
+    for no in ["n", "", "what"] {
+        let (shown, code) = on_a_terminal(home, &["bump"], no);
+        let shown = shown.replace("\r\n", "\n");
+        assert!(shown.contains(&names), "{shown}");
+        assert!(shown.ends_with("Nothing was changed.\n"), "{shown}");
+        assert_eq!(code, Some(0), "{shown}");
+        same();
+    }
+    let (shown, code) = on_a_terminal(home, &["bump"], "y");
+    assert!(shown.contains("Took what this axolet ships"), "{shown}");
+    assert_eq!(code, Some(0));
+    assert!(is_shipped());
+    // The edit is in the history.
+    assert_eq!(git(&source, &["rev-parse", "main^"]), yours);
+
+    // And --yes asks nothing.
+    edit();
+    let said = says(home, &["bump", "--yes"]);
+    assert!(said.starts_with("Took what this axolet ships"), "{said}");
+    assert!(is_shipped());
+}
+
 /// A source from when axolet was called eft runs, and a bump renames its
 /// `eft.toml`: your settings and your plugin stay.
 #[test]
@@ -837,12 +905,13 @@ fn a_source_from_before_the_name_axolet_runs_and_is_bumped() {
         .replace("model_calls = 50 ", "model_calls = 7 ");
     assert!(yours.contains("\"mine\"") && yours.contains("model_calls = 7 "));
     fs::write(&old, &yours).unwrap();
-    // And a plugin that axolet ships is as an older one shipped it.
+    // And a plugin that axolet ships is as an older one shipped it: no edit,
+    // so the bump below does not ask.
     let shipped = source.join("plugins/tool-shell/src/lib.rs");
     let now = fs::read_to_string(&shipped).unwrap();
     fs::write(&shipped, format!("{now}// before\n")).unwrap();
     git(&source, &["add", "-A"]);
-    git(&source, &["commit", "-q", "-m", "before"]);
+    shipped_so(&source, "eft@localhost", "eft init");
     let before = git(&source, &["rev-parse", "main"]);
     let loads = || {
         let run = axolet(home, &["run", "--plain"]);
@@ -891,7 +960,7 @@ fn a_source_from_before_plugin_toml_runs_and_takes_candidates_and_a_bump() {
     assert_ne!(yours, manifest);
     fs::write(&file, yours).unwrap();
     git(&source, &["add", "-A"]);
-    git(&source, &["commit", "-q", "-m", "before"]);
+    shipped_so(&source, "axolet@localhost", "axolet init");
     let loads = || {
         let run = axolet(home, &["run", "--plain"]);
         let e = text(&run.stderr);
@@ -1071,7 +1140,7 @@ fn with_stdout(
     // On Linux a terminal that nobody holds any more is an error.
     while let Ok(n @ 1..) = controller.read(&mut buf) {
         shown.extend_from_slice(&buf[..n]);
-        if !asked && text(&shown).contains("[y/n] ") {
+        if !asked && text(&shown).to_lowercase().contains("[y/n] ") {
             asked = true;
             controller
                 .write_all(format!("{answer}\n").as_bytes())

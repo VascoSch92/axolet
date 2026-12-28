@@ -14,7 +14,7 @@ use harness::{Error, FileSecrets};
 use types::{
     Body, CandId, CandState, ConversationId, Event, GateCases, GateQuery, GateTokens, NoCase,
 };
-use versions::{Ledger, Versions};
+use versions::{Edits, Ledger, Versions};
 
 use crate::text::{clean, clean_line};
 
@@ -105,15 +105,77 @@ pub struct RollbackArgs {
     "one shipped. This takes the new compiler pin, wit/ and default plugins\n",
     "into it, as one commit on main. A plugin of yours that no longer builds\n",
     "or loads with them is bound no more, and axolet says which: `axolet rollback`\n",
-    "runs the version before.",
+    "runs the version before.\n\n",
+    "If you edited a file that this replaces, axolet names it and asks first.\n",
+    "The edit stays in the history. To go on using a plugin as you edited it,\n",
+    "copy it to a name of its own.",
 ))]
-pub struct BumpArgs {}
+pub struct BumpArgs {
+    /// Replace files that you edited too, without asking.
+    #[arg(long)]
+    yes: bool,
+}
 
-pub fn bump(_: BumpArgs) -> ExitCode {
+/// What a bump would replace, and how to keep it.
+fn replaces(edits: &Edits) -> String {
+    let mut text = String::new();
+    for (what, files) in [
+        (
+            "These files were edited since axolet wrote them, and this replaces them:",
+            &edits.edited,
+        ),
+        (
+            "This replaces these files. The history does not say if you wrote them, or an\n\
+             older axolet:",
+            &edits.unknown,
+        ),
+    ] {
+        if !files.is_empty() {
+            text.push_str(what);
+            for file in files {
+                text.push_str(&format!("\n  {}", clean_line(file)));
+            }
+            text.push_str("\n\n");
+        }
+    }
+    text + "They stay in the history of the agent's source. To go on using a plugin as\n\
+            it is now, copy its directory in plugins/ to a name of its own, put that\n\
+            name in place of the old one in axolet.toml, commit both, then run this\n\
+            again and say yes."
+}
+
+pub fn bump(args: BumpArgs) -> ExitCode {
     let bump = || -> Result<(), String> {
         let (source, versions) = open()?;
         let said = |e: versions::Error| e.to_string();
-        let Some(bumped) = harness::bump(&source).map_err(|e| e.to_string())? else {
+        // Why nothing was replaced, if you did not agree.
+        let mut stopped = None;
+        let mut agrees = |edits: &Edits| {
+            if args.yes {
+                return true;
+            }
+            let text = replaces(edits);
+            stopped = Some(if stdin().is_terminal() && stdout().is_terminal() {
+                println!("{text}\n");
+                match answer("Replace them? [y/N] ") {
+                    Ok(said) if ["y", "yes"].contains(&&*said.trim().to_lowercase()) => {
+                        return true;
+                    }
+                    said => said.map(drop),
+                }
+            } else {
+                Err(format!(
+                    "nothing was changed.\n\n{text}\n\nTo replace them, answer on a terminal, \
+                     or give --yes."
+                ))
+            });
+            false
+        };
+        let bumped = harness::bump(&source, &mut agrees).map_err(|e| e.to_string())?;
+        if let Some(stopped) = stopped {
+            return stopped.map(|()| println!("Nothing was changed."));
+        }
+        let Some(bumped) = bumped else {
             println!("The agent's source has what this axolet ships.");
             return Ok(());
         };
