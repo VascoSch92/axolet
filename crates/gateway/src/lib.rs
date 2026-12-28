@@ -54,6 +54,8 @@ pub mod confine;
 #[cfg(unix)]
 mod container;
 #[cfg(unix)]
+mod external;
+#[cfg(unix)]
 mod fixture;
 #[cfg(unix)]
 mod ignore;
@@ -64,6 +66,8 @@ mod walk;
 
 #[cfg(unix)]
 pub use container::{Container, Engine};
+#[cfg(unix)]
+pub use external::{External, digest, workspaces};
 #[cfg(unix)]
 pub use fixture::Fixture;
 #[cfg(unix)]
@@ -1473,6 +1477,12 @@ fn file_key(path: &str) -> Result<String> {
         || GatewayError::NotGranted(format!("file:{path} is not an absolute, canonical path"));
     if !p.is_absolute() {
         return Err(not());
+    }
+    // Where the providers are that you installed. Whatever the policy says: one
+    // of them is the wall around a run.
+    let names: Vec<_> = p.iter().map(|n| n.to_ascii_lowercase()).collect();
+    if names.windows(2).any(|two| two == [".axolet", "providers"]) {
+        return Err(GatewayError::NotGranted(format!("{path} is axolet's own")));
     }
     let real = match fs::canonicalize(p) {
         Ok(real) => real,

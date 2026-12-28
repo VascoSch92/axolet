@@ -828,6 +828,7 @@ impl Runs {
             under: &[],
             runtime: &plan.runtime,
             memory_mb: plan.limits.memory_mb.get(),
+            seconds: plan.limits.seconds.get(),
         };
         let workspace: Arc<dyn Workspace> = match self.provider.open(&spec) {
             Ok(workspace) => workspace.into(),

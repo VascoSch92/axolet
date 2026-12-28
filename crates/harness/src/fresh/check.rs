@@ -109,6 +109,7 @@ impl<'a> On<'a> {
             under: &[],
             runtime: self.runtime,
             memory_mb: self.limits.memory_mb.get(),
+            seconds: self.limits.seconds.get(),
         }
     }
 }

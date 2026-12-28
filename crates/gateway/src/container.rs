@@ -166,7 +166,7 @@ impl Container {
 }
 
 /// The image in the name of a runtime, if a digest pins it.
-fn image(runtime: &str) -> Option<&str> {
+pub(crate) fn image(runtime: &str) -> Option<&str> {
     let image = runtime.strip_prefix("oci:")?;
     let (name, digest) = image.split_once("@sha256:")?;
     let pinned = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());

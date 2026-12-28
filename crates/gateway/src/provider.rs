@@ -1,6 +1,7 @@
 //! What opens the workspace of a fresh run (docs/14, "The environment of a
 //! fresh run"). Which provider does is the owner's choice alone: each is
-//! native code here, and no plugin is one.
+//! native code here, or a program that you installed ([`crate::External`]). No
+//! plugin is one.
 
 use std::fs::{self, OpenOptions, Permissions};
 use std::io;
@@ -37,6 +38,9 @@ pub struct WorkspaceSpec<'a> {
     pub runtime: &'a str,
     /// What its commands may take together, in MiB.
     pub memory_mb: u32,
+    /// How long they may take together, which whoever runs them sees to. A
+    /// workspace that could outlive this axolet does not live much longer.
+    pub seconds: u32,
 }
 
 /// Opens workspaces. A sandbox backend that is opened anew for each run:
@@ -45,6 +49,11 @@ pub trait Provider: Send + Sync {
     /// Its version, with that of what it runs programs with. An error means
     /// that this can't be reached.
     fn version(&self) -> Result<String>;
+
+    /// The name and the hash of its program, if that is not a part of axolet.
+    fn installed(&self) -> Option<(&str, &str)> {
+        None
+    }
 
     /// What it can enforce, as it says. `tests/providers.rs` checks it.
     fn capabilities(&self) -> Capabilities;
@@ -68,6 +77,16 @@ pub trait Provider: Send + Sync {
 pub trait Workspace: SandboxBackend {
     /// Its directory, an absolute, canonical path.
     fn dir(&self) -> &str;
+
+    /// What the commands left there, as [`crate::left_in`] has it.
+    fn left(&self) -> Result<Option<Vec<File>>> {
+        crate::left_in(Path::new(self.dir()))
+    }
+
+    /// How many links the commands see there that are not in [`Workspace::dir`].
+    fn links(&self) -> u64 {
+        0
+    }
 
     /// Stops what still runs and removes the workspace. Dropping it does the
     /// same, and says nothing if it fails.
@@ -131,7 +150,7 @@ fn all(root: &Path) -> Result<fs::File> {
 
 /// The names of those in `root` whose axolet was stopped before it could remove
 /// them, and the lock of each.
-fn dead(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+pub(crate) fn dead(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut dead = Vec::new();
     for entry in fs::read_dir(root)?.flatten() {
         let (lock, name) = (entry.path(), entry.file_name());
@@ -297,7 +316,7 @@ fn remove(dir: &Path, lock: &Path) -> Result<()> {
 /// may have made more levels than axolet may open files, or than a path has
 /// room for. So each directory that is deeper is first moved up into `top`.
 /// It follows no link.
-fn clear(top: &Path) -> io::Result<()> {
+pub(crate) fn clear(top: &Path) -> io::Result<()> {
     let mine = |dir: &Path| fs::set_permissions(dir, Permissions::from_mode(0o700));
     if !found(mine(top))? {
         return Ok(());
