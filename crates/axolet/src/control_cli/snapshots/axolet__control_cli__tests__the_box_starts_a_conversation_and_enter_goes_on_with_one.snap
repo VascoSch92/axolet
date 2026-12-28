@@ -3,7 +3,7 @@ source: crates/axolet/src/control_cli/tests.rs
 expression: "all.join(\"\\n\")"
 ---
   axolet                                                                                  ┊
-                                                                                     [⚙]  ┊
+                                                                              [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
  │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
@@ -22,7 +22,7 @@ expression: "all.join(\"\\n\")"
              enter start   tab folder   ↑ cards   ↓ conversations   esc leave             ┊
 
   axolet                                                                                  ┊
-                                                                                     [⚙]  ┊
+                                                                              [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
  │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
@@ -45,6 +45,7 @@ expression: "all.join(\"\\n\")"
 0 #e790ab+1|l
 0 #f0a1ba+1|e
 0 #fab2c8+1|t
+1 dim|[docs]
 1 dim|[⚙]
 2 border|╭
 2 dim| Archive 
@@ -107,7 +108,7 @@ expression: "all.join(\"\\n\")"
 17 dim| conversations
 
   axolet                                                                                  ┊
-                                                                                     [⚙]  ┊
+                                                                              [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
  │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
@@ -126,7 +127,7 @@ expression: "all.join(\"\\n\")"
                       ↑↓ choose   enter take   tab go in   esc back                       ┊
 
   axolet                                                                                  ┊
-                                                                                     [⚙]  ┊
+                                                                              [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
  │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊

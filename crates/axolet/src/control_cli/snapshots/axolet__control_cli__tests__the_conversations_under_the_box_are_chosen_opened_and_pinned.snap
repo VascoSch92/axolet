@@ -5,7 +5,7 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
                                                                                           ┊
   axolet                                                                                  ┊
-                                                                                     [⚙]  ┊
+                                                                              [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
  │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
@@ -34,6 +34,7 @@ expression: "all.join(\"\\n\")"
 2 #e790ab+1|l
 2 #f0a1ba+1|e
 2 #fab2c8+1|t
+3 dim|[docs]
 3 dim|[⚙]
 4 border|╭
 4 dim| Archive 
@@ -111,7 +112,7 @@ expression: "all.join(\"\\n\")"
                                                                                           ┊
                                                                                           ┊
   axolet                                                                                  ┊
-                                                                                     [⚙]  ┊
+                                                                              [docs] [⚙]  ┊
  ╭ Archive ─────────────────────────────────╮╭ Data ────────────────────────────────────╮ ┊
  │ 4 conversations                          ││ 3 trajectories                           │ ┊
  │ 4 this week                              ││ 1 env · 0 ready to run                   │ ┊
