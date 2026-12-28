@@ -12,7 +12,7 @@ use tui::ratatui::style::{Modifier, Style as Look};
 use tui::ratatui::text::Line;
 use tui::{Spans, Style};
 
-use super::home::{HOME, LISTED};
+use super::home::{HOME, LISTED, TWO_BY_TWO};
 use super::list::{count, framed};
 use super::{Control, Page};
 use crate::overview::{Did, Plugin, Talk};
@@ -50,6 +50,9 @@ pub(super) const STEPS: [(&str, &[&str], &str); 8] = [
 pub(super) const ROW: usize = 4;
 pub(super) const OFF: usize = 7;
 
+/// How wide the names of the steps are beside the plugins.
+const NAME: u16 = 12;
+
 /// How high what is chosen under them is.
 const ABOUT: u16 = 8;
 
@@ -73,19 +76,23 @@ impl Control {
         self.open = None;
     }
 
-    /// An arrow on the page of plugins. Up and down go on in the other row.
+    /// An arrow on the page of plugins. Up and down go on in the other row, or
+    /// in the step next to it if they are one list.
     pub(super) fn go_step(&mut self, key: &Key) {
         let (step, k) = (self.step, self.chosen[Page::Plugins as usize]);
         // With none off, there is no such step.
         let end = OFF - usize::from(self.step(OFF).is_empty());
+        let row = if self.one_list { 1 } else { ROW };
         match key {
             Key::Left if step == 0 => self.go_home(),
             Key::Left => self.choose_in(step - 1, k),
             Key::Right => self.choose_in((step + 1).min(end), k),
             Key::Up if k > 0 => self.choose_in(step, k - 1),
-            Key::Up if step >= ROW => self.choose_in(step - ROW, usize::MAX),
+            Key::Up if step >= row => self.choose_in(step - row, usize::MAX),
             Key::Down if k + 1 < self.step(step).len() => self.choose_in(step, k + 1),
-            Key::Down if step < ROW => self.choose_in((step + ROW).min(end), 0),
+            Key::Down if step < ROW || (self.one_list && step < end) => {
+                self.choose_in((step + row).min(end), 0);
+            }
             _ => {}
         }
     }
@@ -128,6 +135,14 @@ impl Control {
         let x = all.x + (all.width - width) / 2;
         let [body, keys] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)])
             .areas(Rect::new(x, all.y, width, all.height));
+        self.one_list = width < TWO_BY_TWO;
+        if self.one_list {
+            return self.draw_steps(
+                body,
+                Rect::new(all.x, keys.y, all.width, keys.height),
+                buffer,
+            );
+        }
         // A frame, the names of the steps, and a row for each plugin. If there
         // is no room, those of a turn scroll.
         let most = |steps: std::ops::Range<usize>| {
@@ -152,6 +167,54 @@ impl Control {
         self.keys(Rect::new(all.x, keys.y, all.width, keys.height), buffer);
     }
 
+    /// The same on a narrow screen: the steps are one list, each with its name
+    /// beside its first plugin. It scrolls, so that the chosen one is in sight.
+    fn draw_steps(&mut self, body: Rect, keys: Rect, buffer: &mut Buffer) {
+        // One with none has a row that says so, but not the last.
+        let rows = |k: usize| match self.step(k).len() {
+            0 if k == OFF => 0,
+            n => n.max(1),
+        };
+        let rows: [usize; STEPS.len()] = std::array::from_fn(rows);
+        let high = 2 + rows.iter().sum::<usize>() as u16;
+        let high = high.min(body.height.saturating_sub(2 + ABOUT)).max(3);
+        let above = body.height.saturating_sub(2 + high + ABOUT) / 2;
+        let [_, name, _, list, pane, _] = Layout::vertical([
+            Constraint::Length(above),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(high),
+            Constraint::Max(ABOUT),
+            Constraint::Min(0),
+        ])
+        .areas(body);
+        self.bar(name, buffer);
+        let inner = framed("", true, list, buffer);
+        let room = usize::from(inner.height);
+        let chosen = self.chosen[Page::Plugins as usize];
+        let before = |step: usize| rows[..step].iter().sum::<usize>();
+        let top = (before(self.step) + chosen + 1).saturating_sub(room);
+        for (k, len) in rows.into_iter().enumerate() {
+            let first = before(k);
+            let y = |row: usize| inner.y + (row.clamp(top, top + room) - top) as u16;
+            let list = Rect::new(inner.x, y(first), inner.width, y(first + len) - y(first));
+            if list.is_empty() {
+                continue;
+            }
+            let here = k == self.step;
+            let style = if here { Style::Bold } else { Style::Dim };
+            let [name, plugins] =
+                Layout::horizontal([Constraint::Length(NAME), Constraint::Min(0)]).areas(list);
+            let wide = usize::from(name.width).saturating_sub(2);
+            buffer.set_stringn(name.x + 1, name.y, STEPS[k].0, wide, look(style));
+            let skipped = top.saturating_sub(first);
+            self.draw_plugins_of(k, plugins, skipped, buffer);
+            self.steps[k] = (list, skipped);
+        }
+        self.draw_pane(pane, buffer);
+        self.keys(keys, buffer);
+    }
+
     /// The steps from `first` on, side by side in a frame, each with its
     /// plugins under its name and an arrow to the next.
     fn draw_row(&mut self, title: &str, first: usize, area: Rect, buffer: &mut Buffer) {
@@ -174,25 +237,33 @@ impl Control {
             let list = Rect::new(at.x, at.y + 1, at.width, at.height - 1);
             let chosen = here.then_some(self.chosen[Page::Plugins as usize]);
             let top = chosen.map_or(0, |c| (c + 1).saturating_sub(list.height.into()));
-            if plugins.is_empty() {
-                let bar = if here { "▌ " } else { "  " };
-                buffer.set_stringn(list.x, list.y, bar, 2, look(Style::You));
-                buffer.set_stringn(list.x + 2, list.y, "none", room, look(Style::Border));
-            }
-            for (n, (p, y)) in plugins.iter().skip(top).zip(list.rows()).enumerate() {
-                let style = match p.is {
-                    Some(_) => Style::Plain,
-                    None => Style::Error,
-                };
-                let mut name =
-                    Line::from(spans(&one_row(&vec![(style, clean_line(&p.name))], room)));
-                if chosen == Some(top + n) {
-                    buffer.set_string(y.x, y.y, "▌", look(Style::You));
-                    name = name.style(Look::new().add_modifier(Modifier::BOLD));
-                }
-                buffer.set_line(y.x + 2, y.y, &name, room as u16);
-            }
+            self.draw_plugins_of(k, list, top, buffer);
             self.steps[k] = (list, top);
+        }
+    }
+
+    /// The plugins of a step, in `list`, from its `top`th on.
+    fn draw_plugins_of(&self, step: usize, list: Rect, top: usize, buffer: &mut Buffer) {
+        let plugins = self.step(step);
+        let here = step == self.step;
+        let chosen = here.then_some(self.chosen[Page::Plugins as usize]);
+        let room = usize::from(list.width).saturating_sub(3);
+        if plugins.is_empty() {
+            let bar = if here { "▌ " } else { "  " };
+            buffer.set_stringn(list.x, list.y, bar, 2, look(Style::You));
+            buffer.set_stringn(list.x + 2, list.y, "none", room, look(Style::Border));
+        }
+        for (n, (p, y)) in plugins.iter().skip(top).zip(list.rows()).enumerate() {
+            let style = match p.is {
+                Some(_) => Style::Plain,
+                None => Style::Error,
+            };
+            let mut name = Line::from(spans(&one_row(&vec![(style, clean_line(&p.name))], room)));
+            if chosen == Some(top + n) {
+                buffer.set_string(y.x, y.y, "▌", look(Style::You));
+                name = name.style(Look::new().add_modifier(Modifier::BOLD));
+            }
+            buffer.set_line(y.x + 2, y.y, &name, room as u16);
         }
     }
 

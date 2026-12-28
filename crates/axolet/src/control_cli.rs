@@ -330,6 +330,8 @@ struct Control {
     /// plugins of each are, as last drawn, and the first one it shows.
     step: usize,
     steps: [(Rect, usize); 8],
+    /// Whether the steps were drawn as one list, on a narrow screen.
+    one_list: bool,
     /// What is chosen, once it was read: of which page and place in it.
     open: Option<(Page, usize, Open)>,
     /// Where things are, as last drawn.
@@ -424,6 +426,7 @@ impl Control {
             columns: [(Rect::ZERO, 0); 3],
             step: 0,
             steps: [(Rect::ZERO, 0); 8],
+            one_list: false,
             open: None,
             name: Rect::ZERO,
             cards: [Rect::ZERO; 4],

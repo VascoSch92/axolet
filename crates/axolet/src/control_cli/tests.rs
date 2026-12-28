@@ -493,6 +493,34 @@ fn the_plugins_are_in_the_steps_of_a_turn_and_of_training() {
 }
 
 #[test]
+fn on_a_narrow_screen_the_plugins_are_one_list() {
+    let mut c = control();
+    let mut all = vec![after(&mut c, &[Key::Char('3')], 44, 30)];
+    // Down goes through all of them, and those that are off are the last.
+    let mut went = vec![(c.step, c.chosen[2])];
+    for _ in 0..9 {
+        c.key(Key::Down);
+        went.push((c.step, c.chosen[2]));
+    }
+    let steps = (0..=OFF).map(|step| (step, 0));
+    assert_eq!(went[..=OFF], steps.collect::<Vec<_>>());
+    assert_eq!(went[OFF + 1..], [(OFF, 0); 2]);
+    // With less room it is in sight, and a click chooses.
+    all.push(after(&mut c, &[], 44, 16));
+    let shown = all[1].lines().position(|l| l.contains("tool-typo"));
+    assert_eq!(shown, None);
+    c.key(Key::Up);
+    all.push(after(&mut c, &[], 44, 30));
+    let row = all[2].lines().position(|l| l.contains("tool-typo"));
+    c.key(press(20, row.unwrap() as u16));
+    assert_eq!((c.step, c.chosen[2]), (3, 0));
+    // Up goes back to the first.
+    after(&mut c, &vec![Key::Up; 9], 44, 30);
+    assert_eq!((c.step, c.chosen[2]), (0, 0));
+    insta::assert_snapshot!(all.join("\n"));
+}
+
+#[test]
 fn a_source_or_a_log_that_cannot_be_read_is_said() {
     let mut c = control();
     c.seen.agent = Err("/no/source is not a git repo".into());
