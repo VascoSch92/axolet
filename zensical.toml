@@ -41,6 +41,7 @@ nav = [
 ]
 
 [project.theme]
+custom_dir = "docs/theme"
 variant = "classic"
 logo = "assets/logo.svg"
 favicon = "assets/favicon.svg"
