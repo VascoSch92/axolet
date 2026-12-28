@@ -154,7 +154,7 @@ expression: "all.join(\"\\n\")"
                                             ┊
                                             ┊
                                             ┊
-n new chat   ←→↑↓ choose   enter open   s se┊
+    n new chat   ←→↑↓ choose   esc leave    ┊
 
  axolet                                     ┊
                                      [docs] ┊
@@ -167,7 +167,7 @@ n new chat   ←→↑↓ choose   enter open   s se┊
 │ ❯ What should axolet do?                 │┊
 ╰ /w/app ──────────────────────────────────╯┊
                                             ┊
-n new chat   ←→↑↓ choose   enter open   s se┊
+    n new chat   ←→↑↓ choose   esc leave    ┊
 
  axolet                                                                          [docs] ┊
 ╭ Data ────────────────────────────────────╮╭ Versions ────────────────────────────────╮┊

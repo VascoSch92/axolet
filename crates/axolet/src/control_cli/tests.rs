@@ -1081,6 +1081,46 @@ fn escape_goes_back_and_on_the_first_page_it_leaves() {
 }
 
 #[test]
+fn the_keys_in_the_last_row_fit_and_esc_is_always_there() {
+    let last = |c: &mut Control, width| {
+        let shown = after(c, &[], width, 26);
+        let row = shown.lines().last().unwrap().trim_end_matches('┊');
+        row.trim().to_string()
+    };
+    let mut c = control();
+    assert_eq!(
+        last(&mut c, 100),
+        "←→↑↓ choose   enter continue   v read   p pin   R rename   D delete   esc home"
+    );
+    assert_eq!(
+        last(&mut c, 60),
+        "←→↑↓ choose   enter continue   v read   p pin   esc home"
+    );
+    // One column more than they need, just what they need, and one less.
+    assert_eq!(
+        [40, 39, 38].map(|width| last(&mut c, width)),
+        [
+            "←→↑↓ choose   enter continue   esc home",
+            "←→↑↓ choose   enter continue   esc home",
+            "←→↑↓ choose   esc home",
+        ]
+    );
+    // On every page.
+    let page = |key| {
+        let mut c = control();
+        c.key(Key::Char(key));
+        c
+    };
+    let mut set = home();
+    set.over = Some(Over::Settings(settings(&[])));
+    let pages = [page('1'), page('2'), page('3'), set];
+    for mut c in pages.into_iter().chain([opened(), home(), open_env(0)]) {
+        let row = last(&mut c, 44);
+        assert!(row.contains("   esc "), "{row}");
+    }
+}
+
+#[test]
 fn a_click_opens_a_conversation_under_the_box() {
     let (_tmp, mut c) = with_pins();
     let shown = after(&mut c, &[], 90, 26);

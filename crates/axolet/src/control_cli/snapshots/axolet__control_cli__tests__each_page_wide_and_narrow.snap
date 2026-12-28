@@ -30,7 +30,7 @@ expression: "all.join(\"\\n\")"
 │ What the agent did, step by step.        │┊
 │                                          │┊
 ╰──────────────────────────────────────────╯┊
-←→↑↓ choose   enter continue   v read   p pi┊
+  ←→↑↓ choose   enter continue   esc home   ┊
 
             axolet › Versions                                                                                 ┊
                                                                                                               ┊
@@ -60,7 +60,7 @@ expression: "all.join(\"\\n\")"
 │ on cccccccc · in /c/3f9a1c2e             ┃┊
 │                                          │┊
 ╰──────────────────────────────────────────╯┊
-↑↓ choose   enter scroll   esc home   r read┊
+    ↑↓ choose   enter scroll   esc home     ┊
 
             axolet › Plugins                                                                                  ┊
                                                                                                               ┊
