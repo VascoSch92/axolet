@@ -1153,6 +1153,11 @@ fn a_provider_that_you_installed_runs_the_same_environment() {
         (&there["provider"]["name"], &there["provider"]["digest"]),
         (&json!("own"), &json!(digest))
     );
+    // `axolet` shows which of the two was where, the last first.
+    let shown = harness::env::envs(&w.source()).unwrap();
+    let runs = &shown[0].is.as_ref().unwrap().runs;
+    let with: Vec<_> = runs.iter().map(|run| run.provider.as_deref()).collect();
+    assert_eq!(with, [Some("own"), None]);
     // What was sent to the model has no path of yours.
     let sent = w.model.sent.lock().unwrap().last().unwrap().clone();
     assert!(!sent.contains(w.home.to_str().unwrap()), "{sent}");

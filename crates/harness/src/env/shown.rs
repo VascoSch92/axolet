@@ -5,7 +5,7 @@ use gateway::Secret;
 use types::{RunEnded, Timestamp};
 
 use super::*;
-use crate::fresh::Ran;
+use crate::fresh::{Ran, logs};
 
 /// An environment that was made of a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +47,8 @@ pub struct RanIn {
     pub began: Timestamp,
     /// The version of the agent.
     pub version: Commit,
+    /// The one that you installed, if it was not here.
+    pub provider: Option<String>,
     /// `None` of one that goes on, or that was stopped with its axolet.
     pub ended: Option<RunEnded>,
 }
@@ -83,6 +85,7 @@ pub fn envs(source: &Path) -> Result<Vec<Env>, Error> {
         contents: Arc::new(Contents::open(source, secrets.clone())?),
         root,
         secrets,
+        installed: None,
     };
     let (_, access) = envs.placed()?;
     let mut runs = envs.ran()?;
@@ -167,8 +170,16 @@ impl Envs {
             // One that is deleted meanwhile, or damaged, says nothing.
             let events = ran.log.read(&ran.id, 1, u32::MAX).unwrap_or_default();
             let began = events.iter().find_map(|e| match &e.body {
-                Body::RunStarted(run) => Some((e.ts, run.commit.clone())),
+                Body::RunStarted(run) => Some((e.ts, run.commit.clone(), &run.plan.blob)),
                 _ => None,
+            });
+            let provider = began.as_ref().and_then(|(.., plan)| {
+                let blobs = LocalBlobStore::new(logs(self.root.clone()).join(&ran.id.0));
+                let Ok(Content::Present(plan)) = blobs.get(plan) else {
+                    return None;
+                };
+                let plan: ExecutionPlan = serde_json::from_slice(&plan).ok()?;
+                plan.provider.digest.map(|_| plan.provider.name)
             });
             let ended = events.iter().rev().find_map(|e| match &e.body {
                 Body::RunEnded(ended) => Some(ended.clone()),
@@ -177,9 +188,10 @@ impl Envs {
             let [_, of] = ran.of;
             all.entry(of)
                 .or_default()
-                .extend(began.map(|(began, version)| RanIn {
+                .extend(began.map(|(began, version, _)| RanIn {
                     began,
                     version,
+                    provider,
                     ended,
                 }));
         }

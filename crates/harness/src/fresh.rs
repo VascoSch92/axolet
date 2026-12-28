@@ -386,7 +386,7 @@ pub(crate) fn runs(store: PathBuf) -> PathBuf {
 }
 
 /// Where each of them has a store of its own, by its id.
-fn logs(store: PathBuf) -> PathBuf {
+pub(crate) fn logs(store: PathBuf) -> PathBuf {
     train::run_stores(&store)
 }
 

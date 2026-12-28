@@ -104,6 +104,7 @@ chosen one on the right:
 - **Spec**: the image, the limits and what is left out.
 - **Files**: what a run starts from.
 - **Tests**: each command, and what it prints if the program is right.
-- **Runs**: when the agent ran in it, on which version, and how that ended.
+- **Runs**: when the agent ran in it, on which version, with which provider that
+  you installed, and how that ended.
 
 An env that training holds back shows none of this.

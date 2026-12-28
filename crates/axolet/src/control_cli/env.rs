@@ -227,6 +227,11 @@ impl Control {
                 None => "not done",
             };
             let mut about = vec![format!("version {}", self::short(&run.version))];
+            about.extend(
+                run.provider
+                    .as_ref()
+                    .map(|own| format!("on {}", clean_line(own))),
+            );
             if let Some(ended) = &run.ended {
                 about.push(format!("{} tokens", thousands(ended.tokens)));
                 about.push(took(Duration::from_millis(ended.wall_ms)));
