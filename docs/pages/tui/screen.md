@@ -53,6 +53,9 @@ Each conversation is in one list only:
 
 `↓` goes from the box to the lists.
 
+On a narrow screen, such as that of a phone, a card is one row and the lists
+are one under the other.
+
 ## Keys
 
 These work when you are not typing in the box, and `Esc` always does. With
