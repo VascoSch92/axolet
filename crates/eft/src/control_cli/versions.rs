@@ -14,7 +14,6 @@ use versions::{FileChange, Version, Versions};
 use super::home::{HIGH, HOME};
 use super::list::{
     Item, List, command, count, day, framed, in_sight, line, noted, scrollbar, short, title,
-    wrapped,
 };
 use super::{Control, Focus, Page};
 use crate::graph;
@@ -22,8 +21,9 @@ use crate::graph::{Node, ROWS};
 use crate::overview::{Agent, Candidate, Changes};
 use crate::text::{clean_line, home_short};
 
-/// The rows of the window with what the chosen one changed.
-const WINDOW: u16 = 8;
+/// From this width on the window with what the chosen one changed is beside the
+/// graph, and else under it.
+const BESIDE: u16 = 72;
 
 /// What is in the graph of the versions, from the top.
 pub(super) enum Shown<'a> {
@@ -108,15 +108,14 @@ impl Control {
                         Some(_) => Style::Error,
                         None => Style::Ask,
                     };
-                    say(style, format!("{} {}", clean_line(branch), c.state));
+                    say(style, format!("{} {}", c.state, clean_line(branch)));
                 }
             }
         }
         Item::new(clean_line(&v.subject), about)
     }
 
-    /// The graph, and under it a small window with what the chosen one
-    /// changed, in the middle of the screen, and the keys in its last row.
+    /// The graph, and beside it a window with what the chosen one changed, in the middle of the screen, and the keys in its last row.
     pub(super) fn draw_versions(&mut self, buffer: &mut Buffer) {
         self.choose(|n| n);
         self.load();
@@ -128,26 +127,24 @@ impl Control {
         let x = all.x + (all.width - width) / 2;
         let [body, keys] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)])
             .areas(Rect::new(x, all.y, width, all.height));
-        let list = self.items();
-        let note = list.note.clone().map_or(0, |note| {
-            1 + wrapped(&vec![note], width.saturating_sub(2)).len()
-        });
-        // The name and an empty row, the graph in its frame, and the window: no
-        // higher than the home page.
-        let room = body.height.min(HIGH).saturating_sub(2);
-        let window = WINDOW.min(room / 2);
-        let high = (2 + note + (list.items.len() * ROWS).saturating_sub(1)).max(3);
-        let high = (room - window).min(high.try_into().unwrap_or(u16::MAX));
-        let above = body.height.saturating_sub(2 + high + window) / 2;
-        let [_, name, _, graph, pane, _] = Layout::vertical([
+        // The name and an empty row, and the rest: as high as the home page, so
+        // that nothing moves from one version to the next.
+        let high = body.height.min(HIGH);
+        let above = (body.height - high) / 2;
+        let [_, name, _, rest, _] = Layout::vertical([
             Constraint::Length(above),
             Constraint::Length(1),
             Constraint::Length(1),
-            Constraint::Length(high),
-            Constraint::Length(window),
+            Constraint::Length(high.saturating_sub(2)),
             Constraint::Min(0),
         ])
         .areas(body);
+        let half = [Constraint::Fill(1); 2];
+        let [graph, pane] = match width >= BESIDE {
+            true => Layout::horizontal(half).areas(rest),
+            false => Layout::vertical(half).areas(rest),
+        };
+        let list = self.items();
         self.bar(name, buffer);
         self.draw_graph(list, graph, buffer);
         self.draw_pane(pane, buffer);

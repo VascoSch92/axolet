@@ -64,19 +64,19 @@ expression: "all.join(\"\\n\")"
 
             eft › Versions                                                                                    ┊
                                                                                                               ┊
-           ╭ 2 versions on main, 1 fork ──────────────────────────────────────────────────────────╮           ┊
-           │   ◎ Not committed in cand/3f9a1c2e                                                   ┃           ┊
-           │   │                                                                                  ┃           ┊
-           │   ● Try another policy  cand/3f9a1c2e rejected                                       ┃           ┊
-           │   │                                                                                  ┃           ┊
-           │ ● │ Add policy-no-rm  main                                                           │           ┊
-           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
-           ╭ Not committed in cand/3f9a1c2e ──────────────────────────────────────────────────────╮           ┊
-           │ on cccccccc · in /c/3f9a1c2e                                                         ┃           ┊
-           │                                                                                      ┃           ┊
-           │ eft.toml                                                                             │           ┊
-           │ new \x1b[2J.md                                                                       │           ┊
-           ╰──────────────────────────────────────────────────────────────────────────────────────╯           ┊
+           ╭ 2 versions on main, 1 fork ──────────────╮╭ Not committed in cand/3f9a1c2e ──────────╮           ┊
+           │   ◎ Not committed in cand/3f9a1c2e       ││ on cccccccc · in /c/3f9a1c2e             │           ┊
+           │   │                                      ││                                          │           ┊
+           │   ● Try another policy  rejected cand/3… ││ eft.toml                                 │           ┊
+           │   │                                      ││ new \x1b[2J.md                           │           ┊
+           │ ● │ Add policy-no-rm  main               ││                                          │           ┊
+           │ │ │                                      ││ To make a version of them                │           ┊
+           │ ●─╯ eft init  live                       ││ cd /c/3f9a1c2e && git add -A && git      │           ┊
+           │                                          ││ commit                                   │           ┊
+           │                                          ││                                          │           ┊
+           │                                          ││                                          │           ┊
+           │                                          ││                                          │           ┊
+           ╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯           ┊
                          ↑↓ choose   enter scroll   esc home   r read again   q leave                         ┊
 
  eft › Versions                             ┊
@@ -84,7 +84,7 @@ expression: "all.join(\"\\n\")"
 ╭ 2 versions on main, 1 fork ──────────────╮┊
 │   ◎ Not committed in cand/3f9a1c2e       ┃┊
 │   │                                      ┃┊
-│   ● Try another policy  cand/3f9a1c2e r… │┊
+│   ● Try another policy  rejected cand/3… │┊
 ╰──────────────────────────────────────────╯┊
 ╭ Not committed in cand/3f9a1c2e ──────────╮┊
 │ on cccccccc · in /c/3f9a1c2e             ┃┊

@@ -436,9 +436,9 @@ fn a_click_opens_one_and_the_wheel_moves() {
     c.key(mouse(MouseDid::WheelUp, list.x, list.y));
     assert_eq!(c.chosen[2], 0);
     // On the window it scrolls what is there, and chooses nothing.
-    after(&mut c, &[Key::Down], 110, 14);
+    after(&mut c, &[Key::Down], 110, 10);
     let wheel = mouse(MouseDid::WheelDown, c.inner.x, c.inner.y);
-    let shown = after(&mut c, &[wheel], 110, 14);
+    let shown = after(&mut c, &[wheel], 110, 10);
     assert!(!shown.contains("2026-12-03 10:15"), "{shown}");
     assert_eq!((c.chosen[2], c.inside()), (1, false));
 }
@@ -581,16 +581,15 @@ fn a_drag_in_the_window_copies_what_it_goes_over() {
     let mut c = control();
     after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 20);
     let Rect { x, y, .. } = c.inner;
-    // From the date to past the end of the third row.
+    // From the date to past the end of the next row.
     let date = x + 12;
     c.key(press(date, y));
-    c.key(mouse(MouseDid::Drag, 109, y + 2));
+    c.key(mouse(MouseDid::Drag, 109, y + 1));
     let marked = drawn(&mut c, &[], 110, 20);
     let on = |x, y| marked[(x, y)].modifier.contains(Modifier::REVERSED);
     assert!(on(date, y) && !on(date - 1, y) && !on(109, y));
-    let copied = c.key(mouse(MouseDid::Release, 109, y + 2));
-    let text = "2026-12-02 10:15 · h/2026-12-02.1 · ran 3 times\n\n\
-        the source: /no/source is not a git repo";
+    let copied = c.key(mouse(MouseDid::Release, 109, y + 1));
+    let text = "2026-12-02 10:15 ·\nh/2026-12-02.1 · ran 3 times";
     assert_eq!(copied, Then::Copy(text.into()));
     assert!(after(&mut c, &[], 110, 20).contains("Copied"));
     // A key ends it, and so does a click.
@@ -607,12 +606,12 @@ fn a_drag_in_the_window_copies_what_it_goes_over() {
 #[test]
 fn a_drag_faster_than_the_screen_selects_what_is_under_the_mouse() {
     let mut c = control();
-    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 13);
+    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 10);
     let Rect { x, y, height, .. } = c.inner;
     c.key(press(x, y));
     // Past the end many times, with nothing drawn, then back in.
     for _ in 0..50 {
-        c.key(mouse(MouseDid::Drag, 109, 12));
+        c.key(mouse(MouseDid::Drag, 109, 9));
     }
     c.key(mouse(MouseDid::Drag, 109, y + 1));
     let to = c.selection.unwrap().to.0;
@@ -624,18 +623,18 @@ fn a_drag_faster_than_the_screen_selects_what_is_under_the_mouse() {
 #[test]
 fn a_drag_past_the_edge_scrolls_and_goes_on() {
     let mut c = control();
-    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 13);
+    after(&mut c, &[Key::Char('3'), Key::Down, Key::Down], 110, 10);
     c.key(press(c.inner.x, c.inner.y));
     let mut before = String::new();
     loop {
-        c.key(mouse(MouseDid::Drag, 109, 12));
-        let now = after(&mut c, &[], 110, 13);
+        c.key(mouse(MouseDid::Drag, 109, 9));
+        let now = after(&mut c, &[], 110, 10);
         if now == before {
             break;
         }
         before = now;
     }
-    let Then::Copy(text) = c.key(mouse(MouseDid::Release, 109, 12)) else {
+    let Then::Copy(text) = c.key(mouse(MouseDid::Release, 109, 9)) else {
         panic!("nothing copied");
     };
     for part in ["bbbbbbbb", "is not a git repo", "eft rollback bbbbbbbb"] {

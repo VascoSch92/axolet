@@ -94,7 +94,7 @@ impl Control {
                     let k = self.top + usize::from(m.row - self.list.y) / tall;
                     if k < self.items().items.len() {
                         self.chosen[self.page as usize] = k;
-                        // Its changes are under the graph already.
+                        // Its changes are shown already.
                         match versions {
                             true => self.focus = Focus::Page,
                             false => self.enter(),

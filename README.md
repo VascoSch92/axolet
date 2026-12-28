@@ -36,7 +36,7 @@ versions of the agent, and Plugins those of the version that runs. Plugins is
 the steps of a turn and, under them, those of training, each with its plugins;
 what the chosen one is and did is below. Versions draws the branches of the
 agent's source as git has them: `main`, the forks that `eft cand new` makes,
-and what is not committed; under them is what the chosen one changed.
+and what is not committed; beside them is what the chosen one changed.
 
 `n` starts a conversation from there, and Enter in Archive goes on with one:
 each opens the chat of `eft run`, and leaving it comes back. In the middle of
