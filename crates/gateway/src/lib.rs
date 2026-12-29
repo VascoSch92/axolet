@@ -14,15 +14,19 @@
 //! | `exec` with a secret | `secret:<name>`, for each one | read |
 //! | `fetch`, `model` | `host:<the URL's host>` | read |
 //!
-//! The file effects take no path through a symlink: the path must be
-//! canonical. A listing and a search also open their directory, and from
-//! its descriptor everything below it, without following a link, even one
-//! put there while they run. A gap stays between the check of a path and
-//! its open: a directory on the path that is replaced by a link in between
-//! is followed, and so is a link put in place of a file before `read_file`
-//! opens it. For a listing or a search, only a directory above theirs is
-//! on that path. A command is not bound by any of this: what it reaches is
-//! up to the sandbox backend. Two reads have no grant, for no call makes them:
+//! A file grant names an absolute canonical path. On Unix the gateway
+//! opens each directory from its parent's descriptor and follows no
+//! symlinks. A read uses the open file. A write checks the old file and
+//! creates or renames relative to the same open directory. A listing or
+//! search also walks from an open directory. Other systems retain the
+//! path-based file implementation.
+//!
+//! This binds an operation when it starts. The grant does not reserve an
+//! inode when it is approved. A hard link can name the same file elsewhere.
+//! Use a private workspace with stable mounts and no concurrent writers.
+//! A last identity check and rename are separate system calls, so the
+//! version check is not an atomic compare-and-swap. A command is subject
+//! to its sandbox backend. Two reads have no grant, for no call makes them:
 //! [`Gateway::workspace_file`] and [`Gateway::matching_files`], with which
 //! the kernel reads what a context plugin names. They have limits of their
 //! own, and follow a link that stays in the workspace, or in your home
@@ -61,6 +65,8 @@ mod fixture;
 mod ignore;
 #[cfg(unix)]
 mod provider;
+#[cfg(unix)]
+mod target;
 #[cfg(unix)]
 mod walk;
 
@@ -813,6 +819,10 @@ impl Gateway {
         alive(live, g)?;
         self.in_bounds(path)?;
         reads(g, &file_key(path)?, path)?;
+        #[cfg(unix)]
+        let data =
+            target::Target::new(Path::new(path), self.bounds.is_some())?.read(|| alive(live, g))?;
+        #[cfg(not(unix))]
         let data = fs::read(path).map_err(failed)?;
         let v = version(&data);
         Ok((data, v))
@@ -925,6 +935,11 @@ impl Gateway {
             return no("is not a file");
         }
         let mut data = Vec::new();
+        #[cfg(unix)]
+        let file = target::Target::new(&real, self.bounds.is_some())?
+            .open()?
+            .ok_or_else(|| failed("file disappeared"))?;
+        #[cfg(not(unix))]
         let file = fs::File::open(&real).map_err(failed)?;
         file.take(limit).read_to_end(&mut data).map_err(failed)?;
         Ok(Some(FileStart {
@@ -1003,25 +1018,11 @@ impl Gateway {
         alive(live, g)?;
         self.in_bounds(path)?;
         covers(g, &file_key(path)?, true)?;
-        let now = match fs::read(path) {
-            Ok(old) => Some(version(&old)),
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
-            Err(e) => return Err(failed(e)),
-        };
-        if now != read {
-            return Err(GatewayError::StaleVersion(now.unwrap_or(0)));
-        }
-        if now.is_none() {
-            create_new(Path::new(path), data).map_err(|e| match e.kind() {
-                // Created since the check.
-                ErrorKind::AlreadyExists => {
-                    GatewayError::StaleVersion(fs::read(path).map_or(0, |d| version(&d)))
-                }
-                _ => failed(e),
-            })?;
-        } else {
-            replace(Path::new(path), data)?;
-        }
+        #[cfg(unix)]
+        target::Target::new(Path::new(path), self.bounds.is_some())?
+            .write(data, read, || alive(live, g))?;
+        #[cfg(not(unix))]
+        write_path(path, data, read)?;
         Ok(version(data))
     }
 
@@ -1491,7 +1492,9 @@ fn file_key(path: &str) -> Result<String> {
         }
         Err(e) => return Err(failed(e)),
     };
-    if real != p {
+    // Path equality normalizes dots and trailing separators. Taking the
+    // final component of such a spelling can silently change the request.
+    if real.as_os_str() != p.as_os_str() {
         return Err(not());
     }
     Ok(format!("file:{path}"))
@@ -1536,6 +1539,30 @@ pub fn encrypted_or_local(url: &str) -> bool {
     }
 }
 
+#[cfg(not(unix))]
+fn write_path(path: &str, data: &[u8], read: Option<u64>) -> Result<()> {
+    let now = match fs::read(path) {
+        Ok(old) => Some(version(&old)),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(failed(e)),
+    };
+    if now != read {
+        return Err(GatewayError::StaleVersion(now.unwrap_or(0)));
+    }
+    if now.is_none() {
+        create_new(Path::new(path), data).map_err(|e| match e.kind() {
+            // Created since the check.
+            ErrorKind::AlreadyExists => {
+                GatewayError::StaleVersion(fs::read(path).map_or(0, |d| version(&d)))
+            }
+            _ => failed(e),
+        })?;
+    } else {
+        replace(Path::new(path), data)?;
+    }
+    Ok(())
+}
+
 /// Creates `path` with `data`, failing if anything is there, even a
 /// dangling symlink.
 fn create_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -1548,10 +1575,12 @@ fn create_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 /// Replaces the file at `path` with one holding `data`, with the same
 /// permissions, by renaming a new file in the same directory over it.
+#[cfg(not(unix))]
 fn replace(path: &Path, data: &[u8]) -> Result<()> {
     replace_with(path, data, tempfile::Builder::new().prefix(".axolet-"))
 }
 
+#[cfg(not(unix))]
 fn replace_with(path: &Path, data: &[u8], builder: &tempfile::Builder<'_, '_>) -> Result<()> {
     let dir = path.parent().ok_or_else(|| failed("no file name"))?;
     let perms = fs::symlink_metadata(path).map_err(failed)?.permissions();
@@ -1622,9 +1651,9 @@ fn mask(bytes: &[u8], values: &[&str], cut: bool) -> Vec<u8> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{EventStream, mask, replace, replace_with};
+#[cfg(all(test, not(unix)))]
+mod replacement_tests {
+    use super::{replace, replace_with};
     use std::fs;
 
     #[test]
@@ -1650,22 +1679,11 @@ mod tests {
         assert!(path.is_dir());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
+}
 
-    #[cfg(unix)]
-    #[test]
-    fn replacement_keeps_the_permissions_and_swaps_the_inode() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("script");
-        fs::write(&path, b"original").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
-        let before = fs::metadata(&path).unwrap();
-        replace(&path, b"new").unwrap();
-        let after = fs::metadata(&path).unwrap();
-        assert_ne!(after.ino(), before.ino());
-        assert_eq!(after.mode(), before.mode());
-        assert_eq!(fs::read(path).unwrap(), b"new");
-    }
+#[cfg(test)]
+mod tests {
+    use super::{EventStream, mask};
 
     #[test]
     fn an_event_stream_gives_each_events_data_however_it_is_cut() {
