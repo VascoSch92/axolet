@@ -242,7 +242,10 @@ impl JsonlStore {
         // it without scanning the segment. If the last line can't be read, the
         // lines before it still can: scan.
         let last = match self.head(conversation) {
-            Err(Error::Corrupt(_)) => Seq::MAX,
+            Err(Error::Corrupt(_)) => lock(&self.appended)
+                .get(conversation)
+                .copied()
+                .unwrap_or(Seq::MAX),
             last => last?,
         };
         let left = last.saturating_add(1).saturating_sub(start);
@@ -730,23 +733,16 @@ impl LogStore for JsonlStore {
     /// no reader sees a line that a failed append takes back (O1). `read` and
     /// `read_raw` stop there too.
     ///
-    /// Without a head file that can be read, as after a power cut, it is the
-    /// last line. But a log of one line that never had one is of a writer that
-    /// is at its first event. A power cut can also bring back an older one:
-    /// then what came after it is not seen until the next lease.
+    /// Without a readable head, only trust the physical tail when we
+    /// can exclude a writer for the entire scan. A lost first head still
+    /// needs recovery before its single line can be published.
     fn head(&self, conversation: &ConversationId) -> Result<Seq> {
         let dir = self.conversation_dir(conversation)?;
         let named = match read_head(&dir) {
             Some(head) => head.seq,
             None => {
-                let last = last_seq(&segments(&dir.join("log"))?)?.unwrap_or(0);
-                // It may have been written meanwhile, and the last line be
-                // of the append after it.
-                match read_head(&dir) {
-                    Some(head) => head.seq,
-                    None if last == 1 && !dir.join("head").exists() => 0,
-                    None => last,
-                }
+                let local = lock(&self.appended).contains_key(conversation);
+                unanchored_head(&dir, local)?
             }
         };
         let appended = lock(&self.appended).get(conversation).copied();
@@ -960,6 +956,39 @@ fn check_head(dir: &Path, log_dir: &Path, last_seq: Seq) -> Result<()> {
 fn read_head(dir: &Path) -> Option<Head> {
     let bytes = fs::read(dir.join("head")).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+fn unanchored_head(dir: &Path, local: bool) -> Result<Seq> {
+    let lease = match File::open(dir.join("lease")) {
+        Ok(lease) => lease,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let _guard = match lease.try_lock_shared() {
+        Ok(()) => Lease(lease),
+        // A writer may have published the head since our first look.
+        Err(TryLockError::WouldBlock) => {
+            if let Some(head) = read_head(dir) {
+                return Ok(head.seq);
+            }
+            if local {
+                // Keep reporting corruption of a line we wrote, but do
+                // not use the physical tail as a publication boundary.
+                last_seq(&segments(&dir.join("log"))?)?;
+            }
+            return Ok(0);
+        }
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    };
+    if let Some(head) = read_head(dir) {
+        return Ok(head.seq);
+    }
+    let last = last_seq(&segments(&dir.join("log"))?)?.unwrap_or(0);
+    Ok(if last == 1 && !dir.join("head").exists() {
+        0
+    } else {
+        last
+    })
 }
 
 /// The seq of the last complete line, or `None` for an empty log.
@@ -1473,6 +1502,35 @@ mod tests {
         assert_eq!(ends(&store, &conv), [0; 3]);
         child.goes_on();
         assert_eq!(ends(&store, &conv), [1; 3]);
+    }
+
+    #[test]
+    fn an_unreadable_head_does_not_expose_an_in_flight_write() {
+        let test = "jsonl::tests::an_unreadable_head_does_not_expose_an_in_flight_write";
+        let conv = ConversationId("c".into());
+        if let Some(root) = stops::root() {
+            let writer = JsonlStore::new(root);
+            let fence = writer.acquire(&conv).unwrap();
+            writer.append(&conv, ev(0), fence).unwrap();
+            return;
+        }
+        for prior in [0, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let reader = JsonlStore::new(dir.path());
+            if prior > 0 {
+                let writer = JsonlStore::new(dir.path());
+                let fence = writer.acquire(&conv).unwrap();
+                for step in 0..prior {
+                    writer.append(&conv, ev(step), fence).unwrap();
+                }
+            }
+            let child = Child::stopped(test, dir.path(), "written");
+            fs::write(dir.path().join("conversations/c/head"), "broken").unwrap();
+            let visible = ends(&reader, &conv);
+            child.goes_on();
+            assert!(visible.iter().all(|n| *n <= Seq::from(prior)));
+            assert_eq!(ends(&reader, &conv), [Seq::from(prior) + 1; 3]);
+        }
     }
 
     #[test]
