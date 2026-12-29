@@ -1170,6 +1170,33 @@ fn a_fresh_run_touches_its_workspace_and_its_hosts_and_gets_no_secret() {
     assert!(gw.exec(&turn, &g, &sh(&work, "true", &[])).is_ok());
 }
 
+/// As a home directory that others may pass through but not list.
+#[test]
+fn a_directory_above_the_file_needs_only_search_permission() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path, m| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+    let (_d, root) = dir();
+    let home = root.join("home");
+    let work = home.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let note = work.join("note");
+    fs::write(&note, b"needle").unwrap();
+    let gw = gateway();
+    let (turn, g) = grant(claims(&[&dir_key(&work)], &[&file(&note)]));
+    mode(&home, 0o111);
+    let read = gw.read_file(&turn, &g, s(&note));
+    let wrote = read
+        .clone()
+        .and_then(|(_, v)| gw.write_file(&turn, &g, s(&note), b"needles", Some(v)));
+    let listed = gw.list_dir(&turn, &g, s(&work), 9);
+    let found = gw.search_text(&turn, &g, s(&work), "needle", 9);
+    mode(&home, 0o755);
+    assert_eq!(read.unwrap().0, b"needle");
+    wrote.unwrap();
+    assert_eq!(listed.unwrap().entries.len(), 1);
+    assert_eq!(found.unwrap().matches.len(), 1);
+}
+
 #[test]
 fn a_changed_parent_or_leaf_stops_file_effects() {
     use std::os::unix::fs::symlink;
@@ -1238,6 +1265,45 @@ fn a_changed_parent_or_leaf_stops_file_effects() {
             );
         }
     }
+}
+
+/// The grant ends, or the file is edited in place, after the first check.
+#[test]
+fn a_write_is_not_installed_once_its_grant_ends_or_the_file_is_edited() {
+    struct Ends(AtomicUsize);
+    impl Live for Ends {
+        fn live(&self, _: &Grant) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst) == 0
+        }
+    }
+    let (_d, work) = dir();
+    let (note, new) = (work.join("note"), work.join("new"));
+    let gw = gateway();
+    let (turn, g) = grant(claims(&[], &[&file(&note), &file(&new)]));
+    fs::write(&note, b"old").unwrap();
+    let v = gw.read_file(&turn, &g, s(&note)).unwrap().1;
+    let ends = || Ends(AtomicUsize::new(0));
+    assert!(not_granted(gw.read_file(&ends(), &g, s(&note))));
+    assert!(not_granted(gw.write_file(
+        &ends(),
+        &g,
+        s(&note),
+        b"x",
+        Some(v)
+    )));
+    assert!(not_granted(gw.write_file(&ends(), &g, s(&new), b"x", None)));
+    assert_eq!(fs::read(&note).unwrap(), b"old");
+    let edited = Meanwhile {
+        at: 2,
+        made: AtomicUsize::new(0),
+        act: || {
+            thread::sleep(Duration::from_millis(20));
+            fs::write(&note, b"theirs").unwrap();
+        },
+    };
+    assert!(gw.write_file(&edited, &g, s(&note), b"x", Some(v)).is_err());
+    assert_eq!(fs::read(&note).unwrap(), b"theirs");
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 1);
 }
 
 #[test]

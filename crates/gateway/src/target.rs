@@ -23,6 +23,15 @@ const CREATE: OFlags = OPEN
     .union(OFlags::EXCL)
     .union(OFlags::WRONLY);
 
+/// To pass through a directory needs only search permission on it, as for
+/// any path. To open it for reading would also need read permission.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SEARCH: OFlags = OFlags::PATH;
+#[cfg(target_vendor = "apple")]
+const SEARCH: OFlags = OFlags::from_bits_retain(libc::O_SEARCH as _);
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+const SEARCH: OFlags = OFlags::RDONLY;
+
 fn changed() -> GatewayError {
     GatewayError::NotGranted("the file or a directory above it changed".into())
 }
@@ -34,12 +43,13 @@ fn opening(error: Errno) -> GatewayError {
     }
 }
 
-pub(super) fn directory(path: &Path) -> Result<OwnedFd> {
+/// The directory at `path`, to open or change what is in it by name.
+fn directory(path: &Path) -> Result<OwnedFd> {
     let mut components = path.components();
     if components.next() != Some(Component::RootDir) {
         return Err(changed());
     }
-    let flags = OPEN | OFlags::RDONLY | OFlags::DIRECTORY;
+    let flags = OPEN | SEARCH | OFlags::DIRECTORY;
     let mut dir = fs::open("/", flags, Mode::empty()).map_err(opening)?;
     for part in components {
         let Component::Normal(name) = part else {
@@ -48,6 +58,12 @@ pub(super) fn directory(path: &Path) -> Result<OwnedFd> {
         dir = fs::openat(&dir, name, flags, Mode::empty()).map_err(opening)?;
     }
     Ok(dir)
+}
+
+/// The same, to list what is in it.
+pub(super) fn readable(path: &Path) -> Result<OwnedFd> {
+    let flags = OPEN | OFlags::RDONLY | OFlags::DIRECTORY;
+    fs::openat(directory(path)?, ".", flags, Mode::empty()).map_err(opening)
 }
 
 /// A grant names a path. Bind it to a parent directory when the effect starts.

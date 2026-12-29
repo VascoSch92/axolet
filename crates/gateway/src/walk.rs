@@ -50,7 +50,7 @@ const FILE: OFlags = OFlags::RDONLY
 
 /// The entries of the directory at `path`: the first `limit` by name.
 pub(crate) fn list(path: &str, limit: usize) -> Result<Listing> {
-    let dir = crate::target::directory(Path::new(path))?;
+    let dir = crate::target::readable(Path::new(path))?;
     let mut found = Listing::default();
     for (name, kind) in entries(&dir).map_err(failed)? {
         let name = name.to_string_lossy().into_owned();
@@ -74,7 +74,7 @@ pub(crate) fn search(
     text: &[u8],
     limit: usize,
 ) -> Result<Matches> {
-    let dir = crate::target::directory(Path::new(path))?;
+    let dir = crate::target::readable(Path::new(path))?;
     let top = entries(&dir).map_err(failed)?;
     let mut search = Search {
         live,
