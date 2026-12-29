@@ -1,4 +1,4 @@
-//! Subscriptions: catch up from storage, then live, without polling (docs/16).
+//! Subscriptions: catch up from storage, then follow local and external writers (docs/16).
 //!
 //! [`Log`] wraps a [`LogStore`]. Each append through it is published to the
 //! conversation's subscribers once the store has made it durable (O1).
@@ -37,8 +37,8 @@ const PAGE: u32 = 256;
 
 /// A [`LogStore`] that publishes each durable append to subscribers.
 ///
-/// Only appends made through this `Log` are published, so it must be the
-/// conversation's writer. Readers in other processes read the store.
+/// Appends through this `Log` wake readers immediately. A waiting reader
+/// also checks the durable head periodically for other writers.
 pub struct Log {
     store: StoreArc<dyn LogStore + Send + Sync>,
     topics: Mutex<HashMap<ConversationId, Arc<Mutex<Topic>>>>,
@@ -49,8 +49,6 @@ pub struct Log {
 /// to the end of publishing, so subscribers get events in seq order.
 #[derive(Default)]
 struct Topic {
-    /// The last seq in the log, once known.
-    head: Option<Seq>,
     inboxes: Vec<Arc<Mutex<Inbox>>>,
 }
 
@@ -105,6 +103,9 @@ pub struct Subscription {
     next: Seq,
     /// Events read from storage and not yet delivered.
     batch: VecDeque<Event>,
+    // Loom exercises the in-process publisher without a wall clock.
+    #[cfg(not(loom))]
+    refresh: Option<futures_timer::Delay>,
 }
 
 impl Log {
@@ -128,14 +129,9 @@ impl Log {
     pub fn subscribe(&self, conversation: &ConversationId, from: Seq) -> Result<Subscription> {
         let held = self.topic(conversation);
         let mut topic = lock(&held);
-        let head = match topic.head {
-            Some(head) => head,
-            None => {
-                let head = self.store.head(conversation)?;
-                topic.head = Some(head);
-                head
-            }
-        };
+        // Another process may have advanced the log since the last
+        // local publication, including while this reader disconnected.
+        let head = self.store.head(conversation)?;
         let inbox = Arc::new(Mutex::new(Inbox {
             queue: VecDeque::new(),
             head,
@@ -145,6 +141,9 @@ impl Log {
             gone: false,
             waker: None,
         }));
+        // An external writer never visits this list. Bound it even when
+        // readers reconnect repeatedly without a local append.
+        topic.inboxes.retain(|old| !lock(old).gone);
         topic.inboxes.push(Arc::clone(&inbox));
         drop(topic);
         Ok(Subscription {
@@ -154,6 +153,8 @@ impl Log {
             inbox,
             next: from.max(1),
             batch: VecDeque::new(),
+            #[cfg(not(loom))]
+            refresh: None,
         })
     }
 
@@ -185,7 +186,6 @@ impl LogStore for Log {
         let topic = self.topic(conversation);
         let mut topic = lock(&topic);
         let event = self.store.append(conversation, ev, fence)?;
-        topic.head = Some(event.seq);
         topic.inboxes.retain(|inbox| {
             let mut inbox = lock(inbox);
             if inbox.gone {
@@ -294,6 +294,27 @@ impl Subscription {
                 Some(waker) => waker.clone_from(cx.waker()),
                 None => inbox.waker = Some(cx.waker().clone()),
             }
+            drop(inbox);
+
+            // Arm the timer only while waiting. Local publication still
+            // wakes the reader directly. Never do disk I/O under the
+            // inbox lock or move its head behind a concurrent append.
+            #[cfg(not(loom))]
+            {
+                use std::pin::Pin;
+                use std::time::Duration;
+
+                let timer = self
+                    .refresh
+                    .get_or_insert_with(|| futures_timer::Delay::new(Duration::from_millis(250)));
+                if Pin::new(timer).poll(cx).is_ready() {
+                    self.refresh = None;
+                    let head = self.store.head(&self.conversation)?;
+                    let mut inbox = lock(&self.inbox);
+                    inbox.head = inbox.head.max(head);
+                    continue;
+                }
+            }
             return Poll::Pending;
         }
     }
@@ -331,6 +352,9 @@ impl Drop for Subscription {
         let mut inbox = lock(&self.inbox);
         inbox.gone = true;
         inbox.queue.clear();
+        let waker = inbox.waker.take();
+        drop(inbox);
+        drop(waker);
     }
 }
 

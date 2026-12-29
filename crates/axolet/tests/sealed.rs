@@ -1149,7 +1149,7 @@ fn without_a_count_of_the_tokens_no_cost_cap_holds() {
         assert_eq!(accepted(w.submit(&w.candidate())), !cap);
         assert!(w.record().contains(&"query +c1,c2 -".into()));
         let last = w.last();
-        assert!(last.contains("does not say how many tokens"), "{last}");
+        assert!(last.contains("zero or incomplete token usage"), "{last}");
     }
 }
 

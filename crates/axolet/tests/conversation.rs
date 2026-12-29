@@ -456,6 +456,27 @@ fn a_resumed_conversation_is_watched_without_the_lease_and_sending_takes_it() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn an_independent_harness_watches_another_writer_to_the_end() {
+    let d = dirs();
+    let (port, server) = serve(vec![reply("finished", &[])]);
+    let writer = harness(&d, port);
+    let reader = Harness::load(&d.source, None, Arc::new(Vault)).unwrap();
+    let running = writer.start(ConversationSpec::new(&d.work)).unwrap();
+    running.start().unwrap();
+    let observer = reader.resume(running.id()).unwrap();
+    let mut watch = observer.watch().unwrap();
+    assert_eq!(
+        block_on(watch.next()).unwrap().unwrap(),
+        ConversationState::Idle
+    );
+    running.send("Go.").unwrap();
+    watch_until(&mut watch, &ended_with(EndReason::Completed));
+    assert_eq!(server.join().unwrap(), 1);
+    assert!(matches!(observer.start(), Err(Error::Leased)));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn stop_cancels_an_asking_call_and_a_stop_while_idle_stops_nothing() {
     let d = dirs();
     let (port, server) = serve(vec![
@@ -482,6 +503,71 @@ fn stop_cancels_an_asking_call_and_a_stop_while_idle_stops_nothing() {
     let events = until_ended(&mut sub, |e| panic!("asked {e:?}"));
     assert_eq!(ended(&events), [EndReason::Completed]);
     assert_eq!(server.join().unwrap(), 2);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn recovery_publishes_a_missing_end_once_without_repeating_the_turn() {
+    use event_log::{EventDraft, JsonlStore, LogStore};
+    use types::Timestamp;
+
+    for reason in [
+        EndReason::Completed,
+        EndReason::StoppedByYou,
+        EndReason::Failed,
+        EndReason::BudgetExhausted,
+    ] {
+        let d = dirs();
+        let h = harness(&d, 1);
+        let c = h.start(ConversationSpec::new(&d.work)).unwrap();
+        let id = c.id().clone();
+        let store = JsonlStore::new(h.store());
+        let fence = store.acquire(&id).unwrap();
+        for body in [
+            Body::ConversationState(ConversationState::Running { step: 1 }),
+            Body::TurnEnded(types::TurnEnded {
+                reason,
+                commit: h.version().clone(),
+                error: None,
+            }),
+        ] {
+            let event = EventDraft {
+                ts: Timestamp::from_ms(1),
+                call: None,
+                cand: None,
+                by: By::Kernel,
+                body,
+            };
+            store.append(&id, event, fence).unwrap();
+        }
+        store.release(&id, fence).unwrap();
+
+        let before = store.head(&id).unwrap();
+        let mut watch = c.watch().unwrap();
+        assert_eq!(
+            block_on(watch.next()).unwrap().unwrap(),
+            ConversationState::Running { step: 1 }
+        );
+        c.start().unwrap();
+        let expected = ended_with(reason);
+        assert_eq!(block_on(watch.next()).unwrap().unwrap(), expected);
+        assert_eq!(c.state().unwrap(), expected);
+        assert_eq!(store.head(&id).unwrap(), before + 1);
+
+        let output = Command::new(env!("CARGO_BIN_EXE_axolet"))
+            .args(["list", "--json", "--store"])
+            .arg(h.store())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let row: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(row["state"], json!(expected));
+
+        drop(c);
+        let resumed = h.resume(&id).unwrap();
+        resumed.start().unwrap();
+        assert_eq!(store.head(&id).unwrap(), before + 1);
+    }
 }
 
 #[test]

@@ -20,9 +20,10 @@ const SETUPS: u32 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     pub passed: bool,
-    /// In and out. `None` if the model answered and its server did not say how
-    /// many that took.
-    pub tokens: Option<u64>,
+    /// Charge known usage to the budget even when some counts are missing.
+    pub tokens: u64,
+    /// Only complete totals can establish the cost of a version.
+    pub complete: bool,
 }
 
 /// Whether a model call that gave no reply failed for the provider's sake: so
@@ -38,7 +39,8 @@ pub fn shown(
     end: RunEnd,
     outage: bool,
     passed: Option<bool>,
-    tokens: Option<u64>,
+    tokens: u64,
+    complete: bool,
 ) -> Result<Shown, Missing> {
     match end {
         RunEnd::SetupFailed => Err(Missing::Setup),
@@ -47,7 +49,11 @@ pub fn shown(
         _ if outage => Err(Missing::Outage),
         RunEnd::Ungraded => Err(Missing::Ungraded),
         RunEnd::Finished | RunEnd::Limit => match passed {
-            Some(passed) => Ok(Shown { passed, tokens }),
+            Some(passed) => Ok(Shown {
+                passed,
+                tokens,
+                complete,
+            }),
             None => Err(Missing::Ungraded),
         },
     }
@@ -157,7 +163,7 @@ impl Comparison {
 
     /// The tokens of all runs so far.
     fn tokens(&self) -> u64 {
-        let tokens = self.shown.iter().filter_map(|shown| shown.tokens);
+        let tokens = self.shown.iter().map(|shown| shown.tokens);
         tokens.fold(0, u64::saturating_add)
     }
 
@@ -206,7 +212,9 @@ impl Comparison {
                 for repeat in 0..self.repeats as usize {
                     let [before, after] = of(case, repeat);
                     for (sum, run) in tokens.iter_mut().zip([before, after]) {
-                        *sum = sum.zip(run.tokens).map(|(a, b)| a.saturating_add(b));
+                        *sum = sum
+                            .filter(|_| run.complete)
+                            .map(|a| a.saturating_add(run.tokens));
                     }
                     measured.push(Measured {
                         before: before.passed,
