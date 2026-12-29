@@ -29,7 +29,7 @@ use kernel::{Budget, Failure, RetrySettings};
 use serde_json::{Value, json};
 use types::{
     BlobRef, Body, By, CallId, CallState, Commit, ConversationId, ConversationStarted,
-    ConversationState, Decision, Digest, EndReason, Event, Seq, Timestamp, Vote,
+    ConversationState, Decision, Digest, EndReason, Event, PinnedPolicy, Seq, Timestamp, Vote,
 };
 
 mod answers;
@@ -177,6 +177,9 @@ fn dirs() -> Dirs {
 
 /// How a test sets up the loop.
 struct Setup {
+    commit: &'static str,
+    /// The policies' names, in voting order. All are policy-base.
+    policies: Vec<&'static str>,
     /// Fuel for the policy; too little makes every vote a crash, which
     /// counts as deny (A2).
     policy_fuel: u64,
@@ -206,6 +209,8 @@ struct Setup {
 impl Default for Setup {
     fn default() -> Self {
         Setup {
+            commit: "test",
+            policies: vec!["policy-base"],
             policy_fuel: 1_000_000_000,
             context_fuel: 1_000_000_000,
             adapter_fuel: 1_000_000_000,
@@ -304,9 +309,16 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             .iter()
             .map(|t| named(t, |b| host.tool(b).unwrap()))
             .collect(),
-        policies: vec![named("policy-base", |b| {
-            host.policy(b).unwrap().with_limits(fuel(s.policy_fuel))
-        })],
+        policies: s
+            .policies
+            .iter()
+            .map(|name| LoadedPlugin {
+                name: (*name).into(),
+                ..named("policy-base", |b| {
+                    host.policy(b).unwrap().with_limits(fuel(s.policy_fuel))
+                })
+            })
+            .collect(),
     };
     let gateway = match s.file_tools {
         Some(work) => Gateway::for_file_tools(&work, Box::new(Vault)),
@@ -343,7 +355,7 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             }),
             url: Some(format!("http://127.0.0.1:{port}/v1/chat/completions")),
         },
-        commit: Commit("test".into()),
+        commit: Commit(s.commit.into()),
         capped: s.capped,
     };
     let refusing = Arc::new(Refusing {
@@ -823,9 +835,195 @@ fn recovery_cancels_what_a_crash_left_open_and_resumes_the_turn() {
     assert_eq!(states[&id("1.3.model")], CallState::Done);
     assert_eq!(ended(&log), [EndReason::Completed]);
     verifies(&store);
+    assert_eq!(
+        log.iter()
+            .filter(|e| matches!(e.body, Body::TurnPinned(_)))
+            .count(),
+        1
+    );
     // Nothing more to recover, and no message: nothing to do.
     assert!(!agent.recover(&conv()).unwrap());
     assert_eq!(agent.turn(&conv(), &Inbox::default()).unwrap(), None);
+}
+
+/// Rebuild a durable log prefix from the same real turn for each crash point.
+fn prefix(root: &Path, to: &Path, log: &[Event]) {
+    copy_dir(&root.join("blobs"), &to.join("blobs"));
+    let store = JsonlStore::new(to);
+    let fence = store.acquire(&conv()).unwrap();
+    for e in log {
+        let draft = EventDraft {
+            ts: e.ts,
+            call: e.call.clone(),
+            cand: e.cand.clone(),
+            by: e.by.clone(),
+            body: e.body.clone(),
+        };
+        store.append(&conv(), draft, fence).unwrap();
+    }
+    store.release(&conv(), fence).unwrap();
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn recovery_under_another_version_closes_the_turn_before_new_work() {
+    let d = dirs();
+    let crashed = crash_in_the_second_model_call(&d);
+    let log = snapshot(&crashed);
+    let old = id("1.1.1");
+    let at = |state| position(&log, |e| is_state(e, &old, state));
+    let asking = log[at(CallState::Asking)].seq;
+    let file = d.work.join("a.txt");
+    // The old turn reached the second model call, but the prefixes below
+    // stop before its first tool's write.
+    fs::remove_file(&file).unwrap();
+    for state in [CallState::Asking, CallState::Granted, CallState::Enforcing] {
+        let root = d.root.with_file_name(format!("crash-{state:?}"));
+        prefix(&crashed, &root, &log[..=at(state)]);
+        let fresh = d.work.join(format!("fresh-{state:?}"));
+        let call = (
+            "fs",
+            json!({"op": "write_file", "path": fresh, "content": "new"}),
+        );
+        let server = serve(
+            vec![reply("", &[call]), reply("done", &[])],
+            Box::new(|_, _| {}),
+        );
+        let setup = Setup {
+            commit: "next",
+            ..Setup::default()
+        };
+        let (mut next, store, _) = agent(&root, server.port, setup);
+        assert!(!next.recover(&conv()).unwrap());
+        let closed = events(&*store);
+        assert_eq!(final_states(&closed)[&old], CallState::Cancelled);
+        assert_eq!(ended(&closed), [EndReason::Failed]);
+        assert!(closed.iter().any(|e| matches!(&e.body,
+            Body::TurnEnded(t) if t.commit.0 == "test" && t.error.is_some())));
+        assert!(!next.recover(&conv()).unwrap());
+        assert_eq!(events(&*store), closed);
+
+        // Neither a delayed yes for the old call nor a stale no with the
+        // new call id can answer the new question.
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Answer(old.clone(), asking, UserAnswer::Allow));
+        assert_eq!(next.turn(&conv(), &inbox).unwrap(), None);
+        let start = store.head(&conv()).unwrap() + 1;
+        let call = id(&format!("{start}.1.1"));
+        inbox.send(InboxItem::Answer(call.clone(), asking, UserAnswer::Deny));
+        inbox.send(InboxItem::Message("Write the new file.".into()));
+        let responder = answers::respond(&root, &inbox, [(call.clone(), UserAnswer::Allow)]);
+        assert_eq!(
+            next.turn(&conv(), &inbox).unwrap(),
+            Some(EndReason::Completed)
+        );
+        responder.join().unwrap();
+        assert_eq!(server.bodies.join().unwrap().len(), 2);
+        assert!(!file.exists());
+        assert_eq!(fs::read(&fresh).unwrap(), b"new");
+        let after = events(&*store);
+        assert_eq!(final_states(&after)[&call], CallState::Done);
+        assert_eq!(ended(&after), [EndReason::Failed, EndReason::Completed]);
+        assert!(after.iter().any(|e| matches!(&e.body,
+            Body::TurnEnded(t) if t.commit.0 == "next" && t.reason == EndReason::Completed)));
+        verifies(&store);
+    }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn recovery_under_another_policy_does_not_retry_or_undo_work() {
+    let d = dirs();
+    let root = crash_in_the_second_model_call(&d);
+    let setup = Setup {
+        base: Decision::Ask,
+        ..Setup::default()
+    };
+    let (mut resumed, store, _) = agent(&root, 0, setup);
+    assert!(!resumed.recover(&conv()).unwrap());
+    assert_eq!(resumed.turn(&conv(), &Inbox::default()).unwrap(), None);
+    let log = events(&*store);
+    let states = final_states(&log);
+    assert_eq!(states[&id("1.1.1")], CallState::Done);
+    assert_eq!(states[&id("1.2.model")], CallState::Cancelled);
+    assert_eq!(ended(&log), [EndReason::Failed]);
+    assert_eq!(fs::read(d.work.join("a.txt")).unwrap(), b"x");
+    verifies(&store);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn recovery_checks_the_policy_artifact_and_reads_logs_from_before_pins() {
+    let d = dirs();
+    let root = crash_in_the_second_model_call(&d);
+    let mut original = snapshot(&root);
+    let index = position(&original, |e| matches!(e.body, Body::TurnPinned(_)));
+    let Body::TurnPinned(pin) = &mut original[index].body else {
+        unreachable!()
+    };
+    assert_eq!(pin.policies[0].name, "policy-base");
+    pin.policies[0].artifact = event_log::line_digest(b"another policy build");
+    let other = root.with_file_name("different-policy");
+    prefix(&root, &other, &original);
+    let (mut changed, store, _) = agent(&other, 0, Setup::default());
+    assert!(!changed.recover(&conv()).unwrap());
+    assert_eq!(ended(&events(&*store)), [EndReason::Failed]);
+
+    original.remove(index);
+    let legacy = root.with_file_name("before-pins");
+    prefix(&root, &legacy, &original);
+    let server = serve(vec![reply("done", &[])], Box::new(|_, _| {}));
+    let (mut resumed, store, _) = agent(&legacy, server.port, Setup::default());
+    assert!(resumed.recover(&conv()).unwrap());
+    assert_eq!(
+        resumed.turn(&conv(), &Inbox::default()).unwrap(),
+        Some(EndReason::Completed)
+    );
+    assert_eq!(server.bodies.join().unwrap().len(), 1);
+    let log = events(&*store);
+    let pin = position(&log, |e| matches!(e.body, Body::TurnPinned(_)));
+    let next = position(&log, |e| e.call == Some(id("1.3.model")));
+    assert!(pin < next);
+    verifies(&store);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn recovery_checks_the_order_of_the_policies_and_the_time_to_answer() {
+    let d = dirs();
+    let root = crash_in_the_second_model_call(&d);
+    let mut log = snapshot(&root);
+    let index = position(&log, |e| matches!(e.body, Body::TurnPinned(_)));
+    let Body::TurnPinned(pin) = &mut log[index].body else {
+        unreachable!()
+    };
+    let artifact = pin.policies[0].artifact.clone();
+    pin.policies = ["a", "b"]
+        .map(|name| PinnedPolicy {
+            name: name.into(),
+            artifact: artifact.clone(),
+        })
+        .into();
+    let ask_ms = pin.ask_ms;
+    for (k, (policies, ask_ms, resumes)) in [
+        (vec!["a", "b"], ask_ms, true),
+        (vec!["b", "a"], ask_ms, false),
+        (vec!["a"], ask_ms, false),
+        (vec!["a", "b"], ask_ms + 1, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let to = root.with_file_name(format!("pin-{k}"));
+        prefix(&root, &to, &log);
+        let setup = Setup {
+            policies,
+            ask_ms,
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&to, 0, setup);
+        assert_eq!(agent.recover(&conv()).unwrap(), resumes, "case {k}");
+    }
 }
 
 #[test]

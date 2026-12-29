@@ -930,6 +930,23 @@ pub struct CallResult {
     pub retention: Retention,
 }
 
+/// Body of `turn.pinned`. Recorded before the first step so a crash
+/// cannot silently move an open turn to a different version or policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnPinned {
+    pub commit: Commit,
+    pub base: Decision,
+    pub ask_ms: u64,
+    pub policies: Vec<PinnedPolicy>,
+}
+
+/// One of the policies loaded for the turn, in voting order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedPolicy {
+    pub name: String,
+    pub artifact: Digest,
+}
+
 /// Body of `turn.ended`. Carries the harness commit the turn ran (I6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnEnded {
@@ -1056,6 +1073,7 @@ kinds! {
     "call.vote" => CallVote(CallVote),
     "call.state" => CallState(CallStateChange),
     "call.result" => CallResult(CallResult),
+    "turn.pinned" => TurnPinned(TurnPinned),
     "turn.ended" => TurnEnded(TurnEnded),
     "candidate.state" => CandidateState(CandStateChange),
     "gate.cases" => GateCases(GateCases),

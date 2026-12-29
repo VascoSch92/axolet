@@ -503,6 +503,20 @@ fn examples() -> Vec<Event> {
                 wall_ms: 900_012,
             }),
         ),
+        event(
+            40,
+            None,
+            By::Kernel,
+            Body::TurnPinned(TurnPinned {
+                commit: Commit("a".repeat(40)),
+                base: Decision::Ask,
+                ask_ms: 60_000,
+                policies: vec![PinnedPolicy {
+                    name: "policy-base".into(),
+                    artifact: digest('9'),
+                }],
+            }),
+        ),
     ]
 }
 

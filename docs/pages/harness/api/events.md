@@ -35,6 +35,7 @@ fell behind; nothing is lost, and it goes on from the log.
 | `ConversationStarted` | `conversation.started` | the conversation began, in this folder |
 | `ConversationState` | `conversation.state` | it runs, waits for your answer or ended |
 | `InputUser` | `input.user` | you sent a message |
+| `TurnPinned` | `turn.pinned` | the commit, gate settings and policy plugins for this turn were recorded |
 | `InputAllow` | `input.allow` | you changed what runs without asking |
 | `ContextFiles` | `context.files` | axolet read files for the context, such as `AGENTS.md` |
 | `ModelResponse` | `model.response` | the model replied; `tokens` says what it cost |
