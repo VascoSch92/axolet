@@ -29,7 +29,7 @@ use kernel::{Budget, Failure, RetrySettings};
 use serde_json::{Value, json};
 use types::{
     BlobRef, Body, By, CallId, CallState, Commit, ConversationId, ConversationStarted,
-    ConversationState, Decision, Digest, EndReason, Event, Seq, Timestamp, Vote,
+    ConversationState, Decision, Digest, EndReason, Event, PinnedPolicy, Seq, Timestamp, Vote,
 };
 
 mod answers;
@@ -178,6 +178,8 @@ fn dirs() -> Dirs {
 /// How a test sets up the loop.
 struct Setup {
     commit: &'static str,
+    /// The policies' names, in voting order. All are policy-base.
+    policies: Vec<&'static str>,
     /// Fuel for the policy; too little makes every vote a crash, which
     /// counts as deny (A2).
     policy_fuel: u64,
@@ -206,6 +208,7 @@ impl Default for Setup {
     fn default() -> Self {
         Setup {
             commit: "test",
+            policies: vec!["policy-base"],
             policy_fuel: 1_000_000_000,
             context_fuel: 1_000_000_000,
             adapter_fuel: 1_000_000_000,
@@ -303,9 +306,16 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             .iter()
             .map(|t| named(t, |b| host.tool(b).unwrap()))
             .collect(),
-        policies: vec![named("policy-base", |b| {
-            host.policy(b).unwrap().with_limits(fuel(s.policy_fuel))
-        })],
+        policies: s
+            .policies
+            .iter()
+            .map(|name| LoadedPlugin {
+                name: (*name).into(),
+                ..named("policy-base", |b| {
+                    host.policy(b).unwrap().with_limits(fuel(s.policy_fuel))
+                })
+            })
+            .collect(),
     };
     let gateway = Gateway::new(Box::new(UnconfinedBackend), Box::new(Vault)).unwrap();
     let gateway = Arc::new(match s.tap {
@@ -889,6 +899,45 @@ fn recovery_checks_the_policy_artifact_and_reads_logs_from_before_pins() {
     let next = position(&log, |e| e.call == Some(id("1.3.model")));
     assert!(pin < next);
     verifies(&store);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn recovery_checks_the_order_of_the_policies_and_the_time_to_answer() {
+    let d = dirs();
+    let root = crash_in_the_second_model_call(&d);
+    let mut log = snapshot(&root);
+    let index = position(&log, |e| matches!(e.body, Body::TurnPinned(_)));
+    let Body::TurnPinned(pin) = &mut log[index].body else {
+        unreachable!()
+    };
+    let artifact = pin.policies[0].artifact.clone();
+    pin.policies = ["a", "b"]
+        .map(|name| PinnedPolicy {
+            name: name.into(),
+            artifact: artifact.clone(),
+        })
+        .into();
+    let ask_ms = pin.ask_ms;
+    for (k, (policies, ask_ms, resumes)) in [
+        (vec!["a", "b"], ask_ms, true),
+        (vec!["b", "a"], ask_ms, false),
+        (vec!["a"], ask_ms, false),
+        (vec!["a", "b"], ask_ms + 1, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let to = root.with_file_name(format!("pin-{k}"));
+        prefix(&root, &to, &log);
+        let setup = Setup {
+            policies,
+            ask_ms,
+            ..Setup::default()
+        };
+        let (mut agent, _, _) = agent(&to, 0, setup);
+        assert_eq!(agent.recover(&conv()).unwrap(), resumes, "case {k}");
+    }
 }
 
 #[test]
