@@ -1152,7 +1152,9 @@ fn file_reads_share_the_reply_budget_without_rewriting_file_text() {
     assert_eq!(big.matches("the whole file, version").count(), 1);
     assert!(big.contains("[axolet cut "));
     assert!(a["call_2_1_2"].contains("the whole file, version "));
-    assert!(a["call_2_1_3"].contains("Partial file read"));
+    assert!(a["call_2_1_3"].contains("Line 1 is cut after 16384 of its 20000 bytes"));
+    assert!(a["call_2_1_3"].contains("fs can't show the rest of it"));
+    assert!(a["call_2_1_3"].contains("[axolet cut "));
     assert!(!a["call_2_1_3"].contains("version "));
     assert!(a["call_2_1_4"].contains("Not the whole file"));
 }

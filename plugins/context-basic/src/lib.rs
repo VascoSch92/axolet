@@ -358,10 +358,18 @@ fn clipped_fs(call: &Call, o: &Blob, share: u64) -> String {
         .as_str()
         .and_then(|path| prefix.strip_prefix(path))
         .and_then(|rest| rest.split_once("\n-----\n"));
-    let Some((_, body)) = notes else {
+    let Some((notes, body)) = notes else {
         return "[axolet cut this file read. Read a smaller range of lines or use edit_file.]"
             .into();
     };
+    // A range or a line already clipped by fs carries no version.
+    // Keep its instructions for the next range or its oversized-line warning.
+    if notes
+        .lines()
+        .any(|line| line.starts_with("Not the whole file, so no version:"))
+    {
+        return output(o, share);
+    }
     let start = (prefix.len() - body.len()) as u64;
     let half = (share / 2).min((o.size - start) / 2);
     let head = &body[..body.floor_char_boundary(half as usize)];
