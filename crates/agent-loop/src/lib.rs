@@ -177,6 +177,8 @@ struct Heard {
     outage: Option<Failure>,
     /// The longest wait that ended with something of a reply.
     longest: Duration,
+    /// A provider cut a reply before the adapter could report usage.
+    unmetered_cut: bool,
     /// See [`AgentLoop::cut`].
     cut: bool,
 }
@@ -306,6 +308,8 @@ enum Target {
 }
 
 struct Call {
+    /// Sequence of the durable Asking event for this revision.
+    asking: Option<Seq>,
     target: Target,
     tool: String,
     args: String,
@@ -540,6 +544,12 @@ impl AgentLoop {
         lock(&self.heard).outage.or(*lock(&self.unanswered))
     }
 
+    /// A provider can reach its own output limit even with budget left.
+    /// Such replies leave no token record, including in tools and sub-agents.
+    pub fn unmetered_cut(&self) -> bool {
+        lock(&self.heard).unmetered_cut
+    }
+
     /// Whether [`Config::capped`] cut something in the last turn: a reply, or
     /// the work of a sub-agent.
     pub fn cut(&self) -> bool {
@@ -623,6 +633,7 @@ impl AgentLoop {
             self.fences.insert(c.clone(), fence);
         }
         let mut open: Option<Open> = None;
+        let mut missing_end = None;
         let mut unfinished: Vec<CallId> = Vec::new();
         let mut allowed = (Allow::Ask, String::new());
         let mut files = HashSet::new();
@@ -635,8 +646,19 @@ impl AgentLoop {
             next = last.seq + 1;
             for e in &events {
                 match (&e.body, &mut open) {
-                    (Body::InputUser(_), None) => open = Some(Open::new(e)),
-                    (Body::TurnEnded(_), _) => open = None,
+                    (Body::InputUser(_), None) => {
+                        missing_end = None;
+                        open = Some(Open::new(e));
+                    }
+                    (Body::TurnEnded(end), _) => {
+                        open = None;
+                        missing_end = Some(end.reason);
+                    }
+                    (Body::ConversationState(ConversationState::Ended { reason }), None)
+                        if missing_end == Some(*reason) =>
+                    {
+                        missing_end = None;
+                    }
                     (_, Some(o)) => o.observe(e),
                     _ => {}
                 }
@@ -663,7 +685,12 @@ impl AgentLoop {
         }
         lock(&self.allowed).insert(c.clone(), allowed);
         lock(&self.files).insert(c.clone(), files);
+        // A crash between TurnEnded and its state leaves no turn to
+        // resume. Publish the original outcome once under this lease.
         if open.is_none() && unfinished.is_empty() {
+            if let Some(reason) = missing_end {
+                self.state(c, ConversationState::Ended { reason })?;
+            }
             return Ok(false);
         }
         self.state(c, ConversationState::Recovering)?;
@@ -1045,6 +1072,7 @@ impl AgentLoop {
         run.calls.insert(
             id,
             Call {
+                asking: None,
                 target: Target::Model(http),
                 tool: MODEL_TOOL.into(),
                 args,
@@ -1077,6 +1105,7 @@ impl AgentLoop {
                 claims: claims.clone(),
             });
             let call = Call {
+                asking: None,
                 target,
                 tool,
                 args,
@@ -1117,6 +1146,9 @@ impl AgentLoop {
                     run.checks.may_log(&call, &body)?;
                     let e = self.log(run.c, &mut run.open, Some(call.clone()), by, body)?;
                     run.checks.logged(&call, &e.body);
+                    if matches!(&e.body, Body::CallState(s) if s.state == CallState::Asking) {
+                        run.calls.get_mut(&call).expect("known call").asking = Some(e.seq);
+                    }
                     run.on(TurnInput::Durable(e.seq))?
                 }
                 Action::CollectVotes(id) => {
@@ -1199,6 +1231,7 @@ impl AgentLoop {
     /// to this call or a stop is taken; a steer waits (L5). `None` if you
     /// stopped the turn.
     fn ask(&self, run: &mut Run, id: CallId) -> Result<Option<Vec<Action>>, Error> {
+        let asking = run.calls[&id].asking.expect("the ask was logged");
         let body = Body::ConversationState(ConversationState::AwaitingAnswer);
         self.log(run.c, &mut run.open, None, By::Kernel, body)?;
         let state = lock(&run.turn).state(&id);
@@ -1209,12 +1242,12 @@ impl AgentLoop {
         let until = Instant::now() + Duration::from_millis(deadline_ms.saturating_sub(now_ms()));
         let pick = |i: &InboxItem| match i {
             InboxItem::Stop => true,
-            InboxItem::Answer(call, _) => *call == id,
+            InboxItem::Answer(call, seq, _) => *call == id && *seq == asking,
             _ => false,
         };
         let actions = match run.inbox.wait(pick, until) {
             Some(InboxItem::Stop) => return Ok(None),
-            Some(InboxItem::Answer(_, answer)) => {
+            Some(InboxItem::Answer(_, _, answer)) => {
                 // The time first: an answer taken after the deadline is too
                 // late, and the ask expires instead (V2).
                 let mut out = run.on(TurnInput::Tick { now_ms: now_ms() })?;
@@ -1320,6 +1353,7 @@ impl AgentLoop {
                 // Of a reply that broke off.
                 let took = || {
                     Some(Tokens {
+                        complete: false,
                         input: about(sent),
                         output: about(came.get()),
                         reasoning: 0,
@@ -1357,6 +1391,7 @@ impl AgentLoop {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(e)) => {
                         if e.starts_with(CUT) {
+                            lock(&self.heard).unmetered_cut = true;
                             *lock(&self.unanswered) = None;
                         }
                         if let Some(status) = broke_off(&e) {
@@ -1578,7 +1613,10 @@ impl Asker {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
                 match e.starts_with(CUT) {
-                    true => cut(),
+                    true => {
+                        lock(&self.heard).unmetered_cut = true;
+                        cut();
+                    }
                     false => failed(broke_off(&e).unwrap_or(status)),
                 }
                 return Ok(Err(e));
@@ -1692,6 +1730,7 @@ fn response(
         model: model.into(),
         response,
         tokens: Tokens {
+            complete: reply.usage_complete,
             input: reply.input_tokens.into(),
             output: reply.output_tokens.into(),
             reasoning: reply.reasoning_tokens.into(),

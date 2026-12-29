@@ -218,6 +218,7 @@ pub(crate) fn ended(
     reason: EndReason,
 ) -> Result<AgentEnded, Error> {
     let mut tokens = Tokens {
+        complete: true,
         input: 0,
         output: 0,
         reasoning: 0,
@@ -225,6 +226,7 @@ pub(crate) fn ended(
     let mut model_calls = 0;
     each(log, &id, |e| {
         if let Some(t) = e.body.tokens() {
+            tokens.complete &= t.complete;
             tokens.input += t.input;
             tokens.output += t.output;
             tokens.reasoning += t.reasoning;

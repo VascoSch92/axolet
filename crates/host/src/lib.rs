@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bindings::legacy_model_adapter::LegacyModelAdapterPre;
 use bindings::messages::{Messages as MessagesWorld, MessagesPre};
 use bindings::model_adapter::{ModelAdapter as AdapterWorld, ModelAdapterPre};
 use bindings::policy::{Policy as PolicyWorld, PolicyPre};
@@ -430,7 +431,12 @@ impl Host {
             &[WIRE_TYPES],
             &["encode", "decode", "piece"],
             |l| AdapterWorld::add_to_linker::<_, HasSelf<_>>(l, |c| c),
-            ModelAdapterPre::new,
+            |pre| match ModelAdapterPre::new(pre.clone()) {
+                Ok(adapter) => Ok(Adapter::Current(adapter)),
+                Err(error) => LegacyModelAdapterPre::new(pre)
+                    .map(Adapter::Legacy)
+                    .map_err(|_| error),
+            },
         )
     }
 
@@ -858,15 +864,23 @@ impl Tool {
 
 /// A model adapter: translates between the normalized request and one
 /// provider's HTTP format. It imports nothing.
-pub type ModelAdapter = Plugin<ModelAdapterPre<Ctx>>;
+pub type ModelAdapter = Plugin<Adapter>;
+
+#[derive(Clone)]
+pub enum Adapter {
+    Current(ModelAdapterPre<Ctx>),
+    Legacy(LegacyModelAdapterPre<Ctx>),
+}
 
 impl ModelAdapter {
     /// The HTTP request for `req`. `Ok(Err(..))` is an error the adapter
     /// returned; `Err` is a crash.
     pub fn encode(&self, req: &ModelRequest) -> Result<Result<HttpRequest, String>, Crash> {
-        self.shared.run(&self.limits, None, |store| {
-            self.pre.instantiate(&mut *store)?.call_encode(store, req)
-        })
+        self.shared
+            .run(&self.limits, None, |store| match &self.pre {
+                Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
+                Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
+            })
     }
 
     /// The model's answer in `resp`, such as a refusal of a 429, which the
@@ -874,7 +888,26 @@ impl ModelAdapter {
     /// is a crash.
     pub fn decode(&self, resp: &HttpResponse) -> Result<Result<ModelResponse, String>, Crash> {
         self.shared.run(&self.limits, None, |store| {
-            self.pre.instantiate(&mut *store)?.call_decode(store, resp)
+            match &self.pre {
+                Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_decode(store, resp),
+                Adapter::Legacy(pre) => {
+                    let result = pre.instantiate(&mut *store)?.call_decode(store, resp)?;
+                    Ok(result.map(|old| ModelResponse {
+                        content: old.content,
+                        tool_calls: old.tool_calls,
+                        input_tokens: old.input_tokens,
+                        output_tokens: old.output_tokens,
+                        // Old adapters substituted zero for omissions and
+                        // saturated oversized counts at the other extreme.
+                        usage_complete: [old.input_tokens, old.output_tokens]
+                            .into_iter()
+                            .all(|n| (1..u32::MAX).contains(&n)),
+                        reasoning_tokens: old.reasoning_tokens,
+                        reasoning: old.reasoning,
+                        echo: old.echo,
+                    }))
+                }
+            }
         })
     }
 
@@ -882,8 +915,10 @@ impl ModelAdapter {
     /// reply that comes as an event stream. `Ok(Err(..))` is an error the
     /// adapter returned; `Err` is a crash.
     pub fn piece(&self, events: &[String]) -> Result<Result<ModelPiece, String>, Crash> {
-        self.shared.run(&self.limits, None, |store| {
-            self.pre.instantiate(&mut *store)?.call_piece(store, events)
-        })
+        self.shared
+            .run(&self.limits, None, |store| match &self.pre {
+                Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
+                Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
+            })
     }
 }

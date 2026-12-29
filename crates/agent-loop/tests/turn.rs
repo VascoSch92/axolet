@@ -32,6 +32,7 @@ use types::{
     ConversationState, Decision, Digest, EndReason, Event, Seq, Timestamp, Vote,
 };
 
+mod answers;
 mod held;
 
 use held::Held;
@@ -509,14 +510,16 @@ fn every_effect_follows_its_granted_event_and_every_call_ends_once() {
     inbox.send(InboxItem::Message(
         "Write a.txt, then show me the log.".into(),
     ));
-    // Every read, write and command asks; these answers wait for their call.
-    for call in ["1.1.1", "1.1.2", "1.1.3"] {
-        inbox.send(InboxItem::Answer(id(call), UserAnswer::Allow));
-    }
+    let replies = answers::respond(
+        &d.root,
+        &inbox,
+        ["1.1.1", "1.1.2", "1.1.3"].map(|call| (id(call), UserAnswer::Allow)),
+    );
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
     );
+    replies.join().unwrap();
     let bodies = server.bodies.join().unwrap();
     assert_eq!(fs::read_to_string(&a).unwrap(), "hello from the model");
     assert!(inbox.pending().is_empty());
@@ -604,16 +607,16 @@ fn a_model_reads_a_50_kb_file_in_parts_and_changes_one_line() {
     let (mut agent, store, blobs) = agent(&d.root, server.port, Setup::default());
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Change line 500 of big.txt.".into()));
-    for step in 1..=5 {
-        inbox.send(InboxItem::Answer(
-            id(&format!("1.{step}.1")),
-            UserAnswer::Allow,
-        ));
-    }
+    let replies = answers::respond(
+        &d.root,
+        &inbox,
+        (1..=5).map(|step| (id(&format!("1.{step}.1")), UserAnswer::Allow)),
+    );
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
     );
+    replies.join().unwrap();
     assert_eq!(server.bodies.join().unwrap().len(), 6);
 
     let log = events(&*store);
@@ -681,8 +684,9 @@ fn crash_in_the_second_model_call(d: &Dirs) -> PathBuf {
     let (mut first, _, _) = agent(&d.root, server.port, Setup::default());
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Write a.txt.".into()));
-    inbox.send(InboxItem::Answer(id("1.1.1"), UserAnswer::Allow));
+    let replies = answers::respond(&d.root, &inbox, [(id("1.1.1"), UserAnswer::Allow)]);
     first.turn(&conv(), &inbox).unwrap();
+    replies.join().unwrap();
     server.bodies.join().unwrap();
 
     let at_crash = events(&JsonlStore::new(&crashed));
@@ -843,7 +847,7 @@ fn a_denied_call_never_runs() {
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Write c.txt.".into()));
     // An answer can't help a call that never asks.
-    inbox.send(InboxItem::Answer(id("1.1.1"), UserAnswer::Allow));
+    inbox.send(InboxItem::Answer(id("1.1.1"), 1, UserAnswer::Allow));
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
@@ -1023,11 +1027,12 @@ fn a_call_you_deny_never_runs() {
     let (mut agent, store, _) = agent(&d.root, server.port, Setup::default());
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Write e.txt.".into()));
-    inbox.send(InboxItem::Answer(id("1.1.1"), UserAnswer::Deny));
+    let replies = answers::respond(&d.root, &inbox, [(id("1.1.1"), UserAnswer::Deny)]);
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
     );
+    replies.join().unwrap();
     server.bodies.join().unwrap();
     assert!(!path.exists());
     let log = events(&*store);
@@ -1048,16 +1053,19 @@ fn an_edited_call_runs_with_your_args_and_their_claims() {
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Write f.txt.".into()));
     let args = json!({"op": "write_file", "path": edited.to_str().unwrap(), "content": "yours"});
-    inbox.send(InboxItem::Answer(
-        id("1.1.1"),
-        UserAnswer::Edit(args.to_string()),
-    ));
-    // The edit is decided again, and asks again.
-    inbox.send(InboxItem::Answer(id("1.1.1"), UserAnswer::Allow));
+    let replies = answers::respond(
+        &d.root,
+        &inbox,
+        [
+            (id("1.1.1"), UserAnswer::Edit(args.to_string())),
+            (id("1.1.1"), UserAnswer::Allow),
+        ],
+    );
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
     );
+    replies.join().unwrap();
     server.bodies.join().unwrap();
     assert!(!asked.exists());
     assert_eq!(fs::read_to_string(&edited).unwrap(), "yours");
@@ -1088,14 +1096,16 @@ fn an_edit_of_the_model_call_is_a_deny() {
     let (mut agent, store, _) = agent(&d.root, server.port, setup);
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Anything.".into()));
-    inbox.send(InboxItem::Answer(
-        id("1.1.model"),
-        UserAnswer::Edit("{}".into()),
-    ));
+    let replies = answers::respond(
+        &d.root,
+        &inbox,
+        [(id("1.1.model"), UserAnswer::Edit("{}".into()))],
+    );
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Failed)
     );
+    replies.join().unwrap();
     assert!(server.bodies.join().unwrap().is_empty());
     let log = events(&*store);
     assert_eq!(
@@ -1121,11 +1131,12 @@ fn a_command_runs_once() {
     let (mut agent, _, _) = agent(&d.root, server.port, Setup::default());
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Append x.".into()));
-    inbox.send(InboxItem::Answer(id("1.1.1"), UserAnswer::Allow));
+    let replies = answers::respond(&d.root, &inbox, [(id("1.1.1"), UserAnswer::Allow)]);
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
     );
+    replies.join().unwrap();
     server.bodies.join().unwrap();
     assert_eq!(fs::read_to_string(&n).unwrap(), "x\n");
 }
@@ -1250,11 +1261,7 @@ fn an_answer_sent_while_the_ask_waits_is_taken() {
     let (mut agent, store, _) = agent(&d.root, server.port, Setup::default());
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Write h.txt.".into()));
-    let sender = send_when_asked(
-        &d.root,
-        &inbox,
-        InboxItem::Answer(id("1.1.1"), UserAnswer::Allow),
-    );
+    let sender = answers::respond(&d.root, &inbox, [(id("1.1.1"), UserAnswer::Allow)]);
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
@@ -1332,7 +1339,7 @@ fn a_stop_kills_a_running_command() {
     let (mut agent, store, _) = agent(&d.root, server.port, Setup::default());
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Sleep.".into()));
-    inbox.send(InboxItem::Answer(id("1.1.1"), UserAnswer::Allow));
+    let replies = answers::respond(&d.root, &inbox, [(id("1.1.1"), UserAnswer::Allow)]);
     let sender = send_when(&d.root, &inbox, InboxItem::Stop, |e| {
         is_state(e, &id("1.1.1"), CallState::Enforcing)
     });
@@ -1341,6 +1348,7 @@ fn a_stop_kills_a_running_command() {
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::StoppedByYou)
     );
+    replies.join().unwrap();
     // Long before the command ends, or the gateway's timeout.
     assert!(
         start.elapsed() < Duration::from_secs(10),
@@ -1837,10 +1845,10 @@ fn a_reply_that_broke_off_is_asked_for_again_and_nothing_of_it_runs() {
         let took: Vec<_> = log
             .iter()
             .filter(|e| matches!(e.body, Body::ModelRetry(_)))
-            .map(|e| e.body.tokens().map(|t| (t.input, t.output)))
+            .map(|e| e.body.tokens().map(|t| (t.input, t.output, t.complete)))
             .collect();
         let sent = bodies[0].len().div_ceil(4) as u64;
-        assert_eq!(took, [Some((sent, u64::div_ceil(came, 4))); 2]);
+        assert_eq!(took, [Some((sent, u64::div_ceil(came, 4), false)); 2]);
         verifies(&store);
     }
 }
@@ -1889,6 +1897,7 @@ fn a_reply_that_came_whole_or_has_an_error_that_stays_is_not_asked_for_again() {
         assert_eq!(end, Some(EndReason::Failed), "{reply:?}");
         server.bodies.join().unwrap();
         assert_eq!(retries(&events(&*store)), [], "{reply:?}");
+        assert_eq!(agent.unmetered_cut(), adapter == "model-responses");
     }
 }
 
@@ -2332,8 +2341,9 @@ fn fetch_turn(
     let (mut agent, store, _) = agent(&d.root, server.port, setup);
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Look it up, secretly.".into()));
-    inbox.send(InboxItem::Answer(id("1.1.1"), UserAnswer::Allow));
+    let replies = answers::respond(&d.root, &inbox, [(id("1.1.1"), UserAnswer::Allow)]);
     let end = agent.turn(&conv(), &inbox).unwrap().unwrap();
+    replies.join().unwrap();
     page.join().unwrap();
     (end, events(&*store), server.bodies.join().unwrap())
 }
@@ -2531,6 +2541,32 @@ fn a_sub_agent_reads_the_workspace_and_only_its_answer_reaches_the_agent() {
     let started = position(&log, |e| e.kind() == "agent.started");
     assert!(started < position(&log, |e| e.kind() == "agent.ended"));
     final_states(&log);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_sub_agent_propagates_partial_usage() {
+    let d = dirs();
+    let file = d.work.join("a.txt");
+    fs::write(&file, "42").unwrap();
+    let (end, log, _) = agent_turn(
+        &d,
+        Setup {
+            tools: vec!["tool-fs", "tool-agent"],
+            ..Setup::default()
+        },
+        vec![
+            reply("", &[("agent", json!({"task":"Which number?"}))]),
+            reply("", &[("fs", json!({"op":"read_file", "path":file}))]),
+            json!({"choices":[{"message":{"content":"42"}}]}).to_string(),
+            reply("done", &[]),
+        ],
+    );
+    assert_eq!(end, EndReason::Completed);
+    let ended = agent_ended(&log);
+    assert_eq!(ended.model_calls, 2);
+    assert_eq!(ended.tokens.input + ended.tokens.output, 15);
+    assert!(!ended.tokens.complete);
 }
 
 #[test]
@@ -2743,6 +2779,7 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
         page.join().unwrap();
         server.bodies.join().unwrap();
         assert!(agent.unanswered().is_none());
+        assert!(agent.unmetered_cut());
         assert_eq!(agent.cut(), cut, "{tokens}");
     }
 }

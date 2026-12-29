@@ -30,6 +30,7 @@ fn a_model_response_without_reasoning_still_reads() {
         model: "m".into(),
         response: blob('d', 1),
         tokens: Tokens {
+            complete: false,
             input: 1,
             output: 2,
             reasoning: 0,
@@ -123,6 +124,7 @@ fn examples() -> Vec<Event> {
                 model: "claude-opus".into(),
                 response: blob('d', 5120),
                 tokens: Tokens {
+                    complete: true,
                     input: 3812,
                     output: 402,
                     reasoning: 96,
@@ -366,7 +368,7 @@ fn examples() -> Vec<Event> {
                     outage: false,
                     passed: Some(true),
                     tokens: 900,
-                    uncounted: true,
+                    uncounted: Some(true),
                     wall_ms: 12_000,
                 }),
             )
@@ -389,6 +391,7 @@ fn examples() -> Vec<Event> {
                 reason: EndReason::Completed,
                 model_calls: 7,
                 tokens: Tokens {
+                    complete: true,
                     input: 40_000,
                     output: 900,
                     reasoning: 300,
@@ -411,6 +414,7 @@ fn examples() -> Vec<Event> {
                 model: "claude-opus".into(),
                 response: blob('d', 310),
                 tokens: Tokens {
+                    complete: true,
                     input: 25_000,
                     output: 120,
                     reasoning: 0,
