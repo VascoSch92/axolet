@@ -2,6 +2,8 @@
 //! it can be drawn again: at any width, and with folds in it, each a line
 //! that opens on the rows under it.
 
+use std::collections::BTreeSet;
+
 use crate::draw::{self, Colors, Style};
 
 /// What was printed above the box, a piece each.
@@ -27,15 +29,17 @@ pub enum Logged {
     Fold(usize),
 }
 
-/// A line that opens on rows of two columns: a name and what it means.
+/// A line that opens on rows of two columns: a name and what it means. A
+/// row with a name starts an item, which opens on what it means and on the
+/// rows with no name after it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fold {
     pub head: String,
     pub rows: Vec<(String, String)>,
 }
 
-/// How far in the rows of an open fold start.
-const INDENT: usize = 4;
+/// How far in the rows of an open fold start, after the mark of an item.
+const INDENT: usize = 5;
 
 /// The log, the folds it has lines for, and which of them are open.
 pub(crate) struct Transcript {
@@ -44,6 +48,8 @@ pub(crate) struct Transcript {
     line: usize,
     folds: Vec<Fold>,
     open: Vec<bool>,
+    /// The open items, each by its fold and its place in it.
+    items: BTreeSet<(usize, usize)>,
     pub colors: Colors,
     /// The first place in the log that changed since it was last laid
     /// out, or a fold's line there.
@@ -60,11 +66,12 @@ pub(crate) struct Layout {
 }
 
 /// A row of the conversation: the fold it is of if any, whether it is the
-/// fold's line, and its cells.
+/// fold's line, the item whose line it is if any, and its cells.
 #[derive(PartialEq)]
 pub(crate) struct Row {
     pub fold: Option<usize>,
     pub head: bool,
+    pub item: Option<usize>,
     pub cells: draw::Row,
 }
 
@@ -75,6 +82,7 @@ impl Transcript {
             line: 0,
             folds: Vec::new(),
             open: Vec::new(),
+            items: BTreeSet::new(),
             colors: Colors::None,
             stale: 0,
         }
@@ -164,10 +172,32 @@ impl Transcript {
         self.open.get(k).copied().unwrap_or(false)
     }
 
-    /// Opens fold `k`, or closes it.
+    /// Opens fold `k`, its items closed, or closes it.
     pub fn toggle(&mut self, k: usize) {
         if let Some(o) = self.open.get_mut(k) {
             *o = !*o;
+            self.items.retain(|(fold, _)| *fold != k);
+            self.fold_changed(k);
+        }
+    }
+
+    /// Opens item `i` of fold `k`, or closes it.
+    pub fn toggle_item(&mut self, k: usize, i: usize) {
+        if !self.items.remove(&(k, i)) {
+            self.items.insert((k, i));
+        }
+        self.fold_changed(k);
+    }
+
+    /// Opens fold `k`, then all its items, then closes it.
+    pub fn open_more(&mut self, k: usize) {
+        let rows = self.folds.get(k).map_or(&[][..], |f| &f.rows);
+        let items = rows.iter().filter(|(name, _)| !name.is_empty()).count();
+        let mut all = (0..items).map(|i| (k, i));
+        if !self.is_open(k) || all.clone().all(|i| self.items.contains(&i)) {
+            self.toggle(k);
+        } else {
+            self.items.extend(&mut all);
             self.fold_changed(k);
         }
     }
@@ -235,6 +265,7 @@ impl Transcript {
             rows.into_iter().map(|cells| Row {
                 fold: None,
                 head: false,
+                item: None,
                 cells,
             })
         };
@@ -290,14 +321,16 @@ impl Transcript {
         rows + pairs.take_while(|(old, new)| old == new).count()
     }
 
-    /// The rows of fold `k`: its line, and if it is open, its rows.
+    /// The rows of fold `k`: its line, and if it is open, those of its
+    /// items, only the name of one that is closed.
     fn fold_rows(&self, k: usize, width: usize, out: &mut Vec<Row>) {
         let Some(fold) = self.folds.get(k) else {
             return;
         };
-        let row = |head: bool, spans: Vec<(Style, String)>| Row {
+        let row = |head: bool, item: Option<usize>, spans: Vec<(Style, String)>| Row {
             fold: Some(k),
             head,
+            item,
             cells: spans
                 .into_iter()
                 .filter(|(_, t)| !t.is_empty())
@@ -309,6 +342,7 @@ impl Transcript {
         let head = one_row(&fold.head, width.saturating_sub(3));
         out.push(row(
             true,
+            None,
             vec![(Style::Dim, mark.to_string()), (Style::Dim, head)],
         ));
         if !open {
@@ -318,22 +352,37 @@ impl Transcript {
         let names = fold.rows.iter().map(|(name, _)| wide(name)).max();
         let names = names.unwrap_or(0).min(width / 3);
         let room = width.saturating_sub(INDENT + names + 2).max(10);
+        let mut items = 0..;
+        let mut open = true;
         for (name, what) in &fold.rows {
+            let item = if name.is_empty() { None } else { items.next() };
+            if let Some(i) = item {
+                open = self.items.contains(&(k, i));
+                if !open {
+                    let name = one_row(name, names);
+                    let spans = vec![(Style::Dim, "   ▸ ".into()), (Style::Code, name)];
+                    out.push(row(false, item, spans));
+                }
+            }
+            if !open {
+                continue;
+            }
             if name.is_empty() && what.is_empty() {
-                out.push(row(false, Vec::new()));
+                out.push(row(false, None, Vec::new()));
                 continue;
             }
             for (n, text) in wrapped(what, room).into_iter().enumerate() {
-                let name = if n == 0 {
-                    one_row(name, names)
-                } else {
-                    String::new()
+                let item = item.filter(|_| n == 0);
+                let (mark, name) = match item {
+                    Some(_) => ("   ▾ ".into(), one_row(name, names)),
+                    None => (" ".repeat(INDENT), String::new()),
                 };
                 let pad = names.saturating_sub(wide(&name)) + 2;
                 out.push(row(
                     false,
+                    item,
                     vec![
-                        (Style::Plain, " ".repeat(INDENT)),
+                        (Style::Dim, mark),
                         (Style::Code, name),
                         (Style::Plain, " ".repeat(pad)),
                         (Style::Plain, text),
@@ -569,9 +618,10 @@ mod tests {
         let texts = t.texts(30);
         assert_eq!(
             texts[6..9],
-            [" ▾ 1 tool call · fs read a.txt", "    fs read  a.txt", ""]
+            [" ▾ 1 tool call · fs read a.txt", "   ▸ fs read", ""]
         );
         let rows = t.rows(30);
+        assert_eq!((rows[6].item, rows[7].item), (None, Some(0)));
         assert!(rows[6].head && rows[6].fold == Some(0));
         assert!(!rows[7].head && rows[7].fold == Some(0));
         assert!(rows[8].fold.is_none());
@@ -640,15 +690,17 @@ mod tests {
                 .join("\n")
         };
         let closed = at(&t);
-        t.toggle(0);
+        t.open_more(0);
+        let names = at(&t);
+        t.open_more(0);
         let open = at(&t);
         insta::assert_snapshot!(format!(
-            "folds closed:\n\n{closed}\n\nfolds open:\n\n{open}"
+            "folds closed:\n\n{closed}\n\nfolds open:\n\n{names}\n\nitems open:\n\n{open}"
         ));
     }
 
     #[test]
-    fn an_open_fold_shows_its_rows_lined_up_and_wrapped() {
+    fn an_open_fold_shows_names_that_open_on_rows_lined_up_and_wrapped() {
         let mut t = Transcript::new();
         t.fold_line(0);
         t.set_fold(
@@ -664,21 +716,31 @@ mod tests {
                 ],
             ),
         );
+        let head = " ▾ 2 tool calls · fs read a.txt, shell…";
         t.toggle(0);
+        let names = [head, "   ▸ fs read", "   ▸ shell"];
+        assert_eq!(t.texts(40), names);
+        t.toggle_item(0, 1);
         let texts = t.texts(40);
-        assert_eq!(
-            texts,
-            [
-                " ▾ 2 tool calls · fs read a.txt, shell…",
-                "    fs read  a.txt",
-                "             done",
-                "",
-                "    shell    ls and then a long tail of",
-                "             words that wraps",
-                "             done · exit code 0",
-            ]
-        );
+        let shell = [
+            "   ▾ shell    ls and then a long tail of",
+            "              words that wraps",
+            "              done · exit code 0",
+        ];
+        assert_eq!(texts, [&names[..2], &shell].concat());
         assert!(texts.iter().all(|r| r.chars().count() <= 40), "{texts:?}");
+        // Only the row with the name is the item's line.
+        let items: Vec<_> = t.rows(40).iter().map(|r| r.item).collect();
+        assert_eq!(items, [None, Some(0), Some(1), None, None]);
+        // The rest opens too, an empty line after each but the last; then
+        // it closes, and opens on names again.
+        t.open_more(0);
+        let read = ["   ▾ fs read  a.txt", "              done", ""];
+        assert_eq!(t.texts(40), [&[head], &read[..], &shell].concat());
+        t.open_more(0);
+        assert_eq!(t.texts(40).len(), 1);
+        t.open_more(0);
+        assert_eq!(t.texts(40), names);
     }
 
     #[test]
@@ -689,10 +751,11 @@ mod tests {
         t.fold_line(0);
         t.set_fold(0, fold("\x1b]0;x\x07 head", &[("shell", "\u{202e}txt")]));
         t.toggle(0);
+        t.toggle_item(0, 0);
         let texts = t.texts(40);
         assert_eq!(texts[0], r" \x1b[2J hi");
         assert_eq!(texts[1], r" ▾ \x1b]0;x\x07 head");
-        assert_eq!(texts[2], r"    shell  \u{202e}txt");
+        assert_eq!(texts[2], r"   ▾ shell  \u{202e}txt");
         // No room at all does not panic.
         for w in [0, 1, 3, 10] {
             t.rows(w);
@@ -744,7 +807,11 @@ mod tests {
                 }
                 8 if folds > 0 => {
                     let k = next(folds as u64) as usize;
-                    t.toggle(k);
+                    match next(3) {
+                        0 => t.toggle(k),
+                        1 => t.toggle_item(k, next(4) as usize),
+                        _ => t.open_more(k),
+                    }
                     if next(2) == 0 {
                         t.set_fold(
                             k,
@@ -807,7 +874,8 @@ mod tests {
         // More of the last line: only its rows.
         t.text(Style::Plain, " three");
         assert_eq!(t.lay_out(&mut layout, 20), 1);
-        // An open fold opens on something else: its line is what it was.
+        // An open item opens on something else: its fold's line is what it
+        // was.
         t.end(Logged::End);
         t.fold_line(0);
         let fold = |what: &str| Fold {
@@ -815,7 +883,8 @@ mod tests {
             rows: vec![("shell".into(), what.into())],
         };
         t.set_fold(0, fold("one"));
-        t.toggle(0);
+        t.open_more(0);
+        t.open_more(0);
         assert_eq!(t.lay_out(&mut layout, 20), 2);
         t.set_fold(0, fold("two"));
         assert_eq!(t.lay_out(&mut layout, 20), 3);

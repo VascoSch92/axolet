@@ -160,6 +160,7 @@ mod tests {
         t.set_fold(0, Fold { head, rows });
         t.end(Logged::End);
         t.toggle(0);
+        t.toggle_item(0, 0);
         let rows = t.rows(30);
         let texts: Vec<String> = rows.iter().map(|r| plain(&r.cells)).collect();
         assert_eq!(
@@ -168,8 +169,8 @@ mod tests {
                 "   - alpha beta gamma delta",
                 "   epsilon",
                 " ▾ 1 tool call",
-                "    read  src/main.rs lines 1",
-                "          to 40",
+                "   ▾ read  src/main.rs lines 1",
+                "           to 40",
             ]
         );
         let s = |from, to| Selection {
@@ -179,7 +180,7 @@ mod tests {
         };
         let cells = || rows.iter().map(|r| &r.cells);
         // Part of a call's value, and a wrapped line without the margin.
-        assert_eq!(s((3, 14), (3, 17)).text(cells()), "main");
+        assert_eq!(s((3, 15), (3, 18)).text(cells()), "main");
         assert_eq!(
             s((0, 0), (1, 40)).text(cells()),
             "  - alpha beta gamma delta\n  epsilon"

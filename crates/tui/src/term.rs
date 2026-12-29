@@ -644,7 +644,7 @@ impl Tui {
 
     /// A drag selects what it goes over, and its text is put on the
     /// clipboard when the button goes up. A click opens or closes the fold
-    /// whose line it is on, which stays where it is on the screen. The
+    /// or the item whose line it is on, which stays where it is on the screen. The
     /// wheel scrolls.
     fn mouse(&mut self, m: Mouse) {
         let (top, shown) = self.shown;
@@ -681,28 +681,27 @@ impl Tui {
         }
     }
 
-    /// A click on row `at` of the conversation: on a fold's line, it opens
-    /// or closes it.
+    /// A click on row `at` of the conversation: on the line of a fold or of
+    /// an item, it opens or closes it.
     fn click(&mut self, at: usize) {
-        let Some(k) = self
-            .layout
-            .rows
-            .get(at)
-            .filter(|r| r.head)
-            .and_then(|r| r.fold)
-        else {
+        let Some(row) = self.layout.rows.get(at) else {
             return;
         };
-        conversation().toggle(k);
+        match (row.fold, row.item) {
+            (Some(k), Some(i)) => conversation().toggle_item(k, i),
+            (Some(k), None) if row.head => conversation().toggle(k),
+            _ => return,
+        }
         self.top = Some(self.shown.0);
     }
 
-    /// Ctrl-O: opens the last fold, or closes it, and shows its line.
+    /// Ctrl-O: opens the last fold, then its items, then closes it, and
+    /// shows its line.
     fn open_last(&mut self) {
         let Some(k) = conversation().last_fold() else {
             return;
         };
-        conversation().toggle(k);
+        conversation().open_more(k);
         self.lay_out();
         // Its line at the top, or the end if that is all there is below.
         self.top = self
