@@ -769,7 +769,7 @@ fn a_search_ends_when_its_call_stops() {
 }
 
 /// A grant that stays live and does `act` at one of its checks: something
-/// that happens to the files while a search runs.
+/// that happens to the files during an effect.
 struct Meanwhile<F> {
     at: usize,
     made: AtomicUsize,
@@ -1087,6 +1087,8 @@ fn a_path_that_is_not_canonical_is_refused() {
             outside.file_name().unwrap().to_str().unwrap()
         ),
         format!("{}/./a", s(&dir)),
+        format!("{}/new/", s(&dir)),
+        format!("{}/new/.", s(&dir)),
         "a".to_string(),
     ] {
         assert!(
@@ -1205,6 +1207,227 @@ fn a_fresh_run_touches_its_workspace_and_its_hosts_and_gets_no_secret() {
     let refused = gw.exec(&turn, &g, &secret);
     assert!(matches!(refused, Err(GatewayError::SandboxRefused(_))));
     assert!(gw.exec(&turn, &g, &sh(&work, "true", &[])).is_ok());
+}
+
+/// As a home directory that others may pass through but not list.
+#[test]
+fn a_directory_above_the_file_needs_only_search_permission() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &Path, m| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+    let (_d, root) = dir();
+    let home = root.join("home");
+    let work = home.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let note = work.join("note");
+    fs::write(&note, b"needle").unwrap();
+    let gw = gateway();
+    let (turn, g) = grant(claims(&[&dir_key(&work)], &[&file(&note)]));
+    mode(&home, 0o111);
+    let read = gw.read_file(&turn, &g, s(&note));
+    let wrote = read
+        .clone()
+        .and_then(|(_, v)| gw.write_file(&turn, &g, s(&note), b"needles", Some(v)));
+    let listed = gw.list_dir(&turn, &g, s(&work), 9);
+    let found = gw.search_text(&turn, &g, s(&work), "needle", 9);
+    mode(&home, 0o755);
+    assert_eq!(read.unwrap().0, b"needle");
+    wrote.unwrap();
+    assert_eq!(listed.unwrap().entries.len(), 1);
+    assert_eq!(found.unwrap().matches.len(), 1);
+}
+
+#[test]
+fn a_changed_parent_or_leaf_stops_file_effects() {
+    use std::os::unix::fs::symlink;
+
+    // At the second liveness check the gateway already holds the parent
+    // and any old file. Change one name before the effect is committed.
+    for parent in [false, true] {
+        for effect in ["read", "replace", "create"] {
+            let (_d, root) = dir();
+            let (_o, outside) = dir();
+            let work = root.join("work");
+            let moved = root.join("moved");
+            fs::create_dir(&work).unwrap();
+            let note = work.join("note");
+            let other = outside.join("note");
+            fs::write(&other, b"private").unwrap();
+            let gw = gateway().with_bounds(s(&work), &[]);
+            let (turn, g) = grant(claims(&[], &[&file(&note)]));
+            let version = (effect != "create").then(|| {
+                fs::write(&note, b"old").unwrap();
+                gw.read_file(&turn, &g, s(&note)).unwrap().1
+            });
+            let live = Meanwhile {
+                at: 2,
+                made: AtomicUsize::new(0),
+                act: || {
+                    if parent {
+                        fs::rename(&work, &moved).unwrap();
+                        symlink(&outside, &work).unwrap();
+                    } else {
+                        if version.is_some() {
+                            fs::rename(&note, &moved).unwrap();
+                        }
+                        symlink(&other, &note).unwrap();
+                    }
+                },
+            };
+            if effect == "read" {
+                assert!(not_granted(gw.read_file(&live, &g, s(&note))));
+            } else {
+                assert!(not_granted(gw.write_file(
+                    &live,
+                    &g,
+                    s(&note),
+                    b"new",
+                    version
+                )));
+            }
+            assert!(live.made.load(Ordering::SeqCst) >= 2);
+            assert_eq!(fs::read(&other).unwrap(), b"private");
+            let original = if parent {
+                moved.join("note")
+            } else {
+                moved.clone()
+            };
+            if version.is_some() {
+                assert_eq!(fs::read(&original).unwrap(), b"old");
+            } else {
+                assert!(!original.exists());
+            }
+            let old_dir = if parent { &moved } else { &work };
+            assert!(
+                fs::read_dir(old_dir)
+                    .unwrap()
+                    .all(|e| e.unwrap().file_name() == "note")
+            );
+        }
+    }
+}
+
+/// The grant ends, or the file is edited in place, after the first check.
+#[test]
+fn a_write_is_not_installed_once_its_grant_ends_or_the_file_is_edited() {
+    struct Ends(AtomicUsize);
+    impl Live for Ends {
+        fn live(&self, _: &Grant) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst) == 0
+        }
+    }
+    let (_d, work) = dir();
+    let (note, new) = (work.join("note"), work.join("new"));
+    let gw = gateway();
+    let (turn, g) = grant(claims(&[], &[&file(&note), &file(&new)]));
+    fs::write(&note, b"old").unwrap();
+    let v = gw.read_file(&turn, &g, s(&note)).unwrap().1;
+    let ends = || Ends(AtomicUsize::new(0));
+    assert!(not_granted(gw.read_file(&ends(), &g, s(&note))));
+    assert!(not_granted(gw.write_file(
+        &ends(),
+        &g,
+        s(&note),
+        b"x",
+        Some(v)
+    )));
+    assert!(not_granted(gw.write_file(&ends(), &g, s(&new), b"x", None)));
+    assert_eq!(fs::read(&note).unwrap(), b"old");
+    let edited = Meanwhile {
+        at: 2,
+        made: AtomicUsize::new(0),
+        act: || {
+            thread::sleep(Duration::from_millis(20));
+            fs::write(&note, b"theirs").unwrap();
+        },
+    };
+    let result = gw.write_file(&edited, &g, s(&note), b"x", Some(v));
+    let latest = gw.read_file(&turn, &g, s(&note)).unwrap().1;
+    assert!(matches!(result, Err(GatewayError::StaleVersion(actual)) if actual == latest));
+    assert_eq!(fs::read(&note).unwrap(), b"theirs");
+    assert_eq!(fs::read_dir(&work).unwrap().count(), 1);
+}
+
+#[test]
+fn a_file_call_records_its_grant_and_its_actual_outcome() {
+    use types::{Body, CallState};
+    let (_d, work) = dir();
+    let (_l, root) = dir();
+    let store = JsonlStore::new(&root);
+    let gw = gateway().with_bounds(s(&work), &[]);
+    let note = work.join("note");
+    let other = work.join("other");
+    for case in ["stale", "outside", "valid"] {
+        fs::write(&note, b"old").unwrap();
+        let c = ConversationId(case.into());
+        let fence = store.acquire(&c).unwrap();
+        let mut append = |action: Action| {
+            let Action::Append { call, body } = action else {
+                unreachable!()
+            };
+            let draft = EventDraft {
+                ts: TS.parse().unwrap(),
+                call: Some(call),
+                cand: None,
+                by: By::Kernel,
+                body,
+            };
+            store.append(&c, draft, fence).unwrap().seq
+        };
+        let mut turn = Turn::new(c.clone(), 1, limits(), 0);
+        let proposal = Proposal {
+            call: CallId("1".into()),
+            tool: "write".into(),
+            args: no_args(),
+            claims: Some(claims(&[], &[&file(&note)])),
+        };
+        let g = run(&mut turn, proposal, &mut append);
+        let events = store.read(&c, 1, 20).unwrap();
+        assert!(
+            events.iter().any(
+                |e| matches!(&e.body, Body::CallDeclared(d) if d.claims.writes == [file(&note)])
+            )
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(&e.body, Body::CallState(s) if s.state == CallState::Granted))
+        );
+        let (_, v) = gw.read_file(&turn, &g, s(&note)).unwrap();
+        if case == "stale" {
+            fs::write(&note, b"edited").unwrap();
+        }
+        let path = if case == "outside" { &other } else { &note };
+        let result = gw.write_file(&turn, &g, s(path), b"new", Some(v));
+        match case {
+            "stale" => assert!(matches!(result, Err(GatewayError::StaleVersion(_)))),
+            "outside" => assert!(matches!(result, Err(GatewayError::NotGranted(_)))),
+            _ => assert!(result.is_ok()),
+        }
+        let outcome = result
+            .map(|_| ToolOutput {
+                output: no_args(),
+                retention: Retention::Pinned,
+            })
+            .map_err(|e| e.to_string());
+        for a in turn
+            .on(TurnInput::Finished(g.call().clone(), outcome))
+            .unwrap()
+        {
+            append(a);
+        }
+        let events = store.read(&c, 1, 20).unwrap();
+        let last = events.last().unwrap();
+        if case == "valid" {
+            assert!(matches!(&last.body, Body::CallResult(r) if r.state == CallState::Done));
+            assert_eq!(fs::read(&note).unwrap(), b"new");
+        } else {
+            assert!(matches!(&last.body, Body::CallState(s) if s.state == CallState::Failed));
+            let expected = if case == "stale" { "edited" } else { "old" };
+            assert_eq!(fs::read(&note).unwrap(), expected.as_bytes());
+        }
+        assert!(!other.exists());
+        store.release(&c, fence).unwrap();
+    }
 }
 
 #[test]
