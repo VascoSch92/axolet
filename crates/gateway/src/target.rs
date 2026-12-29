@@ -4,7 +4,7 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
@@ -181,6 +181,13 @@ impl<'a> Target<'a> {
             if (before.ctime(), before.ctime_nsec(), before.len())
                 != (after.ctime(), after.ctime_nsec(), after.len())
             {
+                // The checked inode is still named here. Report a concurrent
+                // edit using that handle, without reopening the path.
+                (&file).rewind().map_err(failed)?;
+                let latest = version(&self.contents(&file)?);
+                if latest != current {
+                    return Err(GatewayError::StaleVersion(latest));
+                }
                 return Err(changed());
             }
             Ok(())
@@ -298,6 +305,38 @@ mod tests {
         assert!(matches!(result, Err(GatewayError::NotGranted(_))));
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_fifo_swapped_in_before_open_is_refused_without_waiting_for_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().canonicalize().unwrap();
+        let path = dir.join("note");
+        fs::write(&path, b"old").unwrap();
+        let target = Target::new(&path, false).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        // Bound the wait even if a regression removes O_NONBLOCK.
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let _ = tx.send(target.open());
+            });
+            let result = rx.recv_timeout(std::time::Duration::from_secs(5));
+            if result.is_err() {
+                // Release a blocked reader, if any, before joining the thread.
+                let _writer = fs::OpenOptions::new().read(true).write(true).open(&path);
+                panic!("opening a substituted FIFO did not return promptly");
+            }
+            assert!(matches!(result.unwrap(), Err(GatewayError::NotGranted(_))));
+        });
     }
 
     #[test]

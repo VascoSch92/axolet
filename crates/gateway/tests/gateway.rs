@@ -1301,7 +1301,9 @@ fn a_write_is_not_installed_once_its_grant_ends_or_the_file_is_edited() {
             fs::write(&note, b"theirs").unwrap();
         },
     };
-    assert!(gw.write_file(&edited, &g, s(&note), b"x", Some(v)).is_err());
+    let result = gw.write_file(&edited, &g, s(&note), b"x", Some(v));
+    let latest = gw.read_file(&turn, &g, s(&note)).unwrap().1;
+    assert!(matches!(result, Err(GatewayError::StaleVersion(actual)) if actual == latest));
     assert_eq!(fs::read(&note).unwrap(), b"theirs");
     assert_eq!(fs::read_dir(&work).unwrap().count(), 1);
 }
