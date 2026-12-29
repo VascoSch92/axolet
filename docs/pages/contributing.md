@@ -45,7 +45,12 @@ cargo test -p axolet --test path -- --ignored
 
 On Linux or macOS, you can give an `AgentLoop` a
 `Gateway::for_file_tools(&workspace, secrets)`. Pass an existing canonical
-directory below the filesystem root. This is a Rust API for a host that
+directory below the filesystem root. Use that same directory as the
+conversation workspace. Treat the contents as untrusted even after
+a granted write. Running Git or a build there later can activate changes
+to `.git/config` or a build script with the host's privileges.
+
+This is a Rust API for a host that
 constructs the loop. The CLI and `ConversationSpec::new` still use the
 [ordinary command backend](harness/permissions.md#what-is-not-protected).
 
