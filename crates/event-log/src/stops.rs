@@ -34,6 +34,10 @@ mod child {
 
     impl Child {
         pub(crate) fn stopped(test: &str, root: &Path, at: &str) -> Child {
+            Self::stopped_after(test, root, at, 0)
+        }
+
+        pub(crate) fn stopped_after(test: &str, root: &Path, at: &str, skip: usize) -> Child {
             let mut child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test, "--nocapture"])
                 .env("AXOLET_TEST_ROOT", root)
@@ -43,6 +47,10 @@ mod child {
                 .spawn()
                 .unwrap();
             let mut out = BufReader::new(child.stdout.take().unwrap()).lines();
+            for _ in 0..skip {
+                assert!(out.any(|line| line.unwrap().ends_with("stopped")));
+                child.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+            }
             assert!(out.any(|line| line.unwrap().ends_with("stopped")));
             // What it says later must not find a closed pipe.
             std::thread::spawn(move || out.for_each(drop));

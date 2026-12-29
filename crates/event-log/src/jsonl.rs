@@ -242,7 +242,10 @@ impl JsonlStore {
         // it without scanning the segment. If the last line can't be read, the
         // lines before it still can: scan.
         let last = match self.head(conversation) {
-            Err(Error::Corrupt(_)) => Seq::MAX,
+            Err(Error::Corrupt(_)) => lock(&self.appended)
+                .get(conversation)
+                .copied()
+                .unwrap_or(Seq::MAX),
             last => last?,
         };
         let left = last.saturating_add(1).saturating_sub(start);
@@ -330,6 +333,11 @@ impl JsonlStore {
     /// delete again.
     pub fn delete(&self, conversation: &ConversationId) -> Result<()> {
         let dir = self.conversation_dir(conversation)?;
+        // Keep every other log in place from the first scan until this
+        // one is gone. Otherwise two deletes can each see the other as
+        // the remaining owner of the same blob and both leave it behind.
+        let _deleting = Hold::deleting(&self.root)?;
+        stop("before the deletion lease");
         let lease = lease_there(&dir)?;
         // No lease finishes these once the log is gone.
         self.finish(conversation, redactions(&dir.join("log"))?)?;
@@ -558,6 +566,13 @@ impl JsonlStore {
         conversation: &ConversationId,
         ev: EventDraft,
     ) -> Result<Event> {
+        // With no head, readers can only recognize the first line as
+        // possibly in flight. Publish its durable boundary before writing
+        // a second line, even if the first attempt to do so failed.
+        if w.head_behind && w.last_seq == 1 {
+            write_head(&w.dir, w.last_seq, w.last_hash.as_ref(), false)?;
+            w.head_behind = false;
+        }
         let seq = w.last_seq + 1;
         let event = Event {
             v: ENVELOPE_VERSION,
@@ -581,8 +596,8 @@ impl JsonlStore {
         let written = w
             .segment
             .write_all(&line)
-            .and_then(|()| self.fail_point())
             .inspect(|()| stop("written"))
+            .and_then(|()| self.fail_point())
             .and_then(|()| w.segment.sync_data())
             .inspect(|()| stop("synced"));
         if let Err(e) = written {
@@ -633,20 +648,7 @@ impl LogStore for JsonlStore {
             sync_dir(above)?;
         }
 
-        let mut open = OpenOptions::new();
-        open.read(true).write(true);
-        let path = dir.join("lease");
-        let (lease, new) = match open.clone().create_new(true).open(&path) {
-            Ok(lease) => (lease, true),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (open.open(&path)?, false),
-            Err(e) => return Err(e.into()),
-        };
-        match lease.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(Error::Leased),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
-        }
-        let mut lease = Lease(lease);
+        let (mut lease, new) = lock_lease(&dir.join("lease"), true)?;
         let mut text = Vec::new();
         lease.0.read_to_end(&mut text)?;
         let last = str::from_utf8(&text)
@@ -723,23 +725,16 @@ impl LogStore for JsonlStore {
     /// no reader sees a line that a failed append takes back (O1). `read` and
     /// `read_raw` stop there too.
     ///
-    /// Without a head file that can be read, as after a power cut, it is the
-    /// last line. But a log of one line that never had one is of a writer that
-    /// is at its first event. A power cut can also bring back an older one:
-    /// then what came after it is not seen until the next lease.
+    /// Without a readable head, only trust the physical tail when we
+    /// can exclude a writer for the entire scan. A lost first head still
+    /// needs recovery before its single line can be published.
     fn head(&self, conversation: &ConversationId) -> Result<Seq> {
         let dir = self.conversation_dir(conversation)?;
         let named = match read_head(&dir) {
             Some(head) => head.seq,
             None => {
-                let last = last_seq(&segments(&dir.join("log"))?)?.unwrap_or(0);
-                // It may have been written meanwhile, and the last line be
-                // of the append after it.
-                match read_head(&dir) {
-                    Some(head) => head.seq,
-                    None if last == 1 && !dir.join("head").exists() => 0,
-                    None => last,
-                }
+                let local = lock(&self.appended).contains_key(conversation);
+                unanchored_head(&dir, local)?
             }
         };
         let appended = lock(&self.appended).get(conversation).copied();
@@ -769,18 +764,52 @@ fn write_token(lease: &mut File, last: Option<u64>, next: u64) -> io::Result<()>
     lease.set_len(next.len() as u64)
 }
 
+/// Take the exclusive lease for writing or deletion. The second result
+/// says whether the locked file is known to be new.
+fn lock_lease(path: &Path, create: bool) -> Result<(Lease, bool)> {
+    use std::time::{Duration, Instant};
+
+    let mut open = OpenOptions::new();
+    open.read(true).write(create);
+    let (mut lease, mut new) = if create {
+        match open.clone().create_new(true).open(path) {
+            Ok(file) => (file, true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (open.open(path)?, false),
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        (open.open(path)?, false)
+    };
+    let began = Instant::now();
+    loop {
+        match lease.try_lock() {
+            Ok(()) => return Ok((Lease(lease), new)),
+            Err(TryLockError::WouldBlock) if began.elapsed() < Duration::from_millis(250) => {}
+            Err(TryLockError::WouldBlock) => return Err(Error::Leased),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+        // A writer excludes even a shared lock. Only give a reader
+        // scanning an unanchored log a short chance to finish.
+        match lease.try_lock_shared() {
+            Ok(()) => drop(Lease(lease)),
+            Err(TryLockError::WouldBlock) => return Err(Error::Leased),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+        stop("waiting for a reader");
+        std::thread::sleep(Duration::from_millis(1));
+        // Reopen in case a deletion removed the file while we waited.
+        lease = open.open(path)?;
+        new = false;
+    }
+}
+
 /// The lease of the conversation in `dir`, to delete it: not with `acquire`,
 /// which would make one that is not there. `None` if it never had one.
 fn lease_there(dir: &Path) -> Result<Option<Lease>> {
-    let lease = match File::open(dir.join("lease")) {
-        Ok(lease) => lease,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    match lease.try_lock() {
-        Ok(()) => Ok(Some(Lease(lease))),
-        Err(TryLockError::WouldBlock) => Err(Error::Leased),
-        Err(TryLockError::Error(e)) => Err(e.into()),
+    match lock_lease(&dir.join("lease"), false) {
+        Ok((lease, _)) => Ok(Some(lease)),
+        Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -953,6 +982,43 @@ fn check_head(dir: &Path, log_dir: &Path, last_seq: Seq) -> Result<()> {
 fn read_head(dir: &Path) -> Option<Head> {
     let bytes = fs::read(dir.join("head")).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+fn unanchored_head(dir: &Path, local: bool) -> Result<Seq> {
+    // Do not compete for the lease while the first writer creates it.
+    if segments(&dir.join("log"))?.is_empty() {
+        return Ok(0);
+    }
+    let lease = match File::open(dir.join("lease")) {
+        Ok(lease) => lease,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let _guard = match lease.try_lock_shared() {
+        Ok(()) => Lease(lease),
+        // A writer may have published the head since our first look.
+        Err(TryLockError::WouldBlock) => {
+            if let Some(head) = read_head(dir) {
+                return Ok(head.seq);
+            }
+            if local {
+                // Keep reporting corruption of a line we wrote, but do
+                // not use the physical tail as a publication boundary.
+                last_seq(&segments(&dir.join("log"))?)?;
+            }
+            return Ok(0);
+        }
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    };
+    if let Some(head) = read_head(dir) {
+        return Ok(head.seq);
+    }
+    let last = last_seq(&segments(&dir.join("log"))?)?.unwrap_or(0);
+    Ok(if last == 1 && !dir.join("head").exists() {
+        0
+    } else {
+        last
+    })
 }
 
 /// The seq of the last complete line, or `None` for an empty log.
@@ -1469,6 +1535,94 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_checking_the_tail_does_not_turn_away_the_next_writer() {
+        let test = "jsonl::tests::a_reader_checking_the_tail_does_not_turn_away_the_next_writer";
+        if let Some(root) = stops::root() {
+            let store = JsonlStore::new(root);
+            store.acquire(&ConversationId("c".into())).unwrap();
+            return;
+        }
+        let (dir, conv, [store, _]) = two_events();
+        let path = dir.path().join("conversations/c");
+        fs::write(path.join("head"), "").unwrap();
+        // Hold the shared lock used by unanchored_head until the writer
+        // has actually met it, without depending on thread timing.
+        let reader = File::open(path.join("lease")).unwrap();
+        reader.try_lock_shared().unwrap();
+        // Even a reader that never lets go cannot make us wait forever.
+        assert!(matches!(store.acquire(&conv), Err(Error::Leased)));
+        let child = Child::stopped(test, dir.path(), "waiting for a reader");
+        reader.unlock().unwrap();
+        child.goes_on();
+        assert_eq!(read_head(&path).unwrap().seq, 2);
+        assert_eq!(ends(&store, &conv), [2; 3]);
+    }
+
+    #[test]
+    fn an_unreadable_head_does_not_expose_an_in_flight_write() {
+        let test = "jsonl::tests::an_unreadable_head_does_not_expose_an_in_flight_write";
+        let conv = ConversationId("c".into());
+        if let Some(root) = stops::root() {
+            let writer = JsonlStore::new(root);
+            let fence = writer.acquire(&conv).unwrap();
+            writer.append(&conv, ev(0), fence).unwrap();
+            return;
+        }
+        for prior in [0, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let reader = JsonlStore::new(dir.path());
+            if prior > 0 {
+                let writer = JsonlStore::new(dir.path());
+                let fence = writer.acquire(&conv).unwrap();
+                for step in 0..prior {
+                    writer.append(&conv, ev(step), fence).unwrap();
+                }
+            }
+            let child = Child::stopped(test, dir.path(), "written");
+            fs::write(dir.path().join("conversations/c/head"), "broken").unwrap();
+            let visible = ends(&reader, &conv);
+            child.goes_on();
+            assert!(visible.iter().all(|n| *n <= Seq::from(prior)));
+            assert_eq!(ends(&reader, &conv), [Seq::from(prior) + 1; 3]);
+        }
+    }
+
+    #[test]
+    fn a_failed_first_head_write_does_not_publish_the_next_line() {
+        let test = "jsonl::tests::a_failed_first_head_write_does_not_publish_the_next_line";
+        let conv = ConversationId("c".into());
+        if let Some(root) = stops::root() {
+            let store = JsonlStore::new(&root);
+            let fence = store.acquire(&conv).unwrap();
+            let tmp = root.join("conversations/c/head.tmp");
+            fs::create_dir(&tmp).unwrap();
+            store.append(&conv, ev(0), fence).unwrap();
+            fs::remove_dir(tmp).unwrap();
+
+            let fail = root.join("fail").exists();
+            store.fail_next_write.store(fail, Ordering::SeqCst);
+            assert_eq!(store.append(&conv, ev(1), fence).is_err(), fail);
+            return;
+        }
+
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            if fail {
+                fs::write(dir.path().join("fail"), "").unwrap();
+            }
+            let reader = JsonlStore::new(dir.path());
+            let child = Child::stopped_after(test, dir.path(), "written", 1);
+            let before_sync = ends(&reader, &conv);
+            child.goes_on();
+            assert_eq!(before_sync, [1; 3]);
+            let last = if fail { 1 } else { 2 };
+            assert_eq!(ends(&reader, &conv), [last; 3]);
+            reader.acquire(&conv).unwrap();
+            assert_eq!(ends(&reader, &conv), [last; 3]);
+        }
+    }
+
+    #[test]
     fn a_head_file_that_was_not_written_hides_nothing_for_long() {
         let (dir, conv, [store, other]) = two_events();
         let head = dir.path().join("conversations/c/head.tmp");
@@ -1622,6 +1776,73 @@ mod tests {
             // One that was cut short left what it had to do.
             assert_eq!(store.log.exists(&ConversationId("a".into())).unwrap(), dies);
             assert!(store.is_there("Continue."));
+        }
+    }
+
+    #[test]
+    fn deletion_checks_the_lease_after_waiting_for_other_deletes() {
+        let test = "jsonl::tests::deletion_checks_the_lease_after_waiting_for_other_deletes";
+        let id = ConversationId("b".into());
+        if let Some(root) = stops::root() {
+            assert!(matches!(
+                JsonlStore::new(root).delete(&id),
+                Err(Error::Leased)
+            ));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let writer = JsonlStore::new(dir.path());
+        let child = Child::stopped(test, dir.path(), "before the deletion lease");
+        let fence = writer.acquire(&id).unwrap();
+        writer.append(&id, ev(1), fence).unwrap();
+        child.goes_on();
+        assert_eq!(ends(&writer, &id), [1; 3]);
+    }
+
+    #[test]
+    fn the_last_of_two_deletes_removes_the_shared_blob() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let test = "jsonl::tests::the_last_of_two_deletes_removes_the_shared_blob";
+        if let Some(root) = stops::root() {
+            return Shared::new(&root).delete("a");
+        }
+        for crash in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Shared::new(dir.path());
+            store.says("a", &["shared", "keep"]);
+            store.says("b", &["shared", "keep"]);
+            store.says("c", &["keep"]);
+
+            let first = Child::stopped(test, dir.path(), "before it is alone");
+            let lock = File::open(dir.path().join("delete.lock")).unwrap();
+            assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+            assert_eq!(store.free(), (true, true));
+
+            let root = dir.path().to_owned();
+            let (tx, rx) = mpsc::channel();
+            let second = std::thread::spawn(move || {
+                Shared::new(&root).delete("b");
+                tx.send(()).unwrap();
+            });
+            assert_eq!(
+                rx.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            );
+            if crash {
+                first.dies();
+            } else {
+                first.goes_on();
+            }
+            rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            second.join().unwrap();
+            if crash {
+                assert!(store.is_there("shared"));
+                store.delete("a");
+            }
+            assert!(!store.is_there("shared"));
+            assert!(store.is_there("keep"));
         }
     }
 

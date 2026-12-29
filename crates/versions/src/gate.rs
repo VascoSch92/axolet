@@ -39,8 +39,9 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use host::{Host, Validator};
@@ -1125,19 +1126,20 @@ impl Versions {
                 main: &main,
                 reason: None,
             };
-            (landed, held.step(id, Some(from), step, at))
+            let line = held.step(id, Some(from), step, at);
+            if landed
+                && line.is_ok()
+                && let Some(cand) = cand.filter(|c| &c.commit == commit)
+            {
+                self.clean_promoted(cand);
+            }
+            (landed, line)
         };
         if !landed {
             line?;
             return Err(Error::Rejected(id.clone(), Rejected::Superseded));
         }
 
-        // Its branch and directory have no more use, unless something
-        // was changed there since. A directory with files that are not
-        // committed stays, and holds nobody up.
-        if cand.is_some_and(|c| &c.commit == commit) {
-            let _ = self.drop_candidate(id, ledger);
-        }
         // It landed, whatever becomes of its tag and of its line. The
         // next submit or drop of it writes a line that is not there.
         let tag = self.tag(commit).map_err(|e| {
@@ -1232,6 +1234,81 @@ impl Versions {
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Best effort, with the ledger held. Prepare the deletion at the
+    /// approved tip first. Git then holds the branch lock while we check
+    /// the worktree and remove it. Closing stdin without commit aborts.
+    fn clean_promoted(&self, approved: &Candidate) {
+        // Git can still list a worktree after its directory was deleted.
+        // In that case the main repository can lock the branch and remove
+        // the stale registration. A live worktree needs its HEAD locked too.
+        let missing = |dir: &Path| {
+            dir.symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
+        let stale = approved.dir.as_deref().is_some_and(missing);
+        let mut update = git(&self.git_dir);
+        if let Some(dir) = &approved.dir
+            && !stale
+        {
+            update.arg("--git-dir").arg(dir.join(".git"));
+        }
+        let Ok(mut child) = update
+            .args(["update-ref", "--no-deref", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        let mut transaction = || -> io::Result<()> {
+            let mut input = child.stdin.take().unwrap();
+            let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+            let branch = format!("refs/heads/{BRANCH}{}", approved.id.0);
+            writeln!(
+                input,
+                "start\ndelete {branch} {}\nprepare",
+                approved.commit.0
+            )?;
+            if replies.next().transpose()?.as_deref() != Some("start: ok")
+                || replies.next().transpose()?.as_deref() != Some("prepare: ok")
+            {
+                return Ok(());
+            }
+
+            // Git allows a forced second checkout. Deleting the ref
+            // would leave that checkout without a HEAD.
+            let mut trees = self.tree();
+            trees.args(["worktree", "list", "--porcelain", "-z"]);
+            let listing = wrote(trees, "worktree list").map_err(io::Error::other)?;
+            let listing = std::str::from_utf8(&listing).map_err(io::Error::other)?;
+            let attached = format!("branch {branch}");
+            let paths = listing.split("\0\0").filter_map(|tree| {
+                let mut fields = tree.split('\0');
+                let path = fields.next()?.strip_prefix("worktree ")?;
+                fields.any(|f| f == attached).then_some(Path::new(path))
+            });
+            if !paths.eq(approved.dir.as_deref()) {
+                return Ok(());
+            }
+            if let Some(dir) = &approved.dir {
+                // A checkout that reappeared has no HEAD lock from us.
+                if stale && !missing(dir) {
+                    return Ok(());
+                }
+                let mut remove = self.tree();
+                remove.args(["worktree", "remove"]).arg(dir);
+                said(remove, "worktree remove").map_err(io::Error::other)?;
+            }
+            writeln!(input, "commit")?;
+            // Keep the pipe open until Git acknowledges the commit.
+            replies.next().transpose()?;
+            Ok(())
+        };
+        let _ = transaction();
+        let _ = child.wait();
     }
 
     /// Removes the candidate `id`: its directory and its branch. Not a
