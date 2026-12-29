@@ -297,6 +297,7 @@ fn boxable() -> bool {
 /// An ask that waits for your answer.
 struct Ask {
     call: CallId,
+    seq: Seq,
     /// With lines: you typed edit, and the new arguments come next.
     editing: bool,
     /// What a yes to more than this call allows.
@@ -1231,7 +1232,7 @@ impl Chat {
                 }
             }
             Body::CallState(s) => match s.state {
-                CallState::Asking => self.ask(id, s.deadline),
+                CallState::Asking => self.ask(id, e.seq, s.deadline),
                 state if state.is_final() => self.finished(&id, state, s.reason),
                 _ => {}
             },
@@ -1321,12 +1322,12 @@ impl Chat {
     }
 
     /// Shows an ask, and waits for your answer if there is a terminal.
-    fn ask(&mut self, id: CallId, deadline: Option<Timestamp>) {
+    fn ask(&mut self, id: CallId, seq: Seq, deadline: Option<Timestamp>) {
         let claims = self.log.calls.get(&id).and_then(|c| c.claims.as_ref());
         let covers =
             |allow| claims.is_some_and(|claims| kernel::covers(allow, claims, &self.workspace));
         if covers(self.ahead) {
-            self.reply(&id, UserAnswer::Allow);
+            self.reply(&id, seq, UserAnswer::Allow);
             return;
         }
         let more = match covers(Allow::Edits) {
@@ -1334,6 +1335,7 @@ impl Chat {
             false => Allow::All,
         };
         let ask = Ask {
+            seq,
             call: id.clone(),
             editing: false,
             more,
@@ -1396,8 +1398,8 @@ impl Chat {
             0 | 1 => UserAnswer::Allow,
             _ => UserAnswer::Deny,
         };
-        self.reply(&ask.call, answer);
-        if k == 1 {
+        let accepted = self.reply(&ask.call, ask.seq, answer);
+        if accepted && k == 1 {
             self.log.allow = None;
             match self.conv.allow(ask.more) {
                 Ok(()) => self.ahead = ask.more,
@@ -1463,20 +1465,21 @@ impl Chat {
                 }
             }
         };
-        let call = ask.call.clone();
+        let (call, seq) = (ask.call.clone(), ask.seq);
         self.end_ask();
-        self.reply(&call, reply);
+        self.reply(&call, seq, reply);
     }
 
-    /// Sends your answer to `call`.
-    fn reply(&mut self, call: &CallId, answer: UserAnswer) {
+    /// Whether the harness accepted the answer for this prompt.
+    fn reply(&mut self, call: &CallId, seq: Seq, answer: UserAnswer) -> bool {
         // It is seen before it is sent, which may take a while.
         self.view.draw();
-        match self.conv.answer(call, answer) {
-            Ok(()) => {}
+        match self.conv.answer(call, seq, answer) {
+            Ok(()) => return true,
             Err(harness::Error::NotAsking(_)) => self.view.say(Kind::Ask, "the ask is over\n"),
             Err(e) => self.view.say(Kind::Error, &format!("axolet: {e}\n")),
         }
+        false
     }
 
     fn print_streams(&mut self) {
