@@ -26,7 +26,7 @@
 //! A steer lands only between steps and never answers an ask (L5). Before
 //! every effect the loop checks L1 and L2 on what it logged (see
 //! [`Violation`]). [`AgentLoop::recover`] closes what a crash left open and
-//! resumes the turn.
+//! resumes the turn only if its pin still matches.
 
 mod check;
 mod error;
@@ -52,8 +52,8 @@ use kernel::{
 use serde_json::{Value, json};
 use types::{
     Allow, BlobRef, Body, By, CallId, CallState, CallStateChange, Claims, Commit, ConversationId,
-    ConversationState, Digest, EndReason, Event, Retention, Risk, Seq, Timestamp, Tokens,
-    TurnEnded, Vote,
+    ConversationState, Digest, EndReason, Event, PinnedPolicy, Retention, Risk, Seq, Timestamp,
+    Tokens, TurnEnded, TurnPinned, Vote,
 };
 
 use check::Checks;
@@ -214,6 +214,8 @@ impl Waiting<'_> {
 /// a row and were to be tried again.
 #[derive(Clone)]
 struct Open {
+    // Absent before the first step, or in a log from before turn.pinned.
+    pin: Option<TurnPinned>,
     start: Seq,
     started_ms: u64,
     step: u32,
@@ -224,6 +226,7 @@ struct Open {
 impl Open {
     fn new(e: &Event) -> Open {
         Open {
+            pin: None,
             start: e.seq,
             started_ms: e.ts.as_ms(),
             step: 0,
@@ -238,6 +241,7 @@ impl Open {
     /// live one had.
     fn observe(&mut self, e: &Event) {
         match (&e.body, &e.call) {
+            (Body::TurnPinned(pin), _) => self.pin = Some(pin.clone()),
             (Body::ConversationState(ConversationState::Running { step }), _) => self.step = *step,
             // A tool's question to the model, spent once it may be sent.
             (Body::ModelRequest(_), _) => self.used.model_calls += 1,
@@ -448,6 +452,25 @@ impl AgentLoop {
         })
     }
 
+    /// The version and the policy inputs fixed when this loop was loaded.
+    /// The user's advance permissions are separate events in the log.
+    fn pin(&self) -> TurnPinned {
+        TurnPinned {
+            commit: self.config.commit.clone(),
+            base: self.config.gate.base,
+            ask_ms: self.config.gate.ask_ms,
+            policies: self
+                .plugins
+                .policies
+                .iter()
+                .map(|p| PinnedPolicy {
+                    name: p.name.clone(),
+                    artifact: p.artifact.clone(),
+                })
+                .collect(),
+        }
+    }
+
     /// Runs one turn of `c`: the one recovery found open, or else a new one
     /// on the messages in `inbox`. Returns how it ended, or `None` if there
     /// was nothing to do. Takes the conversation's lease, and recovers it
@@ -508,12 +531,29 @@ impl AgentLoop {
                 open
             }
         };
+        // No plugin runs before this append succeeds. The first user
+        // event remains the turn's id, including across recovery.
+        if open.pin.is_none() {
+            self.append(c, None, By::Kernel, Body::TurnPinned(self.pin()))?;
+        }
         *lock(&self.unanswered) = None;
         if self.within.is_none() {
             *lock(&self.heard) = Heard::default();
         }
         let (reason, error) = self.steps(c, inbox, open)?;
-        let commit = self.config.commit.clone();
+        self.end_turn(c, self.config.commit.clone(), reason, error)?;
+        // Every call of the turn is final, so an answer left is for none.
+        inbox.take(|i| matches!(i, InboxItem::Answer(..)));
+        Ok(Some(reason))
+    }
+
+    fn end_turn(
+        &self,
+        c: &ConversationId,
+        commit: Commit,
+        reason: EndReason,
+        error: Option<String>,
+    ) -> Result<(), Error> {
         self.append(
             c,
             None,
@@ -525,9 +565,7 @@ impl AgentLoop {
             }),
         )?;
         self.state(c, ConversationState::Ended { reason })?;
-        // Every call of the turn is final, so an answer left is for none.
-        inbox.take(|i| matches!(i, InboxItem::Answer(..)));
-        Ok(Some(reason))
+        Ok(())
     }
 
     /// How the last model call of the last turn failed, if it did: it gave no
@@ -604,8 +642,10 @@ impl AgentLoop {
 
     /// Rebuilds the state of `c` from its log after a crash: takes the
     /// lease, logs every call left without a final state as Cancelled
-    /// (V4), and keeps the open turn, if any, for the next [`turn`] to
-    /// resume at a new step. Returns whether a turn was open.
+    /// (V4), then closes an interrupted turn as failed if its pinned
+    /// version or policy differs. Returns whether the next [`turn`]
+    /// will resume an open turn at a new step. Old logs without a pin
+    /// acquire one on the next step.
     ///
     /// The resumed turn keeps what it spent: every model call that started,
     /// even one a crash cut off, and the time since its first event.
@@ -624,6 +664,8 @@ impl AgentLoop {
             let fence = self.log.acquire(c)?;
             self.fences.insert(c.clone(), fence);
         }
+        // The durable log supersedes any recovery cached in this loop.
+        self.open.remove(c);
         let mut open: Option<Open> = None;
         let mut unfinished: Vec<CallId> = Vec::new();
         let mut allowed = (Allow::Ask, String::new());
@@ -687,11 +729,22 @@ impl AgentLoop {
             });
             self.append(c, Some(call), By::Kernel, body)?;
         }
-        let was_open = open.is_some();
-        if let Some(o) = open {
-            self.open.insert(c.clone(), o);
+        let Some(o) = open else { return Ok(false) };
+        if let Some(pin) = &o.pin
+            && *pin != self.pin()
+        {
+            // The old calls are closed. Do not retry the step or attribute
+            // work done before the crash to the newly loaded version.
+            self.end_turn(
+                c,
+                pin.commit.clone(),
+                EndReason::Failed,
+                Some("the version or policy changed during an interrupted turn".into()),
+            )?;
+            return Ok(false);
         }
-        Ok(was_open)
+        self.open.insert(c.clone(), o);
+        Ok(true)
     }
 
     /// The steps of a turn, until the continue rule ends it. Returns how

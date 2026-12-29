@@ -50,5 +50,25 @@ The model is told about each end, so it can try something else.
 - It **fails**, for example because the model's server doesn't answer. axolet
   first tries again a few times, for about half a minute.
 
-If axolet itself is killed, nothing is lost: when you go on with the conversation,
-it closes what was left open and finishes the turn.
+## If axolet stops in the middle
+
+Before the first step, `turn.pinned` records the source commit, the base
+decision, the time allowed to answer and the name and built artifact hash
+of each policy in voting order. The host supplies these identities. The
+record leaves the model endpoint, sandbox backend, host build and runtime
+limits to the host. Your advance permissions are recorded separately as
+`input.allow` and still apply across turns.
+
+On restart, the worker takes the conversation lease and cancels unfinished
+calls. If the pin matches, the turn continues at a new step with its
+previous spending. If the commit or policy changed, the old turn ends as
+`Failed` under its original commit. Only a fresh message starts work on
+the new version. A turn interrupted before its first pin, including a turn
+from an older log, takes the loaded version's pin before continuing.
+Earlier work in such a log has no recorded pin to compare.
+
+Answers name the call and its exact `Asking` event. A new turn has new
+call IDs. A grant belongs to one running call of one turn, and recovery
+never restores a grant. A cancelled call may already have changed a file
+or sent a request. Check those effects before asking for the same work
+again.

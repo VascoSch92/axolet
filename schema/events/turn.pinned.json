@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "turn.pinned",
+  "description": "The source commit, gate settings and ordered policy plugins for the open turn.",
+  "$ref": "envelope.json",
+  "required": ["kind", "body"],
+  "properties": {
+    "kind": { "const": "turn.pinned" },
+    "body": {
+      "type": "object",
+      "required": ["commit", "base", "ask_ms", "policies"],
+      "properties": {
+        "commit": { "$ref": "envelope.json#/$defs/commit" },
+        "base": { "$ref": "envelope.json#/$defs/decision" },
+        "ask_ms": { "type": "integer", "minimum": 0 },
+        "policies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "artifact"],
+            "properties": {
+              "name": { "type": "string" },
+              "artifact": { "$ref": "envelope.json#/$defs/digest" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
