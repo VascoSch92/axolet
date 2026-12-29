@@ -1100,6 +1100,45 @@ fn a_path_that_is_not_canonical_is_refused() {
     assert!(!outside.join("new").exists());
 }
 
+#[test]
+fn file_tools_need_a_canonical_workspace_directory() {
+    let (_d, dir) = dir();
+    let file = dir.join("one");
+    fs::write(&file, b"a").unwrap();
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    for bad in [Path::new("/"), &file, &link, &dir.join("gone")] {
+        assert!(Gateway::for_file_tools(bad, Box::new(Vault(HashMap::new()))).is_err());
+    }
+}
+
+#[test]
+fn file_tools_keep_their_limits_in_a_subagent() {
+    let (_d, dir) = dir();
+    let work = dir.join("work");
+    fs::create_dir(&work).unwrap();
+    let gw = Gateway::for_file_tools(&work, Box::new(Vault(HashMap::new()))).unwrap();
+    let (turn, g) = grant(claims(&["host:127.0.0.1"], &["workspace:*"]));
+    for gateway in [&gw, &gw.quiet()] {
+        let cmd = sh(&work, "echo ran > command", &[]);
+        assert!(matches!(
+            gateway.exec(&turn, &g, &cmd),
+            Err(GatewayError::SandboxRefused(_))
+        ));
+        assert!(!work.join("command").exists());
+        assert!(not_granted(gateway.fetch(&turn, &g, get(1, "/"))));
+        let outside = dir.join("work-2");
+        assert!(not_granted(gateway.write_file(
+            &turn,
+            &g,
+            s(&outside),
+            b"x",
+            None
+        )));
+        assert!(!outside.exists());
+    }
+}
+
 /// Even with a grant for everything, as a recipe that allows all gives.
 #[test]
 fn a_fresh_run_touches_its_workspace_and_its_hosts_and_gets_no_secret() {
