@@ -141,7 +141,7 @@ const MORE: [(&str, &str); 8] = [
     ("Ctrl-C", "Stop a turn; a second one leaves at once"),
     ("A click", "Opens or closes the tool calls on a line"),
     ("A drag", "Selects text and copies it"),
-    ("Ctrl-O", "Opens or closes the last tool calls"),
+    ("Ctrl-O", "Opens the last tool calls, then all they did"),
     ("Wheel, PgUp, PgDn", "Scroll the conversation"),
     (
         "During a turn",

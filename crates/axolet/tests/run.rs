@@ -3138,46 +3138,75 @@ fn tool_calls_are_counted_on_one_line_and_a_click_opens_them() {
     assert!(s.screen.0.lock().unwrap().term.screen().alternate_screen());
     assert_eq!(mouse(&s), vt100::MouseProtocolMode::ButtonMotion);
 
-    // A click on the line opens it where it is, on the calls in full;
+    // A click on the line opens it where it is, on the name of each call;
     // the rest moves down. The terminal counts from 1.
     let y = at + 2 + 1;
-    s.send(&format!("\x1b[<0;4;{y}M\x1b[<0;4;{y}m"));
-    let shown = s.shows("▾ 3 tool calls");
+    let click = |y: usize| format!("\x1b[<0;4;{y}M\x1b[<0;4;{y}m");
+    s.send(&click(y));
+    s.shows("▾ 3 tool calls");
+    let shown = s.shows("Read them.");
+    let names = [
+        " ▾ 3 tool calls",
+        "   ▸ fs read",
+        "   ▸ fs list",
+        "   ▸ fs read",
+        "",
+        " Read them.",
+    ];
+    assert_eq!(shown[at + 2..at + 8], names);
+    // A click on a name opens that call alone, and another closes it.
+    s.send(&click(y + 1));
+    let shown = s.shows("▾ fs read");
+    assert_eq!(shown[at + 3], format!("   ▾ fs read  {}", a.display()));
+    let world = shown.iter().position(|r| r == "              world");
+    let world = world.unwrap_or_else(|| panic!("{shown:?}"));
+    assert_eq!(shown[world + 1..world + 4], ["", names[2], names[3]]);
+    s.send(&click(y + 1));
+    let shown = s.until("the call closed", |screen| {
+        !rows(screen).iter().any(|r| r.contains("▾ fs read"))
+    });
+    assert_eq!(shown[at + 2..at + 8], names);
+    // All three in full, from the last up: the lines above stay.
+    for y in [y + 3, y + 2, y + 1] {
+        s.send(&click(y));
+    }
+    let shown = s.shows("world");
     println!("{}", shown.join("\n"));
-    assert_eq!(shown[at + 2], " ▾ 3 tool calls");
     let has = |want: &str| shown.contains(&want.to_string());
     let work = h.work.display();
-    assert!(has(&format!("    fs read  {}", a.display())), "{shown:?}");
-    assert!(has(&format!("    fs list  {work}")), "{shown:?}");
+    assert!(has(&format!("   ▾ fs read  {}", a.display())), "{shown:?}");
+    assert!(has(&format!("   ▾ fs list  {work}")), "{shown:?}");
     assert!(
-        has(&format!("    fs read  {}", gone.display())),
+        has(&format!("   ▾ fs read  {}", gone.display())),
         "{shown:?}"
     );
     assert!(
-        has("             hello") && has("             world"),
+        has("              hello") && has("              world"),
         "{shown:?}"
     );
-    let failed = |r: &&String| r.starts_with("             failed: No such file");
+    let failed = |r: &&String| r.starts_with("              failed: No such file");
     assert!(shown.iter().any(|r| failed(&r)), "{shown:?}");
-    let done = shown.iter().filter(|r| *r == "             done").count();
+    let done = shown.iter().filter(|r| *r == "              done").count();
     assert_eq!(done, 2, "{shown:?}");
     let below = shown.iter().position(|r| r == " Read them.").unwrap();
     assert!(below > at + 10, "{shown:?}");
 
     // Another click closes it; a click on text does nothing.
-    s.send(&format!("\x1b[<0;4;{y}M\x1b[<0;4;{y}m"));
+    s.send(&click(y));
     s.shows("▸ 3 tool calls");
     s.send("\x1b[<0;4;1M\x1b[<0;4;1m");
 
     // The next calls count on a line of their own. Ctrl-O opens the last
-    // line of calls, and closes it.
+    // line of calls on their names, then in full, and closes it.
     s.send("List.\r");
     s.shows("Listed.");
     s.shows("· idle");
     s.send("\x0f");
     let shown = s.shows("▾ 1 tool call");
     assert!(shown.iter().any(|r| r == " ▸ 3 tool calls"), "{shown:?}");
-    assert!(has(&format!("    fs list  {work}")), "{shown:?}");
+    assert!(shown.iter().any(|r| r == "   ▸ fs list"), "{shown:?}");
+    s.send("\x0f");
+    s.shows(&format!("▾ fs list  {work}"));
     s.send("\x0f");
     s.shows("▸ 1 tool call");
 
@@ -3254,9 +3283,9 @@ fn an_open_tool_call_shows_what_its_command_prints_while_it_runs() {
     // Closed, it says nothing of it.
     let shown = s.shows("▸ 1 tool call");
     assert!(!shown.iter().any(|r| r.trim() == "first"), "{shown:?}");
-    s.send("\x0f");
-    s.shows("▾ 1 tool call");
-    let row = |text: &str| format!("           {text}");
+    s.send("\x0f\x0f");
+    s.shows("▾ shell");
+    let row = |text: &str| format!("            {text}");
     let at = |shown: &[String], text: &str| shown.iter().position(|r| *r == row(text));
     s.until("the first line", |screen| {
         at(&rows(screen), "first").is_some()
@@ -4537,8 +4566,8 @@ fn escape_sequences_in_the_box_come_out_escaped() {
     );
 
     // What the command printed is in its line of calls, escaped too.
-    s.send("\x0f");
-    let shown = s.shows("▾ 1 tool call");
+    s.send("\x0f\x0f");
+    let shown = s.shows("▾ shell");
     let red = r"\x1b[31mred\x1b[0m";
     assert!(shown.iter().any(|r| r.contains(red)), "{shown:?}");
     s.send("\x04");
@@ -5392,10 +5421,7 @@ fn a_resumed_conversation_shows_what_was_before() {
     let all = shown.join("\n");
     assert!(!all.contains("enter confirm"), "{all}");
     // The tool calls open on what they gave, and how they ended.
-    s.send(&format!(
-        "\x1b[<0;5;{0}M\x1b[<0;5;{0}m",
-        row("2 tool calls") + 1
-    ));
+    s.send("\x0f\x0f");
     s.shows("exit code 0");
     s.shows("refused");
     // And it goes on.
