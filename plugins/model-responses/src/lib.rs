@@ -21,7 +21,7 @@
 //! - The proposed calls come back as `[{"id", "tool", "args"}]`, with the
 //!   arguments as a JSON string.
 
-wit_bindgen::generate!({ path: "../../wit", world: "harness:api/model-adapter" });
+wit_bindgen::generate!({ path: "../../wit", world: "harness:api/metered-model-adapter" });
 
 use serde_json::{Value, json};
 
@@ -127,6 +127,18 @@ fn tokens(v: &Value) -> u32 {
 
 struct ModelResponses;
 
+impl From<String> for DecodeError {
+    fn from(message: String) -> Self {
+        Self { message, cut: None }
+    }
+}
+
+impl From<&str> for DecodeError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
 impl Guest for ModelResponses {
     fn encode(req: ModelRequest) -> Result<HttpRequest, String> {
         let messages = parse("messages", &req.messages)?;
@@ -157,10 +169,10 @@ impl Guest for ModelResponses {
         })
     }
 
-    fn decode(resp: HttpResponse) -> Result<ModelResponse, String> {
+    fn decode(resp: HttpResponse) -> Result<ModelResponse, DecodeError> {
         let body = String::from_utf8_lossy(&resp.body);
         if !(200..300).contains(&resp.status) {
-            return Err(format!("status {}: {body}", resp.status));
+            return Err(format!("status {}: {body}", resp.status).into());
         }
         let mut v = if streamed(&resp) {
             let last = body
@@ -169,24 +181,38 @@ impl Guest for ModelResponses {
                 .ok_or("the reply broke off halfway: its stream ended before it was whole")?;
             let mut event = parse("response", last)?;
             if event["type"] == "error" {
-                return Err(format!("the reply broke off: {event}"));
+                return Err(format!("the reply broke off: {event}").into());
             }
             event["response"].take()
         } else {
             parse("response", &body)?
         };
+        let usage = ModelUsage {
+            complete: ["input_tokens", "output_tokens"].iter().all(|key| {
+                v["usage"][*key]
+                    .as_u64()
+                    .is_some_and(|n| u32::try_from(n).is_ok())
+            }),
+            input_tokens: tokens(&v["usage"]["input_tokens"]),
+            output_tokens: tokens(&v["usage"]["output_tokens"]),
+            reasoning_tokens: tokens(&v["usage"]["output_tokens_details"]["reasoning_tokens"]),
+        };
         match v["status"].as_str() {
             Some("completed") => {}
             Some("incomplete") => {
                 let reason = v["incomplete_details"]["reason"].as_str().unwrap_or("");
-                return Err(match reason {
+                let message = match reason {
                     "max_output_tokens" => "the reply was cut at max_tokens, reasoning included: \
                                             raise it, or lower the effort"
                         .into(),
                     _ => format!("the reply was cut: {reason}"),
+                };
+                return Err(DecodeError {
+                    message,
+                    cut: Some(usage),
                 });
             }
-            _ => return Err(format!("response: {} {}", v["status"], v["error"])),
+            _ => return Err(format!("response: {} {}", v["status"], v["error"]).into()),
         }
         let output = v["output"].as_array_mut().ok_or("response: no output")?;
         let (mut texts, mut calls, mut thoughts) = (Vec::new(), Vec::new(), Vec::new());
@@ -203,9 +229,10 @@ impl Guest for ModelResponses {
             tool_calls: Value::from(calls).to_string(),
             echo: Value::from(std::mem::take(output)).to_string(),
             // These count the cached and the reasoning tokens too.
-            input_tokens: tokens(&v["usage"]["input_tokens"]),
-            output_tokens: tokens(&v["usage"]["output_tokens"]),
-            reasoning_tokens: tokens(&v["usage"]["output_tokens_details"]["reasoning_tokens"]),
+            usage_complete: usage.complete,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            reasoning_tokens: usage.reasoning_tokens,
             reasoning: thoughts.join("\n\n"),
         })
     }
@@ -264,6 +291,7 @@ mod tests {
             headers: vec![],
             body: body.to_string().into_bytes(),
         })
+        .map_err(|e| e.message)
     }
 
     /// The reply a stream of `events` makes, read in batches cut at
@@ -293,7 +321,11 @@ mod tests {
             headers: vec![("content-type".into(), "text/event-stream".into())],
             body: body.into_bytes(),
         };
-        (ModelResponses::decode(resp), content, reasoning)
+        (
+            ModelResponses::decode(resp).map_err(|e| e.message),
+            content,
+            reasoning,
+        )
     }
 
     #[test]

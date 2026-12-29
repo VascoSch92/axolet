@@ -50,6 +50,22 @@ pub mod policy {
     });
 }
 
+pub mod legacy_model_adapter {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "harness:api/legacy-model-adapter",
+        with: { "harness:api/wire-types": super::tool::harness::api::wire_types },
+    });
+}
+
+pub mod metered_model_adapter {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "harness:api/metered-model-adapter",
+        with: { "harness:api/wire-types": super::tool::harness::api::wire_types },
+    });
+}
+
 pub mod model_adapter {
     wasmtime::component::bindgen!({
         path: "../../wit",

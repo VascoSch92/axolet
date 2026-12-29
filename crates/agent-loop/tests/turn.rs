@@ -2043,10 +2043,10 @@ fn a_reply_that_broke_off_is_asked_for_again_and_nothing_of_it_runs() {
         let took: Vec<_> = log
             .iter()
             .filter(|e| matches!(e.body, Body::ModelRetry(_)))
-            .map(|e| e.body.tokens().map(|t| (t.input, t.output)))
+            .map(|e| e.body.tokens().map(|t| (t.input, t.output, t.complete)))
             .collect();
         let sent = bodies[0].len().div_ceil(4) as u64;
-        assert_eq!(took, [Some((sent, u64::div_ceil(came, 4))); 2]);
+        assert_eq!(took, [Some((sent, u64::div_ceil(came, 4), false)); 2]);
         verifies(&store);
     }
 }
@@ -2095,6 +2095,7 @@ fn a_reply_that_came_whole_or_has_an_error_that_stays_is_not_asked_for_again() {
         assert_eq!(end, Some(EndReason::Failed), "{reply:?}");
         server.bodies.join().unwrap();
         assert_eq!(retries(&events(&*store)), [], "{reply:?}");
+        assert_eq!(agent.unmetered_cut(), adapter == "model-responses");
     }
 }
 
@@ -2742,6 +2743,32 @@ fn a_sub_agent_reads_the_workspace_and_only_its_answer_reaches_the_agent() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_sub_agent_propagates_partial_usage() {
+    let d = dirs();
+    let file = d.work.join("a.txt");
+    fs::write(&file, "42").unwrap();
+    let (end, log, _) = agent_turn(
+        &d,
+        Setup {
+            tools: vec!["tool-fs", "tool-agent"],
+            ..Setup::default()
+        },
+        vec![
+            reply("", &[("agent", json!({"task":"Which number?"}))]),
+            reply("", &[("fs", json!({"op":"read_file", "path":file}))]),
+            json!({"choices":[{"message":{"content":"42"}}]}).to_string(),
+            reply("done", &[]),
+        ],
+    );
+    assert_eq!(end, EndReason::Completed);
+    let ended = agent_ended(&log);
+    assert_eq!(ended.model_calls, 2);
+    assert_eq!(ended.tokens.input + ended.tokens.output, 15);
+    assert!(!ended.tokens.complete);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn a_sub_agent_gets_half_of_what_is_left_and_what_it_spends_counts_in_the_turn() {
     // Each reply is one call and 15 tokens. One goes to the call of the
     // agent, and two of the other four to the sub-agent: two are left.
@@ -2927,7 +2954,7 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
         let replies = [
             json!({"status": "completed", "output": [
                 {"type": "function_call", "call_id": "x", "name": "fetch", "arguments": asks}]}),
-            json!({"status": "incomplete",
+            json!({"status": "incomplete", "usage": {"input_tokens": 8, "output_tokens": 5, "output_tokens_details": {"reasoning_tokens": 3}},
                    "incomplete_details": {"reason": "max_output_tokens"}}),
             json!({"status": "completed", "output": [
                 {"type": "message", "content": [{"type": "output_text", "text": "done"}]}]}),
@@ -2941,7 +2968,7 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
             tools: vec!["tool-fetch"],
             ..Setup::default()
         };
-        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let (mut agent, store, _) = agent(&d.root, server.port, setup);
         let inbox = Inbox::default();
         inbox.send(InboxItem::Allow(types::Allow::All));
         inbox.send(InboxItem::Message("Go.".into()));
@@ -2950,6 +2977,20 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
         page.join().unwrap();
         server.bodies.join().unwrap();
         assert!(agent.unanswered().is_none());
+        assert!(!agent.unmetered_cut());
+        let cuts: Vec<_> = events(&*store)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Body::ModelCut(r) => Some((
+                    r.tokens.input,
+                    r.tokens.output,
+                    r.tokens.reasoning,
+                    r.tokens.complete,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cuts, [(8, 5, 3, true)]);
         assert_eq!(agent.cut(), cut, "{tokens}");
     }
 }

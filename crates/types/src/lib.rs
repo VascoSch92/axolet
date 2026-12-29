@@ -446,6 +446,7 @@ impl Body {
             Body::ModelResponse(r) | Body::ModelAnswer(r) => Some(&r.tokens),
             Body::AgentEnded(a) => Some(&a.tokens),
             Body::ModelRetry(r) => r.tokens.as_ref(),
+            Body::ModelCut(r) => Some(&r.tokens),
             _ => None,
         }
     }
@@ -473,6 +474,10 @@ pub struct ModelResponse {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tokens {
+    /// Every contributing count came from the provider. Older records
+    /// cannot distinguish a missing count from an explicit zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub complete: bool,
     #[serde(rename = "in")]
     pub input: u64,
     #[serde(rename = "out")]
@@ -497,6 +502,14 @@ pub struct AgentEnded {
     /// `Failed` too if axolet crashed while it ran.
     pub reason: EndReason,
     pub model_calls: u64,
+    pub tokens: Tokens,
+}
+
+/// Body of `model.cut`. Only usage survives a provider cutoff. There is
+/// no response to send back to the model or to execute.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCut {
+    pub model: String,
     pub tokens: Tokens,
 }
 
@@ -796,10 +809,10 @@ pub struct GateRun {
     pub passed: Option<bool>,
     /// In and out.
     pub tokens: u64,
-    /// The model answered in it, and its server did not say how many tokens
-    /// that took.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub uncounted: bool,
+    /// Whether any usage was missing. Older records omitted this field
+    /// even for partial totals, so only an explicit false certifies the sum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncounted: Option<bool>,
     pub wall_ms: u64,
 }
 
@@ -1051,6 +1064,7 @@ kinds! {
     "model.request" => ModelRequest(ModelRequest),
     "model.response" => ModelResponse(ModelResponse),
     "model.answer" => ModelAnswer(ModelResponse),
+    "model.cut" => ModelCut(ModelCut),
     "model.retry" => ModelRetry(ModelRetry),
     "agent.started" => AgentStarted(AgentStarted),
     "agent.ended" => AgentEnded(AgentEnded),

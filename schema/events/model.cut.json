@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "model.cut",
+  "description": "Usage of a reply cut by the provider. A cutoff never supplies text or tool calls.",
+  "$ref": "envelope.json",
+  "required": ["kind", "body"],
+  "properties": {
+    "kind": { "const": "model.cut" },
+    "body": {
+      "type": "object",
+      "required": ["model", "tokens"],
+      "properties": {
+        "model": { "type": "string" },
+        "tokens": {
+          "type": "object",
+          "required": ["in", "out"],
+          "properties": {
+            "in": { "type": "integer", "minimum": 0 },
+            "out": { "type": "integer", "minimum": 0 },
+            "complete": { "type": "boolean", "description": "All contributing counts were reported. Absent on legacy events." },
+            "reasoning": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

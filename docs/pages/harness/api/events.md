@@ -43,6 +43,7 @@ fell behind; nothing is lost, and it goes on from the log.
 | `ModelAnswer` | `model.answer` | the model answered that tool; it has `tokens` too |
 | `AgentStarted` | `agent.started` | a call started a [sub-agent](../extend.md#sub-agents), with a log of its own |
 | `AgentEnded` | `agent.ended` | the sub-agent ended; it has `tokens` too |
+| `ModelCut` | `model.cut` | the provider cut a reply, leaving only its token counts |
 | `ModelRetry` | `model.retry` | the model's server failed, and is asked again |
 | `CallProposed` | `call.proposed` | the model asked for a call |
 | `CallDeclared` | `call.declared` | the tool said what the call touches |

@@ -190,9 +190,9 @@ impl Conversation {
         Ok(())
     }
 
-    /// Every event from seq `from` on: the stored ones, then each one this
-    /// harness appends (O1–O3). To resume, pass the last seq you saw plus
-    /// one.
+    /// Every event from seq `from` on: the stored ones, then each one a
+    /// writer appends (O1–O3), including writers in other processes.
+    /// To resume, pass the last seq you saw plus one.
     pub fn subscribe(&self, from: Seq) -> Result<Subscription, Error> {
         Ok(self.shared.log.subscribe(&self.id, from)?)
     }

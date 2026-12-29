@@ -42,6 +42,8 @@ interface wire-types {
     tool-calls: string,
     input-tokens: u32,
     output-tokens: u32,
+    /// Both counts were explicitly reported and fit, even if zero.
+    usage-complete: bool,
     /// Of the output tokens, those the model spent reasoning. 0 if the
     /// provider doesn't say.
     reasoning-tokens: u32,
@@ -51,6 +53,31 @@ interface wire-types {
     /// JSON: what the adapter wants back with this reply in later requests
     /// to the same model, such as the model's reasoning. The log keeps it,
     /// and the messages builder passes it on unread. Empty for nothing.
+    echo: string,
+  }
+
+  /// Usage reported even when no part of a reply is safe to execute.
+  record model-usage {
+    input-tokens: u32,
+    output-tokens: u32,
+    reasoning-tokens: u32,
+    complete: bool,
+  }
+
+  record decode-error {
+    message: string,
+    /// Present on a provider cutoff, even if counts are missing.
+    cut: option<model-usage>,
+  }
+
+  /// For loading existing components whose zeroes can also mean missing.
+  record legacy-model-response {
+    content: string,
+    tool-calls: string,
+    input-tokens: u32,
+    output-tokens: u32,
+    reasoning-tokens: u32,
+    reasoning: string,
     echo: string,
   }
 
@@ -349,6 +376,14 @@ world driver {
   export step: func(at: seqno) -> step-outcome;
 }
 
+/// Compatibility with adapters built before usage completeness was recorded.
+world legacy-model-adapter {
+  use wire-types.{http-request, http-response, model-request, legacy-model-response, model-piece};
+  export encode: func(req: model-request) -> result<http-request, string>;
+  export decode: func(resp: http-response) -> result<legacy-model-response, string>;
+  export piece: func(events: list<string>) -> result<model-piece, string>;
+}
+
 /// Model adapter: translates between the normalized request and one provider's
 /// HTTP format. Imports nothing: the kernel sends the request and holds the key.
 world model-adapter {
@@ -370,6 +405,15 @@ world model-adapter {
   /// Some events of a reply that comes as an event stream: the `data` of
   /// each, in order. It is called as they arrive, and remembers nothing
   /// between calls.
+  export piece: func(events: list<string>) -> result<model-piece, string>;
+}
+
+/// Same contract as model-adapter, with usage on a provider cutoff.
+/// The host also accepts both earlier forms of the adapter.
+world metered-model-adapter {
+  use wire-types.{http-request, http-response, model-request, model-response, model-piece, decode-error, model-usage};
+  export encode: func(req: model-request) -> result<http-request, string>;
+  export decode: func(resp: http-response) -> result<model-response, decode-error>;
   export piece: func(events: list<string>) -> result<model-piece, string>;
 }
 

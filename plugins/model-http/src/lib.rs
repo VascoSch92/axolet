@@ -19,8 +19,9 @@
 //!   text or a summary goes on the one before it, and a signed text ends
 //!   its block. The usage is asked for, since OpenAI leaves it out of a
 //!   stream otherwise.
-//! - A stream says that it is whole with a `finish_reason`, with `[DONE]`, or
-//!   with both: some servers send only one. Without either it broke off.
+//! - A stream ends with a `finish_reason`, with `[DONE]`, or with both.
+//!   Without either it broke off. A length limit cuts the reply even
+//!   when the stream ends normally.
 //! - The effort goes as `reasoning_effort`. From GPT-5.4 on, OpenAI refuses
 //!   tools with any but `none` here: `model-responses` is for that.
 //! - The tools are `[{"name", "description", "parameters"}]`, with the
@@ -30,7 +31,7 @@
 //!   arguments as a JSON string. A call without a string `id`, `name` or
 //!   `arguments`, or content that is not a string, is an error.
 
-wit_bindgen::generate!({ path: "../../wit", world: "harness:api/model-adapter" });
+wit_bindgen::generate!({ path: "../../wit", world: "harness:api/metered-model-adapter" });
 
 use std::collections::BTreeMap;
 
@@ -164,6 +165,7 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
     let mut details = Vec::new();
     let (mut usage, mut error) = (Value::Null, Value::Null);
     let mut done = false;
+    let mut finish = None;
     for chunk in chunks {
         let chunk = chunk?;
         if !chunk["usage"].is_null() {
@@ -173,8 +175,11 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
             error = chunk["error"].clone();
         }
         // Some servers have an empty one in every chunk.
-        let reason = chunk["choices"][0]["finish_reason"].as_str();
-        done |= chunk["done"] == true || reason.is_some_and(|r| !r.is_empty());
+        let reason = &chunk["choices"][0]["finish_reason"];
+        if !unset(reason) && finish.is_none() {
+            finish = Some(reason.clone());
+        }
+        done |= chunk["done"] == true;
         let d = &chunk["choices"][0]["delta"];
         for k in ["content", REASONING[0], REASONING[1]] {
             if let Some(more) = d[k].as_str() {
@@ -214,6 +219,10 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
             sum[k] = v;
         }
     }
+    if let Some(reason) = finish {
+        sum["choices"][0]["finish_reason"] = reason;
+        done = true;
+    }
     if done {
         sum["done"] = true.into();
     }
@@ -221,6 +230,18 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
 }
 
 struct ModelHttp;
+
+impl From<String> for DecodeError {
+    fn from(message: String) -> Self {
+        Self { message, cut: None }
+    }
+}
+
+impl From<&str> for DecodeError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
 
 impl Guest for ModelHttp {
     fn encode(req: ModelRequest) -> Result<HttpRequest, String> {
@@ -253,10 +274,10 @@ impl Guest for ModelHttp {
         })
     }
 
-    fn decode(resp: HttpResponse) -> Result<ModelResponse, String> {
+    fn decode(resp: HttpResponse) -> Result<ModelResponse, DecodeError> {
         let text = String::from_utf8_lossy(&resp.body);
         if !(200..300).contains(&resp.status) {
-            return Err(format!("status {}: {text}", resp.status));
+            return Err(format!("status {}: {text}", resp.status).into());
         }
         let v = if streamed(&resp) {
             let whole = json!({"done": true}).to_string();
@@ -267,16 +288,33 @@ impl Guest for ModelHttp {
             if !sum["error"].is_null() {
                 let status = sum["error"]["code"].as_u64();
                 let status = status.map_or(String::new(), |s| format!(" with status {s}"));
-                return Err(format!("the reply broke off{status}: {}", sum["error"]));
+                return Err(format!("the reply broke off{status}: {}", sum["error"]).into());
             }
             if sum["done"] != true {
                 return Err(NOT_WHOLE.into());
             }
-            json!({"choices": [{"message": sum["choices"][0]["delta"].take()}],
-                   "usage": sum["usage"].take()})
+            let choice = &mut sum["choices"][0];
+            choice["message"] = choice["delta"].take();
+            sum
         } else {
             parse("response", &text)?
         };
+        let usage = ModelUsage {
+            complete: ["prompt_tokens", "completion_tokens"].iter().all(|key| {
+                v["usage"][*key]
+                    .as_u64()
+                    .is_some_and(|n| u32::try_from(n).is_ok())
+            }),
+            input_tokens: tokens(&v["usage"]["prompt_tokens"]),
+            output_tokens: tokens(&v["usage"]["completion_tokens"]),
+            reasoning_tokens: tokens(&v["usage"]["completion_tokens_details"]["reasoning_tokens"]),
+        };
+        if v["choices"][0]["finish_reason"] == "length" {
+            return Err(DecodeError {
+                message: "the reply was cut at the output token limit".into(),
+                cut: Some(usage),
+            });
+        }
         let message = &v["choices"][0]["message"];
         if !message.is_object() {
             return Err("response: no choices[0].message".into());
@@ -299,9 +337,10 @@ impl Guest for ModelHttp {
         Ok(ModelResponse {
             content: content.into(),
             tool_calls: Value::from(calls).to_string(),
-            input_tokens: tokens(&v["usage"]["prompt_tokens"]),
-            output_tokens: tokens(&v["usage"]["completion_tokens"]),
-            reasoning_tokens: tokens(&v["usage"]["completion_tokens_details"]["reasoning_tokens"]),
+            usage_complete: usage.complete,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            reasoning_tokens: usage.reasoning_tokens,
             reasoning: thought(message),
             echo: if reasoning.is_empty() {
                 String::new()
@@ -377,7 +416,7 @@ mod tests {
     fn streamed(
         events: &[String],
         cuts: &[usize],
-    ) -> (Result<ModelResponse, String>, String, String) {
+    ) -> (Result<ModelResponse, DecodeError>, String, String) {
         let (mut body, mut content, mut reasoning) = (String::new(), String::new(), String::new());
         let ends = cuts.iter().copied().chain([events.len()]);
         let mut start = 0;
@@ -534,6 +573,37 @@ mod tests {
         assert_eq!(reply.unwrap().reasoning, "Thinking.");
     }
 
+    #[test]
+    fn the_length_limit_cuts_off_text_and_complete_looking_calls() {
+        let call = json!({"id":"c1","type":"function","function":{"name":"fs","arguments":"{}"}});
+        for message in [json!({"content":"Half"}), json!({"tool_calls":[call]})] {
+            let body = json!({"choices":[{"message":message,"finish_reason":"length"}]});
+            let reply = ModelHttp::decode(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_string().into_bytes(),
+            });
+            let cut = "the reply was cut at the output token limit";
+            let err = reply.unwrap_err();
+            assert_eq!(err.message, cut);
+            assert!(!err.cut.unwrap().complete);
+
+            let events = [
+                json!({"choices":[{"delta":message}]}).to_string(),
+                json!({"choices":[{"delta":{},"finish_reason":"length"}]}).to_string(),
+                json!({"choices":[],"usage":{"completion_tokens":12}}).to_string(),
+                DONE.into(),
+            ];
+            for cuts in [&[][..], &[1], &[1, 2, 3]] {
+                let err = streamed(&events, cuts).0.unwrap_err();
+                assert_eq!(err.message, cut);
+                let usage = err.cut.unwrap();
+                assert_eq!(usage.output_tokens, 12);
+                assert!(!usage.complete);
+            }
+        }
+    }
+
     /// One of the two marks is enough, wherever the events are cut. Without
     /// one the reply is none, also if all that came could be read.
     #[test]
@@ -552,7 +622,6 @@ mod tests {
             (vec![text(Value::Null), stop("stop")], true),
             (vec![text(Value::Null), stop("stop"), usage.clone()], true),
             (vec![text(Value::Null), stop("stop"), done.clone()], true),
-            (vec![text("length".into())], true),
             (vec![], false),
             (vec![text(Value::Null), text(Value::Null)], false),
             (vec![text("".into()), text("".into())], false),
@@ -569,7 +638,7 @@ mod tests {
                 match whole {
                     true => assert!(reply.is_ok(), "{events:?}: {:?}", reply.err()),
                     false => assert_eq!(
-                        reply.unwrap_err(),
+                        reply.unwrap_err().message,
                         "the reply broke off halfway: its stream ended before it was whole. If this \
                          server never marks the end of a stream, set `stream = false` in [model]",
                         "{events:?}"
@@ -589,11 +658,14 @@ mod tests {
         ];
         // One that names no status says none.
         let other = json!({"error": {"code": "overloaded"}}).to_string();
-        let e = streamed(&[events[0].clone(), other], &[]).0.unwrap_err();
+        let e = streamed(&[events[0].clone(), other], &[])
+            .0
+            .unwrap_err()
+            .message;
         assert!(e.starts_with("the reply broke off: {"), "{e}");
         for cuts in [vec![], vec![1]] {
             let (reply, content, _) = streamed(&events, &cuts);
-            let e = reply.unwrap_err();
+            let e = reply.unwrap_err().message;
             assert!(
                 e.starts_with("the reply broke off with status 502: ")
                     && e.contains("Provider disconnected"),
@@ -603,7 +675,7 @@ mod tests {
         }
         // Nothing is kept of the mark that ends a stream.
         let (reply, ..) = streamed(&["[DONE]".to_string()], &[]);
-        assert_eq!(reply.unwrap_err(), "response: the stream was empty");
+        assert_eq!(reply.unwrap_err().message, "response: the stream was empty");
         let e = ModelHttp::piece(vec!["not json".into()]).unwrap_err();
         assert!(e.starts_with("stream: "), "{e}");
     }

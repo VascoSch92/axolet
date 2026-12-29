@@ -26,7 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use bindings::legacy_model_adapter::LegacyModelAdapterPre;
 use bindings::messages::{Messages as MessagesWorld, MessagesPre};
+use bindings::metered_model_adapter::MeteredModelAdapterPre;
 use bindings::model_adapter::{ModelAdapter as AdapterWorld, ModelAdapterPre};
 use bindings::policy::{Policy as PolicyWorld, PolicyPre};
 use bindings::projection::{Projection as ProjectionWorld, ProjectionPre};
@@ -50,7 +52,7 @@ pub use bindings::resolver::{ProviderOffer, RuntimeOffer};
 pub use bindings::task_verifier::{CommandReport, GradingCommand};
 pub use bindings::tool::harness::api::plugin_types::ToolSpec;
 pub use bindings::tool::harness::api::wire_types::{
-    HttpRequest, HttpResponse, ModelPiece, ModelRequest, ModelResponse,
+    DecodeError, HttpRequest, HttpResponse, ModelPiece, ModelRequest, ModelResponse, ModelUsage,
 };
 pub use examples::{Evaluation, Examples, RequestError, RunEnd, RunReport, Version};
 pub use making::{ArtifactDraft, FileEntry, Generator, Making, NewFile, Reading, Transformer};
@@ -430,7 +432,12 @@ impl Host {
             &[WIRE_TYPES],
             &["encode", "decode", "piece"],
             |l| AdapterWorld::add_to_linker::<_, HasSelf<_>>(l, |c| c),
-            ModelAdapterPre::new,
+            |pre| {
+                MeteredModelAdapterPre::new(pre.clone())
+                    .map(Adapter::Metered)
+                    .or_else(|_| ModelAdapterPre::new(pre.clone()).map(Adapter::Current))
+                    .or_else(|_| LegacyModelAdapterPre::new(pre).map(Adapter::Legacy))
+            },
         )
     }
 
@@ -858,23 +865,76 @@ impl Tool {
 
 /// A model adapter: translates between the normalized request and one
 /// provider's HTTP format. It imports nothing.
-pub type ModelAdapter = Plugin<ModelAdapterPre<Ctx>>;
+pub type ModelAdapter = Plugin<Adapter>;
+
+#[derive(Clone)]
+pub enum Adapter {
+    Metered(MeteredModelAdapterPre<Ctx>),
+    Current(ModelAdapterPre<Ctx>),
+    Legacy(LegacyModelAdapterPre<Ctx>),
+}
 
 impl ModelAdapter {
     /// The HTTP request for `req`. `Ok(Err(..))` is an error the adapter
     /// returned; `Err` is a crash.
     pub fn encode(&self, req: &ModelRequest) -> Result<Result<HttpRequest, String>, Crash> {
-        self.shared.run(&self.limits, None, |store| {
-            self.pre.instantiate(&mut *store)?.call_encode(store, req)
-        })
+        self.shared
+            .run(&self.limits, None, |store| match &self.pre {
+                Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
+                Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
+                Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
+            })
     }
 
     /// The model's answer in `resp`, such as a refusal of a 429, which the
     /// loop can retry. `Ok(Err(..))` is an error the adapter returned; `Err`
     /// is a crash.
     pub fn decode(&self, resp: &HttpResponse) -> Result<Result<ModelResponse, String>, Crash> {
+        Ok(self.decode_with_usage(resp)?.map_err(|e| e.message))
+    }
+
+    /// Keeps the provider's counts when a reply was cut before completion.
+    pub fn decode_with_usage(
+        &self,
+        resp: &HttpResponse,
+    ) -> Result<Result<ModelResponse, DecodeError>, Crash> {
+        // Older adapters signal cutoffs only through the message.
+        let unmetered = |message: String| {
+            let cut = message
+                .starts_with("the reply was cut")
+                .then_some(ModelUsage {
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    reasoning_tokens: 0,
+                    complete: false,
+                });
+            DecodeError { message, cut }
+        };
         self.shared.run(&self.limits, None, |store| {
-            self.pre.instantiate(&mut *store)?.call_decode(store, resp)
+            match &self.pre {
+                Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_decode(store, resp),
+                Adapter::Current(pre) => Ok(pre
+                    .instantiate(&mut *store)?
+                    .call_decode(store, resp)?
+                    .map_err(unmetered)),
+                Adapter::Legacy(pre) => {
+                    let result = pre.instantiate(&mut *store)?.call_decode(store, resp)?;
+                    Ok(result.map_err(unmetered).map(|old| ModelResponse {
+                        content: old.content,
+                        tool_calls: old.tool_calls,
+                        input_tokens: old.input_tokens,
+                        output_tokens: old.output_tokens,
+                        // Old adapters substituted zero for omissions and
+                        // saturated oversized counts at the other extreme.
+                        usage_complete: [old.input_tokens, old.output_tokens]
+                            .into_iter()
+                            .all(|n| (1..u32::MAX).contains(&n)),
+                        reasoning_tokens: old.reasoning_tokens,
+                        reasoning: old.reasoning,
+                        echo: old.echo,
+                    }))
+                }
+            }
         })
     }
 
@@ -882,8 +942,11 @@ impl ModelAdapter {
     /// reply that comes as an event stream. `Ok(Err(..))` is an error the
     /// adapter returned; `Err` is a crash.
     pub fn piece(&self, events: &[String]) -> Result<Result<ModelPiece, String>, Crash> {
-        self.shared.run(&self.limits, None, |store| {
-            self.pre.instantiate(&mut *store)?.call_piece(store, events)
-        })
+        self.shared
+            .run(&self.limits, None, |store| match &self.pre {
+                Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
+                Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
+                Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
+            })
     }
 }
