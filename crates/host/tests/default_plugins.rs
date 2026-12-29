@@ -560,18 +560,18 @@ impl SideModel for Reader {
     }
 }
 
-/// The turn a call runs in. Before the gateway's `at`th effect, counted
-/// from 1, it calls `hook`: the file can change between a read and a write.
+/// Run the hook on the selected grant liveness check (one-based).
+/// A single file operation may check the grant more than once.
 struct Hooked {
     turn: Mutex<Turn>,
-    effects: AtomicUsize,
+    checks: AtomicUsize,
     at: usize,
     hook: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Live for Hooked {
     fn live(&self, g: &Grant) -> bool {
-        if self.effects.fetch_add(1, Ordering::SeqCst) + 1 == self.at {
+        if self.checks.fetch_add(1, Ordering::SeqCst) + 1 == self.at {
             (self.hook)();
         }
         self.turn.lock().unwrap().live(g)
@@ -579,7 +579,7 @@ impl Live for Hooked {
 }
 
 /// Runs `t` with `args`, granted what it declares, through a real
-/// gateway, calling `hook` before its `at`th effect.
+/// gateway, calling `hook` on liveness check `at`.
 fn run_hooked(
     t: &Tool,
     args: &Value,
@@ -602,7 +602,7 @@ fn run_with(
     let (turn, g) = grant(t.declare(&conv(), &args).unwrap());
     let live = Arc::new(Hooked {
         turn: Mutex::new(turn),
-        effects: AtomicUsize::new(0),
+        checks: AtomicUsize::new(0),
         at,
         hook: Box::new(hook),
     });
@@ -735,12 +735,14 @@ fn tool_fs_writes_nothing_over_a_change_made_since_its_read() {
     fs::write(&path, "one\ntwo\n").unwrap();
     let name = path.display();
 
-    // An edit reads, then writes: the file changes in between.
+    // Change the file at the start of the write, after the edit read it.
+    // Unix checks the grant both on entry to read_file and after open.
+    let write_start = if cfg!(unix) { 3 } else { 2 };
     let p = path.clone();
     let edited = run_hooked(
         &t,
         &json!({"op": "edit_file", "path": path, "old_text": "one", "new_text": "ONE"}),
-        2,
+        write_start,
         move || fs::write(&p, "one\ntwo\nthree\n").unwrap(),
     );
     assert_eq!(
