@@ -330,11 +330,12 @@ impl JsonlStore {
     /// delete again.
     pub fn delete(&self, conversation: &ConversationId) -> Result<()> {
         let dir = self.conversation_dir(conversation)?;
-        let lease = lease_there(&dir)?;
         // Keep every other log in place from the first scan until this
         // one is gone. Otherwise two deletes can each see the other as
         // the remaining owner of the same blob and both leave it behind.
         let _deleting = Hold::deleting(&self.root)?;
+        stop("before the deletion lease");
+        let lease = lease_there(&dir)?;
         // No lease finishes these once the log is gone.
         self.finish(conversation, redactions(&dir.join("log"))?)?;
         let mut only = HashSet::new();
@@ -1627,6 +1628,26 @@ mod tests {
             assert_eq!(store.log.exists(&ConversationId("a".into())).unwrap(), dies);
             assert!(store.is_there("Continue."));
         }
+    }
+
+    #[test]
+    fn deletion_checks_the_lease_after_waiting_for_other_deletes() {
+        let test = "jsonl::tests::deletion_checks_the_lease_after_waiting_for_other_deletes";
+        let id = ConversationId("b".into());
+        if let Some(root) = stops::root() {
+            assert!(matches!(
+                JsonlStore::new(root).delete(&id),
+                Err(Error::Leased)
+            ));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let writer = JsonlStore::new(dir.path());
+        let child = Child::stopped(test, dir.path(), "before the deletion lease");
+        let fence = writer.acquire(&id).unwrap();
+        writer.append(&id, ev(1), fence).unwrap();
+        child.goes_on();
+        assert_eq!(ends(&writer, &id), [1; 3]);
     }
 
     #[test]
