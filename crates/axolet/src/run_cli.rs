@@ -1398,8 +1398,8 @@ impl Chat {
             0 | 1 => UserAnswer::Allow,
             _ => UserAnswer::Deny,
         };
-        self.reply(&ask.call, ask.seq, answer);
-        if k == 1 {
+        let accepted = self.reply(&ask.call, ask.seq, answer);
+        if accepted && k == 1 {
             self.log.allow = None;
             match self.conv.allow(ask.more) {
                 Ok(()) => self.ahead = ask.more,
@@ -1470,15 +1470,16 @@ impl Chat {
         self.reply(&call, seq, reply);
     }
 
-    /// Sends your answer to `call`.
-    fn reply(&mut self, call: &CallId, seq: Seq, answer: UserAnswer) {
+    /// Whether the harness accepted the answer for this prompt.
+    fn reply(&mut self, call: &CallId, seq: Seq, answer: UserAnswer) -> bool {
         // It is seen before it is sent, which may take a while.
         self.view.draw();
         match self.conv.answer(call, seq, answer) {
-            Ok(()) => {}
+            Ok(()) => return true,
             Err(harness::Error::NotAsking(_)) => self.view.say(Kind::Ask, "the ask is over\n"),
             Err(e) => self.view.say(Kind::Error, &format!("axolet: {e}\n")),
         }
+        false
     }
 
     fn print_streams(&mut self) {
