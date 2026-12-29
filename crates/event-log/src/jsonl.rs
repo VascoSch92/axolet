@@ -643,20 +643,7 @@ impl LogStore for JsonlStore {
             sync_dir(above)?;
         }
 
-        let mut open = OpenOptions::new();
-        open.read(true).write(true);
-        let path = dir.join("lease");
-        let (lease, new) = match open.clone().create_new(true).open(&path) {
-            Ok(lease) => (lease, true),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (open.open(&path)?, false),
-            Err(e) => return Err(e.into()),
-        };
-        match lease.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(Error::Leased),
-            Err(TryLockError::Error(e)) => return Err(e.into()),
-        }
-        let mut lease = Lease(lease);
+        let (mut lease, new) = lock_lease(&dir.join("lease"), true)?;
         let mut text = Vec::new();
         lease.0.read_to_end(&mut text)?;
         let last = str::from_utf8(&text)
@@ -772,18 +759,52 @@ fn write_token(lease: &mut File, last: Option<u64>, next: u64) -> io::Result<()>
     lease.set_len(next.len() as u64)
 }
 
+/// Take the exclusive lease for writing or deletion. The second result
+/// says whether the locked file is known to be new.
+fn lock_lease(path: &Path, create: bool) -> Result<(Lease, bool)> {
+    use std::time::{Duration, Instant};
+
+    let mut open = OpenOptions::new();
+    open.read(true).write(create);
+    let (mut lease, mut new) = if create {
+        match open.clone().create_new(true).open(path) {
+            Ok(file) => (file, true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (open.open(path)?, false),
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        (open.open(path)?, false)
+    };
+    let began = Instant::now();
+    loop {
+        match lease.try_lock() {
+            Ok(()) => return Ok((Lease(lease), new)),
+            Err(TryLockError::WouldBlock) if began.elapsed() < Duration::from_millis(250) => {}
+            Err(TryLockError::WouldBlock) => return Err(Error::Leased),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+        // A writer excludes even a shared lock. Only give a reader
+        // scanning an unanchored log a short chance to finish.
+        match lease.try_lock_shared() {
+            Ok(()) => drop(Lease(lease)),
+            Err(TryLockError::WouldBlock) => return Err(Error::Leased),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+        stop("waiting for a reader");
+        std::thread::sleep(Duration::from_millis(1));
+        // Reopen in case a deletion removed the file while we waited.
+        lease = open.open(path)?;
+        new = false;
+    }
+}
+
 /// The lease of the conversation in `dir`, to delete it: not with `acquire`,
 /// which would make one that is not there. `None` if it never had one.
 fn lease_there(dir: &Path) -> Result<Option<Lease>> {
-    let lease = match File::open(dir.join("lease")) {
-        Ok(lease) => lease,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    match lease.try_lock() {
-        Ok(()) => Ok(Some(Lease(lease))),
-        Err(TryLockError::WouldBlock) => Err(Error::Leased),
-        Err(TryLockError::Error(e)) => Err(e.into()),
+    match lock_lease(&dir.join("lease"), false) {
+        Ok((lease, _)) => Ok(Some(lease)),
+        Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -1506,6 +1527,30 @@ mod tests {
         assert_eq!(ends(&store, &conv), [0; 3]);
         child.goes_on();
         assert_eq!(ends(&store, &conv), [1; 3]);
+    }
+
+    #[test]
+    fn a_reader_checking_the_tail_does_not_turn_away_the_next_writer() {
+        let test = "jsonl::tests::a_reader_checking_the_tail_does_not_turn_away_the_next_writer";
+        if let Some(root) = stops::root() {
+            let store = JsonlStore::new(root);
+            store.acquire(&ConversationId("c".into())).unwrap();
+            return;
+        }
+        let (dir, conv, [store, _]) = two_events();
+        let path = dir.path().join("conversations/c");
+        fs::write(path.join("head"), "").unwrap();
+        // Hold the shared lock used by unanchored_head until the writer
+        // has actually met it, without depending on thread timing.
+        let reader = File::open(path.join("lease")).unwrap();
+        reader.try_lock_shared().unwrap();
+        // Even a reader that never lets go cannot make us wait forever.
+        assert!(matches!(store.acquire(&conv), Err(Error::Leased)));
+        let child = Child::stopped(test, dir.path(), "waiting for a reader");
+        reader.unlock().unwrap();
+        child.goes_on();
+        assert_eq!(read_head(&path).unwrap().seq, 2);
+        assert_eq!(ends(&store, &conv), [2; 3]);
     }
 
     #[test]
