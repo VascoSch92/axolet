@@ -9,7 +9,7 @@
 </p>
 
 > [!WARNING]
-> **axolet is in beta.** Things can still break or change.
+> **axolet is an alpha.** Commands and file formats can still change.
 > [Tell us what you find](https://github.com/VascoSch92/axolet/issues).
 
 axolet — a personal, self-improving, plugin-based agent harness.
