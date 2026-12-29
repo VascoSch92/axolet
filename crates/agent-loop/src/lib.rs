@@ -631,6 +631,7 @@ impl AgentLoop {
             self.fences.insert(c.clone(), fence);
         }
         let mut open: Option<Open> = None;
+        let mut missing_end = None;
         let mut unfinished: Vec<CallId> = Vec::new();
         let mut allowed = (Allow::Ask, String::new());
         let mut files = HashSet::new();
@@ -643,8 +644,19 @@ impl AgentLoop {
             next = last.seq + 1;
             for e in &events {
                 match (&e.body, &mut open) {
-                    (Body::InputUser(_), None) => open = Some(Open::new(e)),
-                    (Body::TurnEnded(_), _) => open = None,
+                    (Body::InputUser(_), None) => {
+                        missing_end = None;
+                        open = Some(Open::new(e));
+                    }
+                    (Body::TurnEnded(end), _) => {
+                        open = None;
+                        missing_end = Some(end.reason);
+                    }
+                    (Body::ConversationState(ConversationState::Ended { reason }), None)
+                        if missing_end == Some(*reason) =>
+                    {
+                        missing_end = None;
+                    }
                     (_, Some(o)) => o.observe(e),
                     _ => {}
                 }
@@ -671,7 +683,12 @@ impl AgentLoop {
         }
         lock(&self.allowed).insert(c.clone(), allowed);
         lock(&self.files).insert(c.clone(), files);
+        // A crash between TurnEnded and its state leaves no turn to
+        // resume. Publish the original outcome once under this lease.
         if open.is_none() && unfinished.is_empty() {
+            if let Some(reason) = missing_end {
+                self.state(c, ConversationState::Ended { reason })?;
+            }
             return Ok(false);
         }
         self.state(c, ConversationState::Recovering)?;
