@@ -327,8 +327,8 @@ pub struct Report {
     /// In and out. Of a run that had to stop for the tokens that were left, it
     /// is all of those at least: a reply that was cut may not say what it took.
     pub tokens: u64,
-    /// The model answered, and its server did not say how many tokens that
-    /// took. A run that ended before any answer took none.
+    /// At least one count was missing or estimated. A run with no
+    /// model reply and no partial retry spent no reported tokens.
     pub uncounted: bool,
     pub wall_ms: u64,
 }
@@ -953,12 +953,13 @@ impl Runs {
         let reason = ended?.expect("a message opens a turn");
         let outage = agent.unanswered().is_some_and(|f| kernel::outage(&f));
         let cut = agent.cut();
+        let unmetered_cut = agent.unmetered_cut();
         // It gives up the lease.
         drop(agent);
 
         let events = shared.log.read(id, 1, u32::MAX)?;
         let tokens = events.iter().filter_map(|e| e.body.tokens());
-        let answered = tokens.clone().next().is_some();
+        let uncounted = unmetered_cut || tokens.clone().any(|t| !t.complete);
         let tokens = tokens.map(|t| t.input + t.output);
         let over = workspace.over();
         let ended = RunEnded {
@@ -982,7 +983,7 @@ impl Runs {
             } else {
                 ended.tokens
             },
-            uncounted: answered && ended.tokens == 0,
+            uncounted,
             wall_ms: ended.wall_ms,
         })
     }

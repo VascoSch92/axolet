@@ -42,6 +42,8 @@ interface wire-types {
     tool-calls: string,
     input-tokens: u32,
     output-tokens: u32,
+    /// Both counts were explicitly reported and fit, even if zero.
+    usage-complete: bool,
     /// Of the output tokens, those the model spent reasoning. 0 if the
     /// provider doesn't say.
     reasoning-tokens: u32,
@@ -51,6 +53,17 @@ interface wire-types {
     /// JSON: what the adapter wants back with this reply in later requests
     /// to the same model, such as the model's reasoning. The log keeps it,
     /// and the messages builder passes it on unread. Empty for nothing.
+    echo: string,
+  }
+
+  /// For loading existing components whose zeroes can also mean missing.
+  record legacy-model-response {
+    content: string,
+    tool-calls: string,
+    input-tokens: u32,
+    output-tokens: u32,
+    reasoning-tokens: u32,
+    reasoning: string,
     echo: string,
   }
 
@@ -347,6 +360,14 @@ world driver {
   use types.{seqno};
   use plugin-types.{step-outcome};
   export step: func(at: seqno) -> step-outcome;
+}
+
+/// Compatibility with adapters built before usage completeness was recorded.
+world legacy-model-adapter {
+  use wire-types.{http-request, http-response, model-request, legacy-model-response, model-piece};
+  export encode: func(req: model-request) -> result<http-request, string>;
+  export decode: func(resp: http-response) -> result<legacy-model-response, string>;
+  export piece: func(events: list<string>) -> result<model-piece, string>;
 }
 
 /// Model adapter: translates between the normalized request and one provider's
