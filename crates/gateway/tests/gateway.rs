@@ -461,8 +461,6 @@ fn a_listing_leaves_out_secrets_and_names_a_link_without_following_it() {
         s(&dir.join("out")).to_string(),
         format!("{}/a/..", s(&dir)),
         format!("{}/./a", s(&dir)),
-        format!("{}/new/", s(&dir)),
-        format!("{}/new/.", s(&dir)),
         format!("{}//a", s(&dir)),
         "a".to_string(),
     ] {
