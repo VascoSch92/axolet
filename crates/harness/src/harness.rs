@@ -652,6 +652,7 @@ mod tests {
                 model: "m".into(),
                 response: reply.clone(),
                 tokens: types::Tokens {
+                    complete: true,
                     input: 1,
                     output: 1,
                     reasoning: 0,

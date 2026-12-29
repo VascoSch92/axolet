@@ -299,6 +299,11 @@ impl Guest for ModelHttp {
         Ok(ModelResponse {
             content: content.into(),
             tool_calls: Value::from(calls).to_string(),
+            usage_complete: ["prompt_tokens", "completion_tokens"].iter().all(|key| {
+                v["usage"][*key]
+                    .as_u64()
+                    .is_some_and(|n| u32::try_from(n).is_ok())
+            }),
             input_tokens: tokens(&v["usage"]["prompt_tokens"]),
             output_tokens: tokens(&v["usage"]["completion_tokens"]),
             reasoning_tokens: tokens(&v["usage"]["completion_tokens_details"]["reasoning_tokens"]),

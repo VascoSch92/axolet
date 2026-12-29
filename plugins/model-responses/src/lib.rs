@@ -203,6 +203,11 @@ impl Guest for ModelResponses {
             tool_calls: Value::from(calls).to_string(),
             echo: Value::from(std::mem::take(output)).to_string(),
             // These count the cached and the reasoning tokens too.
+            usage_complete: ["input_tokens", "output_tokens"].iter().all(|key| {
+                v["usage"][*key]
+                    .as_u64()
+                    .is_some_and(|n| u32::try_from(n).is_ok())
+            }),
             input_tokens: tokens(&v["usage"]["input_tokens"]),
             output_tokens: tokens(&v["usage"]["output_tokens"]),
             reasoning_tokens: tokens(&v["usage"]["output_tokens_details"]["reasoning_tokens"]),
