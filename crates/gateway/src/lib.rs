@@ -84,7 +84,6 @@ use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::pin::pin;
 use std::process::{self, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1550,22 +1549,17 @@ fn create_new(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// Replaces the file at `path` with one holding `data`, with the same
 /// permissions, by renaming a new file in the same directory over it.
 fn replace(path: &Path, data: &[u8]) -> Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = path.file_name().ok_or_else(|| failed("no file name"))?;
-    let tmp = path.with_file_name(format!(
-        ".{}.axolet-{}-{}",
-        name.to_string_lossy(),
-        process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    replace_with(path, data, tempfile::Builder::new().prefix(".axolet-"))
+}
+
+fn replace_with(path: &Path, data: &[u8], builder: &tempfile::Builder<'_, '_>) -> Result<()> {
+    let dir = path.parent().ok_or_else(|| failed("no file name"))?;
     let perms = fs::symlink_metadata(path).map_err(failed)?.permissions();
-    let written = create_new(&tmp, data)
-        .and_then(|()| fs::set_permissions(&tmp, perms))
-        .and_then(|()| fs::rename(&tmp, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    written.map_err(failed)
+    let mut tmp = builder.tempfile_in(dir).map_err(failed)?;
+    tmp.write_all(data).map_err(failed)?;
+    tmp.as_file().set_permissions(perms).map_err(failed)?;
+    tmp.persist(path).map_err(failed)?;
+    Ok(())
 }
 
 /// A file's version: the first 8 bytes of the SHA-256 of its contents.
@@ -1630,7 +1624,48 @@ fn mask(bytes: &[u8], values: &[&str], cut: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EventStream, mask};
+    use super::{EventStream, mask, replace, replace_with};
+    use std::fs;
+
+    #[test]
+    fn a_collision_leaves_both_files_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("note");
+        let tmp = dir.path().join(".existing");
+        fs::write(&path, b"original").unwrap();
+        fs::write(&tmp, b"existing").unwrap();
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".existing").rand_bytes(0);
+        assert!(replace_with(&path, b"new", &builder).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"original");
+        assert_eq!(fs::read(tmp).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn a_failed_rename_cleans_up_the_new_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("directory");
+        fs::create_dir(&path).unwrap();
+        assert!(replace(&path, b"new").is_err());
+        assert!(path.is_dir());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_keeps_the_permissions_and_swaps_the_inode() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script");
+        fs::write(&path, b"original").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        let before = fs::metadata(&path).unwrap();
+        replace(&path, b"new").unwrap();
+        let after = fs::metadata(&path).unwrap();
+        assert_ne!(after.ino(), before.ino());
+        assert_eq!(after.mode(), before.mode());
+        assert_eq!(fs::read(path).unwrap(), b"new");
+    }
 
     #[test]
     fn an_event_stream_gives_each_events_data_however_it_is_cut() {

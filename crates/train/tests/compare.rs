@@ -127,6 +127,8 @@ struct Made<'a> {
     does: &'a dyn Fn(Paired) -> (RunEnd, bool, Option<bool>, u64),
     /// How many it carries out before axolet is stopped.
     most: usize,
+    partial: Option<Side>,
+    legacy: bool,
     /// Whether the agent had begun in the one that was stopped.
     began: bool,
     ran: Vec<(Paired, u64)>,
@@ -160,7 +162,7 @@ impl FreshRuns for Made<'_> {
             outage,
             passed,
             tokens,
-            uncounted: tokens == 0,
+            uncounted: (!self.legacy).then_some(tokens == 0 || self.partial == Some(of.side)),
             wall_ms: 1,
         })
     }
@@ -178,6 +180,8 @@ fn made(does: &dyn Fn(Paired) -> (RunEnd, bool, Option<bool>, u64)) -> Made<'_> 
     Made {
         does,
         most: usize::MAX,
+        partial: None,
+        legacy: false,
         began: true,
         ran: vec![],
         begins: vec![],
@@ -444,6 +448,7 @@ fn the_tokens_of_a_decision_are_counted_over_a_stop() {
     let dir = opened();
     let mut fresh = made(&fixes);
     fresh.most = 2;
+    fresh.partial = Some(Side::Main);
     assert!(asks(dir.path(), &r, ONE, &no_replay, &mut fresh).is_err());
     let left = |fresh: &Made| fresh.ran.iter().map(|ran| ran.1).collect::<Vec<_>>();
     assert_eq!(left(&fresh), [45, 35]);
@@ -456,6 +461,44 @@ fn the_tokens_of_a_decision_are_counted_over_a_stop() {
         (vec![25, 15, 5], vec![(12, 2)])
     );
     assert_eq!(fresh.ended, ["query Tokens"]);
+}
+
+#[test]
+fn a_cap_cannot_trust_a_legacy_total_when_resuming() {
+    for legacy in [false, true] {
+        let mut r = recipe();
+        r.objective.cost_cap = Some(CostCap(0));
+        let dir = opened();
+        let mut fresh = made(&fixes);
+        fresh.legacy = legacy;
+        fresh.most = 2;
+        assert!(asks(dir.path(), &r, ONE, &no_replay, &mut fresh).is_err());
+        let mut resume = made(&fixes);
+        resume.began = false;
+        let verdict = asks(dir.path(), &r, ONE, &no_replay, &mut resume).unwrap();
+        assert_eq!(verdict, if legacy { Reject } else { Accept });
+    }
+}
+
+#[test]
+fn a_cap_requires_complete_counts_on_both_sides_even_with_positive_totals() {
+    for partial in [None, Some(Side::Main), Some(Side::Candidate)] {
+        for capped in [false, true] {
+            let mut r = recipe();
+            r.objective.cost_cap = capped.then_some(CostCap(0));
+            let mut fresh = made(&fixes);
+            fresh.partial = partial;
+            let verdict = asks(opened().path(), &r, ONE, &no_replay, &mut fresh).unwrap();
+            assert_eq!(
+                verdict,
+                if capped && partial.is_some() {
+                    Reject
+                } else {
+                    Accept
+                }
+            );
+        }
+    }
 }
 
 #[test]
