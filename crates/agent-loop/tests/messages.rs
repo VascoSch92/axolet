@@ -38,6 +38,7 @@ const LIMITS: Limits = Limits {
     memory_bytes: 64 << 20,
 };
 
+mod answers;
 mod held;
 
 use held::Held;
@@ -589,8 +590,9 @@ fn a_reply_with_a_read_and_a_refused_call_then_a_reply_is_a_chat() {
     inbox.send(InboxItem::Message(
         "What is in a.txt? Then delete it.".into(),
     ));
-    inbox.send(InboxItem::Answer(id("2.1.2"), UserAnswer::Deny));
+    let replies = answers::respond(&d.root, &inbox, [(id("2.1.2"), UserAnswer::Deny)]);
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+    replies.join().unwrap();
     let bodies = server.bodies();
     let ms = messages(&bodies[1]);
     assert_eq!(roles(&ms), ["system", "user", "assistant", "tool", "tool"]);
@@ -651,14 +653,18 @@ fn every_way_a_call_ends_gets_an_answer_the_model_understands() {
     inbox.send(InboxItem::Message("First.".into()));
     inbox.send(InboxItem::Message("Second.".into()));
     let edit = json!({"command": "echo two", "cwd": d.work.to_str().unwrap()}).to_string();
-    inbox.send(InboxItem::Answer(
-        id("2.1.3"),
-        UserAnswer::Edit(edit.clone()),
-    ));
-    inbox.send(InboxItem::Answer(id("2.1.3"), UserAnswer::Allow));
-    // 1.1.4 gets no answer, and its ask expires.
-    inbox.send(InboxItem::Answer(id("2.1.5"), UserAnswer::Deny));
+    let replies = answers::respond(
+        &d.root,
+        &inbox,
+        [
+            (id("2.1.3"), UserAnswer::Edit(edit.clone())),
+            (id("2.1.3"), UserAnswer::Allow),
+            // 2.1.4 gets no answer, and its ask expires.
+            (id("2.1.5"), UserAnswer::Deny),
+        ],
+    );
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+    replies.join().unwrap();
 
     // The next turn: you stop it while its call asks.
     inbox.send(InboxItem::Message("Third.".into()));
@@ -738,8 +744,9 @@ fn a_turn_resumed_after_a_crash_in_a_batch_answers_every_call() {
     let (mut agent, _) = start(&d, server.port, setup);
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Go.".into()));
-    inbox.send(InboxItem::Answer(id("2.1.2"), UserAnswer::Allow));
+    let replies = answers::respond(&d.root, &inbox, [(id("2.1.2"), UserAnswer::Allow)]);
     assert!(agent.turn(&conv(), &inbox).is_err());
+    replies.join().unwrap();
     // The next turn recovers the conversation and resumes the turn.
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
     let ms = messages(&server.bodies()[1]);

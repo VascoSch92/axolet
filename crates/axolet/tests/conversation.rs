@@ -262,11 +262,11 @@ fn until_ended(sub: &mut Subscription, mut on_ask: impl FnMut(&Event)) -> Vec<Ev
     }
 }
 
-/// Reads `sub` until the first ask, and returns its call.
-fn until_ask(sub: &mut Subscription) -> CallId {
+/// Reads `sub` until the first ask, and returns its call and sequence number.
+fn until_ask(sub: &mut Subscription) -> (CallId, types::Seq) {
     loop {
         match block_on(sub.next()) {
-            Some(Ok(SubscriptionItem::Event(e))) if is_ask(&e) => return e.call.unwrap(),
+            Some(Ok(SubscriptionItem::Event(e))) if is_ask(&e) => return (e.call.unwrap(), e.seq),
             Some(Ok(SubscriptionItem::Event(e))) => assert!(!matches!(e.body, Body::TurnEnded(_))),
             other => panic!("unexpected {other:?}"),
         }
@@ -326,7 +326,7 @@ fn a_conversation_runs_through_the_api_with_an_answered_and_an_expired_ask() {
         let call = e.call.clone().unwrap();
         // The first ask is answered; the second waits until it expires.
         if asked.is_empty() {
-            c.answer(&call, UserAnswer::Allow).unwrap();
+            c.answer(&call, e.seq, UserAnswer::Allow).unwrap();
         }
         asked.push(call);
     });
@@ -356,12 +356,55 @@ fn a_conversation_runs_through_the_api_with_an_answered_and_an_expired_ask() {
     assert_eq!(c.state().unwrap(), ended_with(EndReason::Completed));
 
     // Only a call that is asking takes an answer (V1).
-    for call in &asked {
+    for e in events.iter().filter(|e| is_ask(e)) {
         assert!(matches!(
-            c.answer(call, UserAnswer::Allow),
+            c.answer(e.call.as_ref().unwrap(), e.seq, UserAnswer::Allow),
             Err(Error::NotAsking(_))
         ));
     }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_delayed_answer_cannot_approve_or_deny_an_edit() {
+    let d = dirs();
+    let original = d.work.join("original");
+    let edited = d.work.join("edited");
+    let (port, server) = serve(vec![
+        reply("", &[fs_write(&original, "first")]),
+        reply("done", &[]),
+    ]);
+    let h = harness(&d, port);
+    let c = h.start(ConversationSpec::new(&d.work)).unwrap();
+    let mut first = c.subscribe(1).unwrap();
+    let mut second = c.subscribe(1).unwrap();
+    c.send("Write the file.").unwrap();
+    let (call, old) = until_ask(&mut first);
+    assert_eq!(until_ask(&mut second), (call.clone(), old));
+
+    let args = fs_write(&edited, "second").1.to_string();
+    c.answer(&call, old, UserAnswer::Edit(args)).unwrap();
+    let (again, new) = until_ask(&mut first);
+    assert_eq!(again, call);
+    assert!(new > old);
+    // The other client is still displaying the original prompt.
+    for stale in [UserAnswer::Allow, UserAnswer::Deny] {
+        assert!(matches!(
+            c.answer(&call, old, stale),
+            Err(Error::NotAsking(_))
+        ));
+    }
+    assert!(!edited.exists());
+    c.answer(&call, new, UserAnswer::Allow).unwrap();
+    let events = until_ended(&mut first, |e| panic!("unexpected ask {e:?}"));
+    let states: Vec<_> = final_states(&events)
+        .into_iter()
+        .filter(|(id, _)| id == &call)
+        .collect();
+    assert_eq!(states, [(call, CallState::Done)]);
+    assert!(!original.exists());
+    assert_eq!(fs::read_to_string(edited).unwrap(), "second");
+    assert_eq!(server.join().unwrap(), 2);
 }
 
 #[test]
@@ -378,7 +421,7 @@ fn a_resumed_conversation_is_watched_without_the_lease_and_sending_takes_it() {
     let running = h.start(ConversationSpec::new(&d.work)).unwrap();
     let mut sub = running.subscribe(1).unwrap();
     running.send("Write a.txt.").unwrap();
-    let call = until_ask(&mut sub);
+    let (call, seq) = until_ask(&mut sub);
 
     // Another handle on it watches, and can't act while the first holds
     // the lease.
@@ -389,12 +432,12 @@ fn a_resumed_conversation_is_watched_without_the_lease_and_sending_takes_it() {
     assert!(matches!(watcher.send("me too"), Err(Error::Leased)));
     assert!(matches!(watcher.steer("this way"), Err(Error::Leased)));
     assert!(matches!(
-        watcher.answer(&call, UserAnswer::Allow),
+        watcher.answer(&call, seq, UserAnswer::Allow),
         Err(Error::Leased)
     ));
 
     // The watcher sees the turn go on and end.
-    running.answer(&call, UserAnswer::Allow).unwrap();
+    running.answer(&call, seq, UserAnswer::Allow).unwrap();
     watch_until(&mut watch, &ended_with(EndReason::Completed));
     let events = until_ended(&mut sub, |e| panic!("asked {e:?}"));
     assert_eq!(ended(&events), [EndReason::Completed]);
@@ -423,7 +466,7 @@ fn stop_cancels_an_asking_call_and_a_stop_while_idle_stops_nothing() {
     let c = h.start(ConversationSpec::new(&d.work)).unwrap();
     let mut sub = c.subscribe(1).unwrap();
     c.send("Run true.").unwrap();
-    let call = until_ask(&mut sub);
+    let (call, _) = until_ask(&mut sub);
     c.stop().unwrap();
     let events = until_ended(&mut sub, |e| panic!("asked {e:?}"));
     assert_eq!(final_states(&events), [(call, CallState::Cancelled)]);
@@ -485,7 +528,7 @@ fn a_read_inside_the_workspace_does_not_ask() {
     let mut asked = Vec::new();
     let events = until_ended(&mut sub, |e| {
         let call = e.call.clone().unwrap();
-        c.answer(&call, UserAnswer::Deny).unwrap();
+        c.answer(&call, e.seq, UserAnswer::Deny).unwrap();
         asked.push(call);
     });
     // Only `.env` asked, and the answer was no.
@@ -551,7 +594,7 @@ fn what_you_allow_answers_its_asks_and_lasts() {
     c.send("Write.").unwrap();
     let mut asked = 0;
     let events = until_ended(&mut sub, |e| {
-        c.answer(e.call.as_ref().unwrap(), UserAnswer::Deny)
+        c.answer(e.call.as_ref().unwrap(), e.seq, UserAnswer::Deny)
             .unwrap();
         asked += 1;
     });
@@ -690,7 +733,7 @@ fn a_directory_outside_the_workspace_asks() {
             0 => UserAnswer::Allow,
             _ => UserAnswer::Deny,
         };
-        c.answer(&call, answer).unwrap();
+        c.answer(&call, e.seq, answer).unwrap();
         asked.push(call);
     });
     let [list, search] = &asked[..] else {
@@ -754,9 +797,9 @@ fn stream_carries_a_commands_output_as_it_runs() {
     let c = h.start(ConversationSpec::new(&d.work)).unwrap();
     let mut sub = c.subscribe(1).unwrap();
     c.send("Print.").unwrap();
-    let call = until_ask(&mut sub);
+    let (call, seq) = until_ask(&mut sub);
     let stream = c.stream(&call);
-    c.answer(&call, UserAnswer::Allow).unwrap();
+    c.answer(&call, seq, UserAnswer::Allow).unwrap();
     // The stream ends with the turn.
     let chunks: Vec<Chunk> = stream.iter().collect();
     let joined = |pipe| -> Vec<u8> {
@@ -792,15 +835,15 @@ fn a_stream_asked_for_late_has_all_the_call_put_out() {
     let c = h.start(ConversationSpec::new(&d.work)).unwrap();
     let mut sub = c.subscribe(1).unwrap();
     c.send("Print.").unwrap();
-    let one = until_ask(&mut sub);
-    c.answer(&one, UserAnswer::Allow).unwrap();
+    let (one, seq) = until_ask(&mut sub);
+    c.answer(&one, seq, UserAnswer::Allow).unwrap();
     // The turn waits at the second command: the first is over, and nobody
     // asked for its stream.
-    let two = until_ask(&mut sub);
+    let (two, seq) = until_ask(&mut sub);
     let first = c.stream(&one);
-    c.answer(&two, UserAnswer::Allow).unwrap();
-    let three = until_ask(&mut sub);
-    c.answer(&three, UserAnswer::Allow).unwrap();
+    c.answer(&two, seq, UserAnswer::Allow).unwrap();
+    let (three, seq) = until_ask(&mut sub);
+    c.answer(&three, seq, UserAnswer::Allow).unwrap();
     until_ended(&mut sub, |e| panic!("asked {e:?}"));
     let all =
         |stream: Receiver<Chunk>| -> Vec<u8> { stream.iter().flat_map(|c| c.bytes).collect() };
@@ -906,7 +949,7 @@ fn a_secret_set_with_the_cli_is_used_and_never_shown() {
     let mut sub = c.subscribe(1).unwrap();
     c.send("Echo the token, twice.").unwrap();
     let events = until_ended(&mut sub, |e| {
-        c.answer(&e.call.clone().unwrap(), UserAnswer::Allow)
+        c.answer(&e.call.clone().unwrap(), e.seq, UserAnswer::Allow)
             .unwrap();
     });
     assert_eq!(ended(&events), [EndReason::Completed]);
@@ -1289,7 +1332,7 @@ fn a_version_decides_the_calls_in_a_log_again_and_is_scored_by_your_answers() {
                 true => UserAnswer::Allow,
                 false => UserAnswer::Deny,
             };
-            c.answer(e.call.as_ref().unwrap(), answer).unwrap();
+            c.answer(e.call.as_ref().unwrap(), e.seq, answer).unwrap();
         });
         assert!(answers.next().is_none(), "an ask too few");
         watch_until(&mut c.watch().unwrap(), &ended_with(EndReason::Completed));
