@@ -4657,11 +4657,11 @@ fn control_goes_through_its_pages_and_gives_the_terminal_back() {
     });
     // A click on the name, on the first card, on the conversation, and on its first part.
     assert_eq!(mouse(&s), vt100::MouseProtocolMode::ButtonMotion);
-    s.send("\x1b[<0;5;1M");
+    s.send("\x1b[<0;5;1M\x1b[<0;5;1m");
     s.shows("0 envs");
-    s.send("\x1b[<0;5;3M");
+    s.send("\x1b[<0;5;3M\x1b[<0;5;3m");
     s.shows("Trajectories 1");
-    s.send("\x1b[<0;5;4M");
+    s.send("\x1b[<0;5;4M\x1b[<0;5;4m");
     s.shows("▸ User");
     s.send("\x1b[<0;5;6M\x1b[<0;5;6m");
     s.shows("▾ User");

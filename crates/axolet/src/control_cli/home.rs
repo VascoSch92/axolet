@@ -272,9 +272,18 @@ impl Control {
             names[k] = names[k - 1] + (lens[k - 1] + 1) * usize::from(lens[k - 1] > 0);
         }
         let high = usize::from(area.height);
-        let top = self
-            .place()
-            .map_or(0, |(k, row)| (names[k] + row + 2).saturating_sub(high));
+        let all: usize = lens.iter().map(|len| len + usize::from(*len > 0)).sum();
+        let place = self.place();
+        // Once another one is chosen, and only then: you may scroll it away.
+        if let Some((k, row)) = place.filter(|_| place != self.was) {
+            // The first of a list with its name.
+            let first = names[k] + row + usize::from(row > 0);
+            let last = names[k] + row + 2;
+            self.away = self.away.min(first).max(last.saturating_sub(high));
+        }
+        self.was = place;
+        self.away = self.away.min(all.saturating_sub(high));
+        let top = self.away;
         for k in (0..names.len()).filter(|k| lens[*k] > 0) {
             let y = |row: usize| area.y + (row.clamp(top, top + high) - top) as u16;
             let (name, first) = (names[k], names[k] + 1);
