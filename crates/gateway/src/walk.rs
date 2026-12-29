@@ -2,16 +2,11 @@
 //!
 //! Between the moment a name is listed and the moment it is opened, what
 //! it names can be replaced: a directory or a file by a link that leads
-//! out, a file by a FIFO that never answers. So only the directory asked
-//! for is opened by its path. Everything below it is opened from its
-//! parent's descriptor, without following a link and without waiting, and
-//! the open handle says what it is. A directory that is moved while it is
-//! read is still read where it is.
-//!
-//! One gap stays, the one `read_file` has. The directory asked for is
-//! opened by its path after the check that the path is canonical. A link
-//! at its end is not followed, but a directory above it that is replaced
-//! by a link between the check and the open is.
+//! out, a file by a FIFO that never answers. A listing and a search open
+//! even the directory asked for one component at a time. Every file below
+//! it is opened from its parent's descriptor, without following a link and
+//! without waiting, and the open handle says what it is. A directory that
+//! is moved while it is read is still read where it is.
 
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File};
@@ -55,7 +50,7 @@ const FILE: OFlags = OFlags::RDONLY
 
 /// The entries of the directory at `path`: the first `limit` by name.
 pub(crate) fn list(path: &str, limit: usize) -> Result<Listing> {
-    let dir = rustix::fs::open(path, DIR, Mode::empty()).map_err(failed)?;
+    let dir = crate::target::readable(Path::new(path))?;
     let mut found = Listing::default();
     for (name, kind) in entries(&dir).map_err(failed)? {
         let name = name.to_string_lossy().into_owned();
@@ -79,7 +74,7 @@ pub(crate) fn search(
     text: &[u8],
     limit: usize,
 ) -> Result<Matches> {
-    let dir = rustix::fs::open(path, DIR, Mode::empty()).map_err(failed)?;
+    let dir = crate::target::readable(Path::new(path))?;
     let top = entries(&dir).map_err(failed)?;
     let mut search = Search {
         live,

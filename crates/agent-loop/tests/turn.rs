@@ -200,6 +200,8 @@ struct Setup {
     tools: Vec<&'static str>,
     /// Bytes the loop's blob store refuses to keep.
     refused_blob: Option<&'static str>,
+    /// If set, tools may use only file effects in this workspace.
+    file_tools: Option<PathBuf>,
     /// What sees a reply as it is streamed.
     tap: Option<Tap>,
 }
@@ -226,6 +228,7 @@ impl Default for Setup {
             adapter: "model-http",
             tools: vec!["tool-fs", "tool-shell"],
             refused_blob: None,
+            file_tools: None,
             tap: None,
         }
     }
@@ -317,7 +320,11 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             })
             .collect(),
     };
-    let gateway = Gateway::new(Box::new(UnconfinedBackend), Box::new(Vault)).unwrap();
+    let gateway = match s.file_tools {
+        Some(work) => Gateway::for_file_tools(&work, Box::new(Vault)),
+        None => Gateway::new(Box::new(UnconfinedBackend), Box::new(Vault)),
+    }
+    .unwrap();
     let gateway = Arc::new(match s.tap {
         Some(tap) => gateway.with_tap(tap),
         None => gateway,
@@ -588,6 +595,85 @@ fn every_effect_follows_its_granted_event_and_every_call_ends_once() {
         "{}",
         bodies[1]
     );
+}
+
+/// Keep the shell tool loaded and grant every call. Only the gateway
+/// stands between an approved call and its effects.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn file_tools_keep_granted_calls_in_the_workspace() {
+    let d = dirs();
+    let source = d.work.with_file_name("source");
+    fs::create_dir(&source).unwrap();
+    let protected = [
+        source.join("gate.rs"),
+        source.join("axolet.toml"),
+        d.root.join("ledger.jsonl"),
+    ];
+    let file = d.work.join("note");
+    let mut calls = vec![(
+        "fs",
+        json!({"op": "write_file", "path": file, "content": "ok"}),
+    )];
+    for path in &protected {
+        fs::write(path, b"keep").unwrap();
+        calls.push((
+            "fs",
+            json!({
+                "op": "edit_file", "path": path,
+                "old_text": "keep", "new_text": "changed"
+            }),
+        ));
+    }
+    let extra = source.join("new.rs");
+    calls.push((
+        "fs",
+        json!({"op": "write_file", "path": extra, "content": "added"}),
+    ));
+    calls.push((
+        "shell",
+        json!({"command": "echo ran > marker", "cwd": d.work}),
+    ));
+    let setup = Setup {
+        file_tools: Some(d.work.clone()),
+        ..Setup::default()
+    };
+    let (end, log, requests) = agent_turn(&d, setup, vec![reply("", &calls), reply("done", &[])]);
+    assert_eq!(end, EndReason::Completed);
+    assert_eq!(requests.len(), 2);
+
+    assert_eq!(fs::read(file).unwrap(), b"ok");
+    for path in protected {
+        assert_eq!(fs::read(path).unwrap(), b"keep");
+    }
+    assert!(!extra.exists());
+    assert!(!d.work.join("marker").exists());
+
+    verifies(&JsonlStore::new(&d.root));
+    let states = final_states(&log);
+    let tools: Vec<_> = log
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::CallDeclared(d) if d.tool == "fs" || d.tool == "shell" => e.call.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tools.len(), calls.len());
+    assert_eq!(states[tools[0]], CallState::Done);
+    for (call, (tool, _)) in tools.into_iter().zip(calls).skip(1) {
+        assert_eq!(states[call], CallState::Failed);
+        let failed = position(&log, |e| is_state(e, call, CallState::Failed));
+        let Body::CallState(state) = &log[failed].body else {
+            unreachable!()
+        };
+        let why = state.reason.as_deref().unwrap();
+        let expected = if tool == "shell" {
+            "commands are disabled for file tools"
+        } else {
+            "outside the workspace"
+        };
+        assert!(why.contains(expected), "{call:?} failed for {why}");
+    }
 }
 
 #[test]
