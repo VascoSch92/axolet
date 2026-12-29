@@ -1011,6 +1011,21 @@ fn what_passes_lands_on_main_as_it_was_checked() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn promotion_cleans_up_a_candidate_whose_directory_was_deleted() {
+    let w = World::built();
+    let (id, approved) = w.notes();
+    let dir = w.found(&id).dir.unwrap();
+    let passed = w.gate(&id).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+
+    w.versions.promote(passed, None, &w.ledger).unwrap();
+    assert_eq!(w.main(), approved);
+    assert!(w.versions.candidates(&w.ledger).unwrap().is_empty());
+    assert_eq!(git(&w.source, &["worktree", "list"]).lines().count(), 1);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn promotion_preserves_a_branch_checked_out_twice() {
     let w = World::built();
     let (id, approved) = w.notes();

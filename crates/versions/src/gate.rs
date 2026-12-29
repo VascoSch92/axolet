@@ -1240,10 +1240,18 @@ impl Versions {
     /// approved tip first. Git then holds the branch lock while we check
     /// the worktree and remove it. Closing stdin without commit aborts.
     fn clean_promoted(&self, approved: &Candidate) {
-        // Prepare in the candidate's worktree so Git locks its symbolic
-        // HEAD too. A checkout must not detach it during removal.
+        // Git can still list a worktree after its directory was deleted.
+        // In that case the main repository can lock the branch and remove
+        // the stale registration. A live worktree needs its HEAD locked too.
+        let missing = |dir: &Path| {
+            dir.symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
+        let stale = approved.dir.as_deref().is_some_and(missing);
         let mut update = git(&self.git_dir);
-        if let Some(dir) = &approved.dir {
+        if let Some(dir) = &approved.dir
+            && !stale
+        {
             update.arg("--git-dir").arg(dir.join(".git"));
         }
         let Ok(mut child) = update
@@ -1286,6 +1294,10 @@ impl Versions {
                 return Ok(());
             }
             if let Some(dir) = &approved.dir {
+                // A checkout that reappeared has no HEAD lock from us.
+                if stale && !missing(dir) {
+                    return Ok(());
+                }
                 let mut remove = self.tree();
                 remove.args(["worktree", "remove"]).arg(dir);
                 said(remove, "worktree remove").map_err(io::Error::other)?;
