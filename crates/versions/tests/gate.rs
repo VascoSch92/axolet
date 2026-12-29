@@ -1009,6 +1009,55 @@ fn what_passes_lands_on_main_as_it_was_checked() {
     assert_eq!(w.states(&id), twice);
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn promotion_preserves_a_commit_made_during_the_fast_forward() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = World::built();
+    let (id, approved) = w.notes();
+    let dir = w.found(&id).dir.unwrap();
+    let passed = w.gate(&id).unwrap();
+
+    // Run the competing commit after main moves, before cleanup.
+    let hooks = w.source.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    git(
+        &w.source,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    git(
+        &w.source,
+        &["config", "test.candidate", dir.to_str().unwrap()],
+    );
+    let hook = hooks.join("post-merge");
+    fs::write(
+        &hook,
+        r#"#!/bin/sh
+set -eu
+dir=$(git config test.candidate)
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+cd "$dir"
+echo later > later.txt
+git add later.txt
+git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m later
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    w.versions.promote(passed, None, &w.ledger).unwrap();
+    assert_eq!(w.main(), approved);
+    let end = w.ledger.history(&id).unwrap().pop().unwrap().change;
+    assert_eq!((end.state, end.commit), (Accepted, Some(approved.clone())));
+    let draft = w.found(&id);
+    assert_eq!(draft.state, Draft);
+    assert_ne!(draft.commit, approved);
+    assert_eq!(draft.dir.as_ref(), Some(&dir));
+    assert_eq!(git(&dir, &["show", "HEAD:later.txt"]), "later");
+}
+
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_stop_ends_a_candidate_that_is_at_the_gate() {
