@@ -141,6 +141,9 @@ impl Log {
             gone: false,
             waker: None,
         }));
+        // An external writer never visits this list. Bound it even when
+        // readers reconnect repeatedly without a local append.
+        topic.inboxes.retain(|old| !lock(old).gone);
         topic.inboxes.push(Arc::clone(&inbox));
         drop(topic);
         Ok(Subscription {
@@ -349,6 +352,9 @@ impl Drop for Subscription {
         let mut inbox = lock(&self.inbox);
         inbox.gone = true;
         inbox.queue.clear();
+        let waker = inbox.waker.take();
+        drop(inbox);
+        drop(waker);
     }
 }
 

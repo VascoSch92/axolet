@@ -230,3 +230,45 @@ fn a_reader_catches_up_across_external_and_local_writers() {
         assert!(sub.poll_next(&mut cx).is_pending());
     }
 }
+
+#[test]
+fn an_external_append_wakes_the_reader_and_dropped_readers_release_their_wakers() {
+    use std::sync::mpsc;
+
+    struct Signal(mpsc::Sender<()>);
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            self.0.send(()).unwrap();
+        }
+    }
+
+    let dir = TempDir::new().unwrap();
+    let local = Log::new(Arc::new(JsonlStore::new(dir.path())));
+    let other = Log::new(Arc::new(JsonlStore::new(dir.path())));
+    let (tx, rx) = mpsc::channel();
+    let signal = Arc::new(Signal(tx));
+    let waker = Waker::from(signal.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut reader = local.subscribe(&conv(), 1).unwrap();
+    assert!(reader.poll_next(&mut cx).is_pending());
+    let fence = other.acquire(&conv()).unwrap();
+    let event = other.append(&conv(), draft(1), fence).unwrap();
+    other.release(&conv(), fence).unwrap();
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        reader.poll_next(&mut cx).map(|r| r.unwrap().unwrap()),
+        Poll::Ready(SubscriptionItem::Event(event))
+    );
+    drop(reader);
+
+    for _ in 0..100 {
+        let mut sub = local.subscribe(&conv(), 2).unwrap();
+        assert!(sub.poll_next(&mut cx).is_pending());
+    }
+    // The timer thread may still be processing cancellations.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while Arc::strong_count(&signal) > 2 && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(Arc::strong_count(&signal), 2);
+}
