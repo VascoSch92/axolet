@@ -170,6 +170,7 @@ fn a_redacted_conversation_verifies_and_replay_reports_what_is_gone() {
             model: "m".into(),
             response: secret.clone(),
             tokens: Tokens {
+                complete: true,
                 input: 10,
                 output: 5,
                 reasoning: 0,

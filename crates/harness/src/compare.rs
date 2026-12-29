@@ -157,7 +157,7 @@ impl FreshRuns for Running<'_> {
             outage: ran.outage,
             passed,
             tokens: ran.tokens,
-            uncounted: ran.uncounted,
+            uncounted: Some(ran.uncounted),
             wall_ms: ran.wall_ms,
         })
     }
@@ -187,9 +187,9 @@ impl FreshRuns for Running<'_> {
             ));
             if main == 0 || candidate == 0 {
                 (self.tell)(
-                    "The model's server does not say how many tokens each run takes, and a \
-                     version with such a run counts as 0. So gate.max_tokens counts too few, and \
-                     an objective.cost_cap does not hold: with one, the candidate is rejected."
+                    "At least one version has zero or incomplete token usage. The budget \
+                     includes known counts and estimates. With objective.cost_cap set, the \
+                     candidate is rejected."
                         .into(),
                 );
             }

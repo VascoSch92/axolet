@@ -892,6 +892,7 @@ mod tests {
                 model: "m".into(),
                 response: blob(&json!({"content": said, "tool_calls": acts}).to_string()),
                 tokens: Tokens {
+                    complete: true,
                     input: 100,
                     output: 20,
                     reasoning: thought.map_or(0, |_| 7),
