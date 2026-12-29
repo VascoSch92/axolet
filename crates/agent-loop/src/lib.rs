@@ -177,7 +177,7 @@ struct Heard {
     outage: Option<Failure>,
     /// The longest wait that ended with something of a reply.
     longest: Duration,
-    /// A provider cut a reply before the adapter could report usage.
+    /// At least one cutoff lacked complete provider usage.
     unmetered_cut: bool,
     /// See [`AgentLoop::cut`].
     cut: bool,
@@ -243,6 +243,7 @@ impl Open {
             (Body::ConversationState(ConversationState::Running { step }), _) => self.step = *step,
             // A tool's question to the model, spent once it may be sent.
             (Body::ModelRequest(_), _) => self.used.model_calls += 1,
+            (Body::ModelCut(r), _) => self.used.tokens += r.tokens.input + r.tokens.output,
             (Body::ModelAnswer(r), _) => self.used.tokens += r.tokens.input + r.tokens.output,
             (Body::ModelResponse(r), _) => {
                 self.used.tokens += r.tokens.input + r.tokens.output;
@@ -543,7 +544,7 @@ impl AgentLoop {
     }
 
     /// A provider can reach its own output limit even with budget left.
-    /// Such replies leave no token record, including in tools and sub-agents.
+    /// Whether any such reply, including in tools and sub-agents, lacked counts.
     pub fn unmetered_cut(&self) -> bool {
         lock(&self.heard).unmetered_cut
     }
@@ -1362,19 +1363,20 @@ impl AgentLoop {
                     failure.retry_after_ms = retry_after_ms(&resp.headers, SystemTime::now());
                     run.failure = Some((failure, None));
                 }
-                let reply = match adapter.decode(&resp.into()) {
+                let reply = match adapter.decode_with_usage(&resp.into()) {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(e)) => {
-                        if e.starts_with(CUT) {
-                            lock(&self.heard).unmetered_cut = true;
+                        if let Some(usage) = e.cut {
+                            let body = cutoff(&self.config.model.name, usage, &self.heard);
+                            self.log(run.c, &mut run.open, None, self.adapter().by(), body)?;
                             *lock(&self.unanswered) = None;
-                        }
-                        if let Some(status) = broke_off(&e) {
+                            run.failure = None;
+                        } else if let Some(status) = broke_off(&e.message) {
                             failure.status = status;
                             *lock(&self.unanswered) = Some(failure);
                             run.failure = Some((failure, took()));
                         }
-                        return Ok(Err(e));
+                        return Ok(Err(e.message));
                     }
                     Err(crash) => return Ok(Err(format!("the model adapter crashed: {crash}"))),
                 };
@@ -1584,17 +1586,17 @@ impl Asker {
             }
         };
         let status = Some(resp.status);
-        let reply = match adapter.plugin.decode(&resp.into()) {
+        let reply = match adapter.plugin.decode_with_usage(&resp.into()) {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
-                match e.starts_with(CUT) {
-                    true => {
-                        lock(&self.heard).unmetered_cut = true;
-                        cut();
-                    }
-                    false => failed(broke_off(&e).unwrap_or(status)),
+                if let Some(usage) = e.cut {
+                    let body = cutoff(&m.name, usage, &self.heard);
+                    self.append(open, g, adapter.by(), body)?;
+                    cut();
+                } else {
+                    failed(broke_off(&e.message).unwrap_or(status));
                 }
-                return Ok(Err(e));
+                return Ok(Err(e.message));
             }
             Err(crash) => {
                 failed(status);
@@ -1661,8 +1663,19 @@ fn encode(
     Ok(http)
 }
 
-/// How the error of an adapter's `decode` starts if the provider cut the reply.
-const CUT: &str = "the reply was cut";
+/// Record usage without a reply, so neither text nor calls can be replayed.
+fn cutoff(model: &str, usage: host::ModelUsage, heard: &Mutex<Heard>) -> Body {
+    lock(heard).unmetered_cut |= !usage.complete;
+    Body::ModelCut(types::ModelCut {
+        model: model.into(),
+        tokens: Tokens {
+            complete: usage.complete,
+            input: usage.input_tokens.into(),
+            output: usage.output_tokens.into(),
+            reasoning: usage.reasoning_tokens.into(),
+        },
+    })
+}
 
 /// Whether `error`, of an adapter's `decode`, says that only a part of the
 /// reply came, in the words that the WIT gives, and the status it names.

@@ -425,6 +425,20 @@ fn examples() -> Vec<Event> {
         event(
             26,
             None,
+            plugin("model-http"),
+            Body::ModelCut(ModelCut {
+                model: "m".into(),
+                tokens: Tokens {
+                    complete: false,
+                    input: 0,
+                    output: 12,
+                    reasoning: 4,
+                },
+            }),
+        ),
+        event(
+            26,
+            None,
             By::Kernel,
             Body::ModelRetry(ModelRetry {
                 status: Some(429),

@@ -2747,7 +2747,7 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
         let replies = [
             json!({"status": "completed", "output": [
                 {"type": "function_call", "call_id": "x", "name": "fetch", "arguments": asks}]}),
-            json!({"status": "incomplete",
+            json!({"status": "incomplete", "usage": {"input_tokens": 8, "output_tokens": 5, "output_tokens_details": {"reasoning_tokens": 3}},
                    "incomplete_details": {"reason": "max_output_tokens"}}),
             json!({"status": "completed", "output": [
                 {"type": "message", "content": [{"type": "output_text", "text": "done"}]}]}),
@@ -2761,7 +2761,7 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
             tools: vec!["tool-fetch"],
             ..Setup::default()
         };
-        let (mut agent, _, _) = agent(&d.root, server.port, setup);
+        let (mut agent, store, _) = agent(&d.root, server.port, setup);
         let inbox = Inbox::default();
         inbox.send(InboxItem::Allow(types::Allow::All));
         inbox.send(InboxItem::Message("Go.".into()));
@@ -2770,7 +2770,20 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
         page.join().unwrap();
         server.bodies.join().unwrap();
         assert!(agent.unanswered().is_none());
-        assert!(agent.unmetered_cut());
+        assert!(!agent.unmetered_cut());
+        let cuts: Vec<_> = events(&*store)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Body::ModelCut(r) => Some((
+                    r.tokens.input,
+                    r.tokens.output,
+                    r.tokens.reasoning,
+                    r.tokens.complete,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cuts, [(8, 5, 3, true)]);
         assert_eq!(agent.cut(), cut, "{tokens}");
     }
 }

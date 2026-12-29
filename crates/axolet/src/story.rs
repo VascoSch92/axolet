@@ -151,8 +151,13 @@ impl Story {
         let mut models: Vec<String> = Vec::new();
         let (mut read, mut wrote) = (0, 0);
         for e in events {
-            if let Body::ModelResponse(r) | Body::ModelAnswer(r) = &e.body {
-                let model = clean(&r.model);
+            let model = match &e.body {
+                Body::ModelResponse(r) | Body::ModelAnswer(r) => Some(&r.model),
+                Body::ModelCut(r) => Some(&r.model),
+                _ => None,
+            };
+            if let Some(model) = model {
+                let model = clean(model);
                 if !models.contains(&model) {
                     models.push(model);
                 }
