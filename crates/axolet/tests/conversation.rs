@@ -413,6 +413,27 @@ fn a_resumed_conversation_is_watched_without_the_lease_and_sending_takes_it() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn an_independent_harness_watches_another_writer_to_the_end() {
+    let d = dirs();
+    let (port, server) = serve(vec![reply("finished", &[])]);
+    let writer = harness(&d, port);
+    let reader = Harness::load(&d.source, None, Arc::new(Vault)).unwrap();
+    let running = writer.start(ConversationSpec::new(&d.work)).unwrap();
+    running.start().unwrap();
+    let observer = reader.resume(running.id()).unwrap();
+    let mut watch = observer.watch().unwrap();
+    assert_eq!(
+        block_on(watch.next()).unwrap().unwrap(),
+        ConversationState::Idle
+    );
+    running.send("Go.").unwrap();
+    watch_until(&mut watch, &ended_with(EndReason::Completed));
+    assert_eq!(server.join().unwrap(), 1);
+    assert!(matches!(observer.start(), Err(Error::Leased)));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn stop_cancels_an_asking_call_and_a_stop_while_idle_stops_nothing() {
     let d = dirs();
     let (port, server) = serve(vec![

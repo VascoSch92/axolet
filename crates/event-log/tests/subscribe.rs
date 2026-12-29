@@ -193,3 +193,40 @@ fn a_refused_append_is_not_published() {
         SubscriptionItem::Event(event)
     );
 }
+
+#[test]
+fn a_reader_catches_up_across_external_and_local_writers() {
+    let dir = TempDir::new().unwrap();
+    let local = Log::new(Arc::new(JsonlStore::new(dir.path())));
+    let other = Log::new(Arc::new(JsonlStore::new(dir.path())));
+    let mut reader = local.subscribe(&conv(), 1).unwrap();
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(reader.poll_next(&mut cx).is_pending());
+
+    let first = other.acquire(&conv()).unwrap();
+    let a = other.append(&conv(), draft(1), first).unwrap();
+    other.release(&conv(), first).unwrap();
+    // A new subscription sees the external write even with a live topic.
+    let mut joined = local.subscribe(&conv(), 1).unwrap();
+    assert_eq!(
+        joined.poll_next(&mut cx).map(|r| r.unwrap().unwrap()),
+        Poll::Ready(SubscriptionItem::Event(a.clone()))
+    );
+
+    // A local publication races the timer. Both readers get each seq once.
+    let second = local.acquire(&conv()).unwrap();
+    let b = local.append(&conv(), draft(2), second).unwrap();
+    local.release(&conv(), second).unwrap();
+    assert_eq!(
+        block_on(reader.next()).unwrap().unwrap(),
+        SubscriptionItem::Event(a)
+    );
+    for sub in [&mut reader, &mut joined] {
+        assert_eq!(
+            block_on(sub.next()).unwrap().unwrap(),
+            SubscriptionItem::Event(b.clone())
+        );
+        assert_eq!(sub.resume_from(), 3);
+        assert!(sub.poll_next(&mut cx).is_pending());
+    }
+}
