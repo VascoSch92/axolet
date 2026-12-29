@@ -160,6 +160,13 @@ impl Control {
     }
 
     pub(super) fn key(&mut self, key: Key) -> Then {
+        let key = match key {
+            Key::Mouse(m) => match self.clicked(m) {
+                Some(m) => self.hint_at(m).unwrap_or(Key::Mouse(m)),
+                None => return Then::Stay,
+            },
+            key => key,
+        };
         if !matches!(key, Key::Mouse(_)) {
             self.unselect();
         }
@@ -470,7 +477,7 @@ impl Control {
     }
 
     /// The last row: what it does now or why it could not, or else the keys.
-    pub(super) fn keys(&self, area: Rect, buffer: &mut Buffer) {
+    pub(super) fn keys(&mut self, area: Rect, buffer: &mut Buffer) {
         if let Some(does) = self.busy {
             let line = Span::styled(does, look(Style::Ask));
             return in_the_middle(vec![line], area, buffer);
@@ -479,7 +486,7 @@ impl Control {
             || self.settings().is_some_and(Settings::deleting)
         {
             let ask = Span::styled("Delete it for good?", look(Style::Error));
-            return in_the_middle(self.said(vec![ask], area.width), area, buffer);
+            return self.draw_keys(vec![ask], area, buffer);
         }
         if matches!(self.over, Some(Over::Leave)) {
             let ask = match self.running.len() {
@@ -487,7 +494,7 @@ impl Control {
                 n => format!("{n} conversations still work"),
             };
             let ask = Span::styled(ask, look(Style::Ask));
-            return in_the_middle(self.said(vec![ask], area.width), area, buffer);
+            return self.draw_keys(vec![ask], area, buffer);
         }
         if let Some(why) = &self.failed {
             let why = vec![(Style::Error, clean_line(why))];
@@ -508,27 +515,74 @@ impl Control {
         if self.settings().is_some_and(|s| s.saved) {
             line.push(Span::styled("Saved", look(Style::Math)));
         }
-        in_the_middle(self.said(line, area.width), area, buffer);
+        self.draw_keys(line, area, buffer);
+    }
+
+    /// Draws `line`, and after it the keys, and notes where each one is.
+    fn draw_keys(&mut self, line: Vec<Span<'static>>, area: Rect, buffer: &mut Buffer) {
+        let (line, places) = self.said(line, area.width);
+        let before = area.width.saturating_sub(wide(&line)) / 2;
+        for (x, width, label) in places {
+            let x = area.x + before + x;
+            let keys = label.chars().enumerate();
+            let keys = keys.filter_map(|(n, c)| Some((n as u16, arrow(c)?)));
+            let keys: Vec<(u16, Key)> = match label {
+                "enter" => vec![(0, Key::Enter)],
+                "esc" => vec![(0, Key::Escape)],
+                "tab" => vec![(0, Key::Tab)],
+                "space" => vec![(0, Key::Char(' '))],
+                _ => keys.collect(),
+            };
+            // What it does is a part of it, unless there is more than one, as
+            // of the arrows.
+            let width = if keys.len() == 1 { width } else { 1 };
+            for (n, key) in keys {
+                let place = Rect::new(x + n, area.y, width, 1).intersection(area);
+                self.hints.push((place, key));
+            }
+        }
+        in_the_middle(line, area, buffer);
     }
 
     /// `line`, and after it the keys, as many as fit in `width`: the last ones
-    /// go first, but never the first one, nor the one that goes back.
-    fn said(&self, line: Vec<Span<'static>>, width: u16) -> Vec<Span<'static>> {
+    /// go first, but never the first one, nor the one that goes back. And where
+    /// each is in it, and how wide.
+    fn said(&self, line: Vec<Span<'static>>, width: u16) -> (Vec<Span<'static>>, Vec<Place>) {
         let mut does = self.does().to_vec();
         loop {
-            let mut line = line.clone();
+            let (mut line, mut places) = (line.clone(), Vec::new());
             for (key, does) in &does {
                 if !line.is_empty() {
                     line.push(Span::raw("   "));
                 }
+                let x = wide(&line);
                 line.push(Span::styled(*key, look(Style::Bold)));
                 line.push(Span::styled(format!(" {does}"), look(Style::Dim)));
+                places.push((x, wide(&line) - x, *key));
             }
-            let wide: usize = line.iter().map(Span::width).sum();
             match does.iter().rposition(|(key, _)| *key != "esc") {
-                Some(last) if last > 0 && wide > width.into() => does.remove(last),
-                _ => return line,
+                Some(last) if last > 0 && wide(&line) > width => does.remove(last),
+                _ => return (line, places),
             };
         }
     }
+}
+
+/// Where a key is in the last row, and how wide, and what it is called there.
+type Place = (u16, u16, &'static str);
+
+fn wide(line: &[Span]) -> u16 {
+    line.iter().map(Span::width).sum::<usize>() as u16
+}
+
+/// The key that `c` stands for in the last row.
+fn arrow(c: char) -> Option<Key> {
+    Some(match c {
+        '←' => Key::Left,
+        '→' => Key::Right,
+        '↑' => Key::Up,
+        '↓' => Key::Down,
+        ' ' => return None,
+        c => Key::Char(c),
+    })
 }

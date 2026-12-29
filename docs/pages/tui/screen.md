@@ -28,7 +28,7 @@
 
 The box is ready to type in. `Enter` starts the conversation, and `Tab`
 changes the folder it works in. The last row always says which keys work now,
-and a click works too.
+and a click on one, or a tap on a phone, does the same.
 
 ## The cards
 
@@ -54,7 +54,7 @@ Each conversation is in one list only:
 `↓` goes from the box to the lists.
 
 On a narrow screen, such as that of a phone, a card is one row and the lists
-are one under the other.
+are one under the other. Swipe, or turn the wheel, to scroll them.
 
 ## Keys
 

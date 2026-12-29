@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use tui::Selection;
-use tui::keys::{Mouse, MouseDid};
+use tui::keys::{Key, Mouse, MouseDid};
 use tui::ratatui::layout::Position;
 use tui::ratatui::text::Line;
 
@@ -15,7 +15,50 @@ use crate::graph::ROWS;
 /// How far the wheel goes in lines, and a page.
 const WHEEL: usize = 3;
 
+/// How far a finger may move to the side and still tap.
+const STILL: u16 = 2;
+
 impl Control {
+    /// What `m` is. A click is a press that is told once the button, or the
+    /// finger, is up where it went down: a swipe that starts on something does
+    /// not open it. In the text of a page a press is at once, as it may start
+    /// a selection. `None` if there is nothing to do yet.
+    pub(super) fn clicked(&mut self, m: Mouse) -> Option<Mouse> {
+        let at = Position::new(m.col, m.row);
+        match m.what {
+            MouseDid::Press => {
+                let text = self.pane.contains(at) && self.inner.contains(at);
+                self.down = (!text).then_some(at);
+                text.then_some(m)
+            }
+            MouseDid::Drag => {
+                let still = |p: Position| p.y == at.y && p.x.abs_diff(at.x) <= STILL;
+                self.down = self.down.filter(|p| still(*p));
+                Some(m)
+            }
+            MouseDid::Release => match self.down.take() {
+                Some(p) => (p.y == at.y && p.x.abs_diff(at.x) <= STILL).then_some(Mouse {
+                    what: MouseDid::Press,
+                    col: p.x,
+                    row: p.y,
+                }),
+                None => Some(m),
+            },
+            MouseDid::WheelUp | MouseDid::WheelDown => {
+                self.down = None;
+                Some(m)
+            }
+        }
+    }
+
+    /// The key in the last row that is drawn at `at`.
+    pub(super) fn hint_at(&self, m: Mouse) -> Option<Key> {
+        let at = Position::new(m.col, m.row);
+        let hint = self.hints.iter().find(|(place, _)| place.contains(at));
+        hint.filter(|_| m.what == MouseDid::Press)
+            .map(|(_, key)| key.clone())
+    }
+
     pub(super) fn unselect(&mut self) {
         (self.pressed, self.selection, self.copied) = (None, None, false);
         self.docs_opened = false;
@@ -129,7 +172,15 @@ impl Control {
                     }
                 }
             }
-            MouseDid::WheelUp | MouseDid::WheelDown if self.home() => {}
+            // The lists on a narrow screen. What is chosen stays.
+            MouseDid::WheelUp | MouseDid::WheelDown if self.home() => {
+                if !self.start.picking() {
+                    self.away = match down {
+                        true => self.away.saturating_add(WHEEL),
+                        false => self.away.saturating_sub(WHEEL),
+                    };
+                }
+            }
             MouseDid::WheelUp | MouseDid::WheelDown => {
                 if self.pane.contains(at) {
                     self.wheel(down);

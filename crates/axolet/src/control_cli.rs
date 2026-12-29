@@ -23,8 +23,9 @@ use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use tui::buffer::look;
+use tui::keys::Key;
 use tui::ratatui::buffer::Buffer;
-use tui::ratatui::layout::{Constraint, Layout, Rect};
+use tui::ratatui::layout::{Constraint, Layout, Position, Rect};
 use tui::ratatui::style::Modifier;
 use tui::ratatui::text::{Line, Span};
 use tui::ratatui::widgets::Widget;
@@ -360,6 +361,14 @@ struct Control {
     lists: [(Rect, usize); 3],
     /// Whether there was room for them.
     fits: bool,
+    /// On a narrow screen they are one: how many of its rows are scrolled
+    /// away, and what was chosen in it when it was last drawn.
+    away: usize,
+    was: Option<(usize, usize)>,
+    /// The keys in the last row, as last drawn. A click on one is that key.
+    hints: Vec<(Rect, Key)>,
+    /// Where the mouse, or a finger, went down, until it goes up or away.
+    down: Option<Position>,
     /// What the axolotl beside the cards does.
     pose: Pose,
     /// Where what opens the docs is, as last drawn.
@@ -442,6 +451,10 @@ impl Control {
             pins,
             lists: [(Rect::ZERO, 0); 3],
             fits: true,
+            away: 0,
+            was: None,
+            hints: Vec::new(),
+            down: None,
             start,
             pose: Pose::default(),
             docs: Rect::ZERO,
@@ -718,6 +731,7 @@ impl Control {
         self.frames = [Rect::ZERO; 3];
         self.steps = [(Rect::ZERO, 0); 8];
         self.docs = Rect::ZERO;
+        self.hints.clear();
         if self.settings().is_some() {
             return self.draw_settings(buffer);
         }

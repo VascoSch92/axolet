@@ -165,6 +165,12 @@ fn control() -> Control {
 fn drawn(control: &mut Control, keys: &[Key], width: u16, height: u16) -> Buffer {
     for key in keys {
         control.key(key.clone());
+        // A press here is a click.
+        if let Key::Mouse(m) = key
+            && m.what == MouseDid::Press
+        {
+            control.key(mouse(MouseDid::Release, m.col, m.row));
+        }
     }
     let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
     control.draw(&mut buffer);
@@ -180,6 +186,12 @@ fn click(control: &mut Control, col: u16, row: u16) {
 
 fn after(control: &mut Control, keys: &[Key], width: u16, height: u16) -> String {
     snapshot(&drawn(control, keys, width, height), false)
+}
+
+/// The same, with what it does.
+fn tap(control: &mut Control, col: u16, row: u16) -> Then {
+    assert_eq!(control.key(press(col, row)), Then::Stay);
+    control.key(mouse(MouseDid::Release, col, row))
 }
 
 fn press(col: u16, row: u16) -> Key {
@@ -325,7 +337,7 @@ fn the_keys_and_the_mouse_go_through_the_parts_of_an_env() {
     let mut c = open_env(0);
     drawn(&mut c, &[], 100, 14);
     let (list, inner) = (c.list, c.inner);
-    c.key(press(list.x + 2, list.y + 6));
+    tap(&mut c, list.x + 2, list.y + 6);
     assert_eq!(at(&c), Some((3, false, 0)));
     drawn(&mut c, &[], 100, 14);
     // Over the window the wheel scrolls it, and else it goes to another part.
@@ -473,7 +485,7 @@ fn the_plugins_are_in_the_steps_of_a_turn_and_of_training() {
     // A click chooses.
     let shown = after(&mut c, &[], 80, 24);
     let row = shown.lines().position(|l| l.contains("search-policy"));
-    c.key(press(26, row.unwrap() as u16));
+    tap(&mut c, 26, row.unwrap() as u16);
     assert_eq!((c.step, c.inside()), (5, false));
     // With none off any more, the keys leave that step.
     c.choose_in(OFF, 0);
@@ -512,7 +524,7 @@ fn on_a_narrow_screen_the_plugins_are_one_list() {
     c.key(Key::Up);
     all.push(after(&mut c, &[], 44, 30));
     let row = all[2].lines().position(|l| l.contains("tool-typo"));
-    c.key(press(20, row.unwrap() as u16));
+    tap(&mut c, 20, row.unwrap() as u16);
     assert_eq!((c.step, c.chosen[2]), (3, 0));
     // Up goes back to the first.
     after(&mut c, &vec![Key::Up; 9], 44, 30);
@@ -565,7 +577,7 @@ fn a_click_opens_one_and_the_wheel_moves() {
     after(&mut c, &[Key::Char('2')], 110, 20);
     let list = c.list;
     for row in [0, 1, list.y - 1, list.bottom(), 19] {
-        c.key(press(list.x, row));
+        tap(&mut c, list.x, row);
         assert_eq!(c.chosen[1], 0, "{row}");
         after(&mut c, &[Key::Char('2')], 110, 20);
     }
@@ -901,7 +913,7 @@ fn a_click_types_in_the_box_or_picks_the_folder() {
         24,
     );
     assert!(c.home() && !c.start.picking());
-    c.key(press(20, row(&shown, " Data ") + 1));
+    tap(&mut c, 20, row(&shown, " Data ") + 1);
     assert!(!c.home() && c.focus != Focus::Start);
 }
 
@@ -1149,6 +1161,104 @@ fn the_keys_in_the_last_row_fit_and_esc_is_always_there() {
 }
 
 #[test]
+fn a_click_on_a_key_in_the_last_row_is_that_key() {
+    // Where `what` is in the last row.
+    let find = |c: &mut Control, what: &str| {
+        let shown = after(c, &[], 90, 26);
+        let row = shown.lines().nth(25).unwrap();
+        let at = row.find(what).unwrap_or_else(|| panic!("{what}: {row}"));
+        row[..at].chars().count() as u16
+    };
+    let mut c = control();
+    // Each arrow is one, and what is between two keys is none.
+    let x = find(&mut c, "↓");
+    tap(&mut c, x, 25);
+    assert_eq!(c.chosen[0], 1);
+    let x = find(&mut c, "enter");
+    tap(&mut c, x - 2, 25);
+    assert!(!c.home() && c.chosen[0] == 1);
+    assert_eq!(tap(&mut c, x, 25), c.key(Key::Enter));
+    // The word after it is a part of it.
+    let x = find(&mut c, "home");
+    tap(&mut c, x + 3, 25);
+    assert!(c.home());
+    let x = find(&mut c, "esc");
+    assert_eq!(tap(&mut c, x, 25), Then::Leave);
+    // Also in the settings, and to answer a question.
+    c.over = Some(Over::Settings(settings(&[])));
+    let x = find(&mut c, "esc");
+    tap(&mut c, x, 25);
+    assert!(c.over.is_none());
+    for (what, then) in [("esc", Then::Stay), ("y ", Then::Delete("a".into()))] {
+        c.over = Some(Over::Delete("a".into()));
+        let x = find(&mut c, &format!("   {what}")) + 3;
+        assert_eq!(tap(&mut c, x, 25), then);
+        assert!(c.over.is_none());
+    }
+}
+
+#[test]
+fn a_swipe_opens_nothing_and_a_tap_that_shakes_does() {
+    let (_tmp, mut c) = with_pins();
+    after(&mut c, &[], 44, 26);
+    let (card, talks) = (c.cards[1], c.lists[2].0);
+    for at in [card, talks] {
+        for (x, y) in [(at.x + 4, at.y + 1), (at.x + 9, at.y)] {
+            for key in [
+                press(at.x + 4, at.y),
+                mouse(MouseDid::Drag, x, y),
+                mouse(MouseDid::Release, at.x + 4, at.y),
+            ] {
+                assert_eq!(c.key(key), Then::Stay);
+            }
+            assert!(c.home());
+        }
+    }
+    // One that is over before the finger is up.
+    c.key(press(card.x + 4, card.y));
+    c.key(mouse(MouseDid::WheelDown, card.x + 4, card.y));
+    c.key(mouse(MouseDid::Release, card.x + 4, card.y));
+    assert!(c.home());
+    c.key(press(card.x + 4, card.y));
+    assert!(c.home());
+    c.key(mouse(MouseDid::Drag, card.x + 5, card.y));
+    c.key(mouse(MouseDid::Release, card.x + 5, card.y));
+    assert!(!c.home() && c.page == Page::Versions);
+}
+
+#[test]
+fn a_swipe_scrolls_the_lists_on_a_narrow_first_page() {
+    let (_tmp, mut c) = with_pins();
+    c.seen.conversations = (0..9)
+        .map(|n| talk(&format!("conv_{n}"), 4, 'b', &[&format!("Task {n}.")]))
+        .collect();
+    let down = mouse(MouseDid::WheelDown, 5, 5);
+    let up = mouse(MouseDid::WheelUp, 5, 5);
+    assert!(!after(&mut c, &[], 44, 18).contains("Task 5."));
+    // What you type stays, and so do the keys.
+    let shown = after(&mut c, &[Key::Char('H'), down.clone()], 44, 18);
+    assert!(
+        shown.contains("Task 5.") && !shown.contains("Task 0."),
+        "{shown}"
+    );
+    assert!(shown.contains("❯ H") && c.focus == Focus::Start, "{shown}");
+    // It ends at the last, and one step back is seen at once.
+    let shown = after(&mut c, &vec![down.clone(); 9], 44, 18);
+    assert!(
+        shown.contains("Task 8.") && shown.contains("Task 3."),
+        "{shown}"
+    );
+    let shown = after(&mut c, &[up], 44, 18);
+    assert!(
+        !shown.contains("Task 8.") && shown.contains("Task 0."),
+        "{shown}"
+    );
+    // The arrows bring what is chosen back in sight.
+    let shown = after(&mut c, &[Key::Down, down.clone(), down], 44, 18);
+    assert!(shown.contains("▌ Task 0."), "{shown}");
+}
+
+#[test]
 fn a_click_opens_a_conversation_under_the_box() {
     let (_tmp, mut c) = with_pins();
     let shown = after(&mut c, &[], 90, 26);
@@ -1156,12 +1266,12 @@ fn a_click_opens_a_conversation_under_the_box() {
     let line = shown.lines().nth(row.into()).unwrap();
     let col = line.chars().take_while(|c| *c == ' ').count() as u16;
     assert_eq!(
-        c.key(press(col, row)),
+        tap(&mut c, col, row),
         Then::Chat(Chat::Resume("conv_old".into()))
     );
     // Beside the lists there is nothing.
-    assert_eq!(c.key(press(col, row + 1)), Then::Stay);
-    assert_eq!(c.key(press(3, row)), Then::Stay);
+    assert_eq!(tap(&mut c, col, row + 1), Then::Stay);
+    assert_eq!(tap(&mut c, 3, row), Then::Stay);
 }
 
 #[test]
@@ -1193,7 +1303,7 @@ fn on_a_narrow_screen_the_lists_are_one_under_the_other() {
     let (rows, top) = c.lists[2];
     let last = usize::from(rows.height) - 1;
     let id = c.sections()[2][top + last].id.clone();
-    let click = c.key(press(rows.x + 4, rows.bottom() - 1));
+    let click = tap(&mut c, rows.x + 4, rows.bottom() - 1);
     assert_eq!(click, Then::Chat(Chat::Resume(id)));
     // Up goes all the way back, and then to the box.
     after(&mut c, &vec![Key::Up; 8], 44, 18);
@@ -1268,7 +1378,7 @@ fn a_conversation_is_deleted_in_the_data_once_you_say_yes() {
     insta::assert_snapshot!([list, asks].join("\n"));
     for no in [Key::Escape, Key::Enter, Key::Char('D'), press(3, 3)] {
         c.over = Some(Over::Delete(id.0.clone()));
-        assert_eq!(c.key(no), Then::Stay);
+        after(&mut c, &[no], 90, 15);
         assert!(c.over.is_none() && !c.home() && !c.inside() && c.chosen[0] == 1);
     }
     c.key(Key::Char('D'));
@@ -1485,7 +1595,7 @@ fn the_docs_are_opened_by_a_click_and_a_key_and_the_last_row_says_where_they_are
         let shown = after(c, &[], 100, 20);
         shown.lines().take(20).last().unwrap().to_string()
     };
-    assert_eq!(c.key(press(col, row)), Then::Docs);
+    assert_eq!(tap(&mut c, col, row), Then::Docs);
     assert!(last(&mut c).contains(super::DOCS));
     // The next key has the keys back, and goes where it always does. In the
     // box a `?` is a letter.
