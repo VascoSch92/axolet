@@ -331,6 +331,10 @@ impl JsonlStore {
     pub fn delete(&self, conversation: &ConversationId) -> Result<()> {
         let dir = self.conversation_dir(conversation)?;
         let lease = lease_there(&dir)?;
+        // Keep every other log in place from the first scan until this
+        // one is gone. Otherwise two deletes can each see the other as
+        // the remaining owner of the same blob and both leave it behind.
+        let _deleting = Hold::deleting(&self.root)?;
         // No lease finishes these once the log is gone.
         self.finish(conversation, redactions(&dir.join("log"))?)?;
         let mut only = HashSet::new();
@@ -1622,6 +1626,53 @@ mod tests {
             // One that was cut short left what it had to do.
             assert_eq!(store.log.exists(&ConversationId("a".into())).unwrap(), dies);
             assert!(store.is_there("Continue."));
+        }
+    }
+
+    #[test]
+    fn the_last_of_two_deletes_removes_the_shared_blob() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let test = "jsonl::tests::the_last_of_two_deletes_removes_the_shared_blob";
+        if let Some(root) = stops::root() {
+            return Shared::new(&root).delete("a");
+        }
+        for crash in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Shared::new(dir.path());
+            store.says("a", &["shared", "keep"]);
+            store.says("b", &["shared", "keep"]);
+            store.says("c", &["keep"]);
+
+            let first = Child::stopped(test, dir.path(), "before it is alone");
+            let lock = File::open(dir.path().join("delete.lock")).unwrap();
+            assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+            assert_eq!(store.free(), (true, true));
+
+            let root = dir.path().to_owned();
+            let (tx, rx) = mpsc::channel();
+            let second = std::thread::spawn(move || {
+                Shared::new(&root).delete("b");
+                tx.send(()).unwrap();
+            });
+            assert_eq!(
+                rx.recv_timeout(Duration::from_millis(100)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            );
+            if crash {
+                first.dies();
+            } else {
+                first.goes_on();
+            }
+            rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            second.join().unwrap();
+            if crash {
+                assert!(store.is_there("shared"));
+                store.delete("a");
+            }
+            assert!(!store.is_there("shared"));
+            assert!(store.is_there("keep"));
         }
     }
 
