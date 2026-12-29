@@ -22,12 +22,13 @@ keys.
 | `Ctrl-J` | start a new line |
 | `↑` `↓` | go through the messages you sent |
 | `Ctrl-C` | stop the turn; a second one leaves at once |
-| `Ctrl-O` | open or close the last tool calls |
+| `Ctrl-O` | open the last tool calls, then all they did, then close them |
 | `PgUp` `PgDn` | scroll, as the mouse wheel does |
 | `←` on an empty box | go back to the screen, if you came from there; a turn goes on |
 | `Ctrl-D` on an empty box | the same, or leave if you started with `axolet run` |
 
-A click on a line of tool calls opens or closes it. A drag selects text and
+A click on a line of tool calls opens it on the name of each tool, and a click on
+a name shows the command and its output. Another click closes either. A drag selects text and
 copies it.
 
 ## While it works
