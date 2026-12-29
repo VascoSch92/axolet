@@ -3,6 +3,7 @@
 //! ```text
 //! <root>/blobs/sha256/ab/cd/abcd…            raw bytes, named by the SHA-256 of the bytes
 //! <root>/blobs/sha256/ab/cd/abcd….redacted   left in their place by a redaction
+//! <root>/delete.lock                         serializes conversation deletions
 //! <root>/blobs.lock                          empty: see [`Hold`]
 //! ```
 //!
@@ -89,8 +90,8 @@ pub trait BlobStore {
 pub struct Hold(File);
 
 impl Hold {
-    fn new(root: &Path, lock: fn(&File) -> io::Result<()>) -> Result<Hold> {
-        let path = root.join("blobs.lock");
+    fn new(root: &Path, name: &str, lock: fn(&File) -> io::Result<()>) -> Result<Hold> {
+        let path = root.join(name);
         let mut open = OpenOptions::new();
         let open = open.read(true).write(true).create(true).truncate(false);
         let held = || {
@@ -105,9 +106,14 @@ impl Hold {
         })
     }
 
+    /// Only deletions take this lock. A put can still run during the scan.
+    pub(crate) fn deleting(root: &Path) -> Result<Hold> {
+        Hold::new(root, "delete.lock", File::lock)
+    }
+
     /// Waits until nobody holds the blobs at `root`, and keeps all others out.
     pub(crate) fn alone(root: &Path) -> Result<Hold> {
-        Hold::new(root, File::lock)
+        Hold::new(root, "blobs.lock", File::lock)
     }
 }
 
@@ -223,7 +229,7 @@ impl LocalBlobStore {
 
 impl BlobStore for LocalBlobStore {
     fn hold(&self) -> Result<Hold> {
-        Hold::new(&self.root, File::lock_shared)
+        Hold::new(&self.root, "blobs.lock", File::lock_shared)
     }
 
     fn put(&self, _hold: &Hold, bytes: &[u8]) -> Result<BlobRef> {

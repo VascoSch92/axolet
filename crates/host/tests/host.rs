@@ -31,6 +31,7 @@ world projection { include harness:api/projection@0.1.0; }
 world policy { include harness:api/policy@0.1.0; }
 world tool { include harness:api/tool@0.1.0; }
 world model-adapter { include harness:api/model-adapter@0.1.0; }
+world legacy-model-adapter { include harness:api/legacy-model-adapter@0.1.0; }
 world validator { include harness:api/validator@0.1.0; }
 world validator-with-log {
     include harness:api/validator@0.1.0;
@@ -222,9 +223,18 @@ fn tool(world: &str, looping: bool) -> Vec<u8> {
     component(world, &body)
 }
 
-/// Encodes every request as `POST u`, and refuses every response; or loops.
+/// Encodes every request as `POST u` or loops. The legacy fixture returns
+/// the status as its input count and five output tokens.
 fn model_adapter(world: &str, looping: bool) -> Vec<u8> {
     let encode = if looping { LOOP } else { "(i32.const 32)" };
+    let decode = if world == "legacy-model-adapter" {
+        // Ok record at 192, with two empty strings before the counts.
+        "(i32.store (i32.const 212) (local.get 0))
+         (i32.store (i32.const 216) (i32.const 5))
+         (i32.const 192)"
+    } else {
+        "(i32.const 64)"
+    };
     let import = if world == "model-adapter-with-log" {
         r#"(import "harness:api/log-read@0.1.0" "head" (func (result i64)))"#
     } else {
@@ -237,7 +247,7 @@ fn model_adapter(world: &str, looping: bool) -> Vec<u8> {
         (data (i32.const 64) "\01\00\00\00\a0\00\00\00\02\00\00\00")
         (data (i32.const 160) "no")
         (func (export "encode") (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32) {encode})
-        (func (export "decode") (param i32 i32 i32 i32 i32) (result i32) (i32.const 64))
+        (func (export "decode") (param i32 i32 i32 i32 i32) (result i32) {decode})
         (func (export "piece") (param i32 i32) (result i32) (i32.const 64))"#
     );
     component(world, &body)
@@ -566,6 +576,28 @@ fn plugins_of_each_kind_load_and_run() {
     // An error the adapter returns is its answer, not a crash.
     assert_eq!(a.decode(&resp).unwrap().unwrap_err(), "no");
     assert_eq!(a.piece(&["an event".into()]).unwrap().unwrap_err(), "no");
+}
+
+#[test]
+fn a_legacy_adapter_still_loads_and_decodes() {
+    let (_d, _s, host) = fuel_bound();
+    let a = host
+        .model_adapter(&model_adapter("legacy-model-adapter", false))
+        .unwrap();
+    assert_eq!(a.encode(&request()).unwrap().unwrap().method, "POST");
+    for status in [0, 200] {
+        let resp = host::HttpResponse {
+            status,
+            headers: vec![],
+            body: vec![],
+        };
+        let reply = a.decode(&resp).unwrap().unwrap();
+        assert_eq!(
+            (reply.input_tokens, reply.output_tokens),
+            (u32::from(status), 5)
+        );
+        assert_eq!(reply.usage_complete, status != 0);
+    }
 }
 
 #[test]

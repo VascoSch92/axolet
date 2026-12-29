@@ -85,6 +85,7 @@ fn build() -> (TempDir, JsonlStore, Fence) {
             model: "m".into(),
             response: response.clone(),
             tokens: Tokens {
+                complete: true,
                 input: 1,
                 output: 2,
                 reasoning: 0,
