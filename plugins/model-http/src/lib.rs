@@ -19,8 +19,9 @@
 //!   text or a summary goes on the one before it, and a signed text ends
 //!   its block. The usage is asked for, since OpenAI leaves it out of a
 //!   stream otherwise.
-//! - A stream says that it is whole with a `finish_reason`, with `[DONE]`, or
-//!   with both: some servers send only one. Without either it broke off.
+//! - A stream ends with a `finish_reason`, with `[DONE]`, or with both.
+//!   Without either it broke off. A length limit cuts the reply even
+//!   when the stream ends normally.
 //! - The effort goes as `reasoning_effort`. From GPT-5.4 on, OpenAI refuses
 //!   tools with any but `none` here: `model-responses` is for that.
 //! - The tools are `[{"name", "description", "parameters"}]`, with the
@@ -164,6 +165,7 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
     let mut details = Vec::new();
     let (mut usage, mut error) = (Value::Null, Value::Null);
     let mut done = false;
+    let mut finish = None;
     for chunk in chunks {
         let chunk = chunk?;
         if !chunk["usage"].is_null() {
@@ -173,8 +175,11 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
             error = chunk["error"].clone();
         }
         // Some servers have an empty one in every chunk.
-        let reason = chunk["choices"][0]["finish_reason"].as_str();
-        done |= chunk["done"] == true || reason.is_some_and(|r| !r.is_empty());
+        let reason = &chunk["choices"][0]["finish_reason"];
+        if !unset(reason) && finish.is_none() {
+            finish = Some(reason.clone());
+        }
+        done |= chunk["done"] == true;
         let d = &chunk["choices"][0]["delta"];
         for k in ["content", REASONING[0], REASONING[1]] {
             if let Some(more) = d[k].as_str() {
@@ -213,6 +218,10 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
         if !v.is_null() {
             sum[k] = v;
         }
+    }
+    if let Some(reason) = finish {
+        sum["choices"][0]["finish_reason"] = reason;
+        done = true;
     }
     if done {
         sum["done"] = true.into();
@@ -272,11 +281,15 @@ impl Guest for ModelHttp {
             if sum["done"] != true {
                 return Err(NOT_WHOLE.into());
             }
-            json!({"choices": [{"message": sum["choices"][0]["delta"].take()}],
-                   "usage": sum["usage"].take()})
+            let choice = &mut sum["choices"][0];
+            choice["message"] = choice["delta"].take();
+            sum
         } else {
             parse("response", &text)?
         };
+        if v["choices"][0]["finish_reason"] == "length" {
+            return Err("the reply was cut at the output token limit".into());
+        }
         let message = &v["choices"][0]["message"];
         if !message.is_object() {
             return Err("response: no choices[0].message".into());
@@ -534,6 +547,31 @@ mod tests {
         assert_eq!(reply.unwrap().reasoning, "Thinking.");
     }
 
+    #[test]
+    fn the_length_limit_cuts_off_text_and_complete_looking_calls() {
+        let call = json!({"id":"c1","type":"function","function":{"name":"fs","arguments":"{}"}});
+        for message in [json!({"content":"Half"}), json!({"tool_calls":[call]})] {
+            let body = json!({"choices":[{"message":message,"finish_reason":"length"}]});
+            let reply = ModelHttp::decode(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_string().into_bytes(),
+            });
+            let cut = "the reply was cut at the output token limit";
+            assert_eq!(reply.unwrap_err(), cut);
+
+            let events = [
+                json!({"choices":[{"delta":message}]}).to_string(),
+                json!({"choices":[{"delta":{},"finish_reason":"length"}]}).to_string(),
+                json!({"choices":[],"usage":{"completion_tokens":12}}).to_string(),
+                DONE.into(),
+            ];
+            for cuts in [&[][..], &[1], &[1, 2, 3]] {
+                assert_eq!(streamed(&events, cuts).0.unwrap_err(), cut);
+            }
+        }
+    }
+
     /// One of the two marks is enough, wherever the events are cut. Without
     /// one the reply is none, also if all that came could be read.
     #[test]
@@ -552,7 +590,6 @@ mod tests {
             (vec![text(Value::Null), stop("stop")], true),
             (vec![text(Value::Null), stop("stop"), usage.clone()], true),
             (vec![text(Value::Null), stop("stop"), done.clone()], true),
-            (vec![text("length".into())], true),
             (vec![], false),
             (vec![text(Value::Null), text(Value::Null)], false),
             (vec![text("".into()), text("".into())], false),
