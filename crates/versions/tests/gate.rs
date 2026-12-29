@@ -1009,6 +1009,31 @@ fn what_passes_lands_on_main_as_it_was_checked() {
     assert_eq!(w.states(&id), twice);
 }
 
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn promotion_preserves_a_branch_checked_out_twice() {
+    let w = World::built();
+    let (id, approved) = w.notes();
+    let dir = w.found(&id).dir.unwrap();
+    let passed = w.gate(&id).unwrap();
+    let other = w.cands.join("second");
+    git(
+        &w.source,
+        &[
+            "worktree",
+            "add",
+            "-f",
+            other.to_str().unwrap(),
+            &format!("cand/{}", id.0),
+        ],
+    );
+    w.versions.promote(passed, None, &w.ledger).unwrap();
+    assert_eq!(w.main(), approved);
+    for tree in [dir, other] {
+        assert_eq!(git(&tree, &["rev-parse", "--verify", "HEAD"]), approved.0);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]

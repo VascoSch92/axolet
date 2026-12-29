@@ -1131,7 +1131,7 @@ impl Versions {
                 && line.is_ok()
                 && let Some(cand) = cand.filter(|c| &c.commit == commit)
             {
-                self.clean_promoted(cand, ledger);
+                self.clean_promoted(cand);
             }
             (landed, line)
         };
@@ -1239,8 +1239,14 @@ impl Versions {
     /// Best effort, with the ledger held. Prepare the deletion at the
     /// approved tip first. Git then holds the branch lock while we check
     /// the worktree and remove it. Closing stdin without commit aborts.
-    fn clean_promoted(&self, approved: &Candidate, ledger: &Ledger) {
-        let Ok(mut child) = git(&self.git_dir)
+    fn clean_promoted(&self, approved: &Candidate) {
+        // Prepare in the candidate's worktree so Git locks its symbolic
+        // HEAD too. A checkout must not detach it during removal.
+        let mut update = git(&self.git_dir);
+        if let Some(dir) = &approved.dir {
+            update.arg("--git-dir").arg(dir.join(".git"));
+        }
+        let Ok(mut child) = update
             .args(["update-ref", "--no-deref", "--stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1264,14 +1270,22 @@ impl Versions {
                 return Ok(());
             }
 
-            let all = self.candidates(ledger).map_err(io::Error::other)?;
-            let Some(now) = all.iter().find(|c| c.id == approved.id) else {
-                return Ok(());
-            };
-            if now.commit != approved.commit || now.dir != approved.dir {
+            // Git allows a forced second checkout. Deleting the ref
+            // would leave that checkout without a HEAD.
+            let mut trees = self.tree();
+            trees.args(["worktree", "list", "--porcelain", "-z"]);
+            let listing = wrote(trees, "worktree list").map_err(io::Error::other)?;
+            let listing = std::str::from_utf8(&listing).map_err(io::Error::other)?;
+            let attached = format!("branch {branch}");
+            let paths = listing.split("\0\0").filter_map(|tree| {
+                let mut fields = tree.split('\0');
+                let path = fields.next()?.strip_prefix("worktree ")?;
+                fields.any(|f| f == attached).then_some(Path::new(path))
+            });
+            if !paths.eq(approved.dir.as_deref()) {
                 return Ok(());
             }
-            if let Some(dir) = &now.dir {
+            if let Some(dir) = &approved.dir {
                 let mut remove = self.tree();
                 remove.args(["worktree", "remove"]).arg(dir);
                 said(remove, "worktree remove").map_err(io::Error::other)?;
