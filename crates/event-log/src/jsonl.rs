@@ -959,6 +959,10 @@ fn read_head(dir: &Path) -> Option<Head> {
 }
 
 fn unanchored_head(dir: &Path, local: bool) -> Result<Seq> {
+    // Do not compete for the lease while the first writer creates it.
+    if segments(&dir.join("log"))?.is_empty() {
+        return Ok(0);
+    }
     let lease = match File::open(dir.join("lease")) {
         Ok(lease) => lease,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
