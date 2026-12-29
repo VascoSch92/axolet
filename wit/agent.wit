@@ -56,6 +56,20 @@ interface wire-types {
     echo: string,
   }
 
+  /// Usage reported even when no part of a reply is safe to execute.
+  record model-usage {
+    input-tokens: u32,
+    output-tokens: u32,
+    reasoning-tokens: u32,
+    complete: bool,
+  }
+
+  record decode-error {
+    message: string,
+    /// Present on a provider cutoff, even if counts are missing.
+    cut: option<model-usage>,
+  }
+
   /// For loading existing components whose zeroes can also mean missing.
   record legacy-model-response {
     content: string,
@@ -391,6 +405,15 @@ world model-adapter {
   /// Some events of a reply that comes as an event stream: the `data` of
   /// each, in order. It is called as they arrive, and remembers nothing
   /// between calls.
+  export piece: func(events: list<string>) -> result<model-piece, string>;
+}
+
+/// Same contract as model-adapter, with usage on a provider cutoff.
+/// The host also accepts both earlier forms of the adapter.
+world metered-model-adapter {
+  use wire-types.{http-request, http-response, model-request, model-response, model-piece, decode-error, model-usage};
+  export encode: func(req: model-request) -> result<http-request, string>;
+  export decode: func(resp: http-response) -> result<model-response, decode-error>;
   export piece: func(events: list<string>) -> result<model-piece, string>;
 }
 

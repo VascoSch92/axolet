@@ -14,7 +14,7 @@ goes through one from start to end.
 | `tool` | `spec()`, `declare(args) -> claims`, `invoke(args, grant) -> output` | the log, the gateway, the model, a sub-agent and the settings |
 | `projection` | `files() -> paths`, `view(at, budget_tokens) -> text` | the log |
 | `messages` | `build(at, budget_tokens, system) -> messages` | the log |
-| `model-adapter` | `encode(request)`, `decode(response)`, `piece(events)` | nothing |
+| `model-adapter` or `metered-model-adapter` | `encode(request)`, `decode(response)`, `piece(events)` | nothing |
 
 `wit/agent.wit` has more worlds, such as `driver` and `verifier`. axolet does not
 load those yet. The worlds of training are in
@@ -103,10 +103,22 @@ that you name, and may do only what your call claims.
 `settings::get("mcp")` gives the MCP servers of `axolet.toml`, as JSON. There is no
 other table yet.
 
+## Model adapters
+
+Both adapter worlds use `kind = "model-adapter"` in `plugin.toml` and import
+nothing. With `metered-model-adapter`, return a `decode-error` with `cut` set
+when the provider stops at its output limit. Include the counts the provider
+reported and set `complete` only when both input and output are known.
+The loop records usage in `model.cut` and discards the unfinished reply.
+
+Older adapters that signal a cutoff with `the reply was cut` supply no counts
+for that reply. Rebuild with the updated adapter source to record them.
+
 ## The log
 
-Every world but `model-adapter` can read [the events](log.md) of its
-conversation, and only those:
+Policies, tools, projections and message builders can read [the events](log.md)
+of their own conversation.
+
 
 | Function | What it does |
 |---|---|

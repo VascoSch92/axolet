@@ -446,6 +446,7 @@ impl Body {
             Body::ModelResponse(r) | Body::ModelAnswer(r) => Some(&r.tokens),
             Body::AgentEnded(a) => Some(&a.tokens),
             Body::ModelRetry(r) => r.tokens.as_ref(),
+            Body::ModelCut(r) => Some(&r.tokens),
             _ => None,
         }
     }
@@ -501,6 +502,14 @@ pub struct AgentEnded {
     /// `Failed` too if axolet crashed while it ran.
     pub reason: EndReason,
     pub model_calls: u64,
+    pub tokens: Tokens,
+}
+
+/// Body of `model.cut`. Only usage survives a provider cutoff. There is
+/// no response to send back to the model or to execute.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCut {
+    pub model: String,
     pub tokens: Tokens,
 }
 
@@ -1038,6 +1047,7 @@ kinds! {
     "model.request" => ModelRequest(ModelRequest),
     "model.response" => ModelResponse(ModelResponse),
     "model.answer" => ModelAnswer(ModelResponse),
+    "model.cut" => ModelCut(ModelCut),
     "model.retry" => ModelRetry(ModelRetry),
     "agent.started" => AgentStarted(AgentStarted),
     "agent.ended" => AgentEnded(AgentEnded),

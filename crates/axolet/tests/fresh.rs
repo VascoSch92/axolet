@@ -518,6 +518,58 @@ fn a_partial_token_count_keeps_the_known_usage_in_either_order() {
     }
 }
 
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_cut_reply_spends_its_reported_tokens_without_running_its_call() {
+    let w = World::new();
+    let fresh = w.scripted("all", "scripted", &json!([]));
+    let env = environment(&["scripted"], 30);
+    for (usage, total, incomplete) in [
+        (
+            json!({"prompt_tokens": 10, "completion_tokens": 5}),
+            30,
+            false,
+        ),
+        (json!({"completion_tokens": 5}), 20, true),
+        (Value::Null, 15, true),
+    ] {
+        let mut cut: Value = serde_json::from_str(&reply(&[write("never.txt", "wrong")])).unwrap();
+        cut["choices"][0]["finish_reason"] = json!("length");
+        cut["usage"] = usage;
+        let replies = vec![reply(&[write("first.txt", "ok")]), cut.to_string()];
+        let (port, model) = serve("200 OK", replies);
+        let version = w.commit(port, &fresh);
+        let runs = Runs::open(&w.source).unwrap();
+        let agent = runs.agent(Some(&version), Arc::new(Vault)).unwrap();
+        let plan = runs.plan(&env).unwrap();
+        let run = runs.run(&agent, &plan, &task(&[]), &env).unwrap();
+        assert_eq!(model.join().unwrap().len(), 2);
+        assert_eq!(
+            fs::read_to_string(dir(&run).join("first.txt")).unwrap(),
+            "ok"
+        );
+        assert!(!dir(&run).join("never.txt").exists());
+        assert_eq!(run.report.tokens, total);
+        assert_eq!(run.report.uncounted, incomplete);
+        assert!(!run.report.outage);
+        let events = w.events(&run.report);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e.body, Body::ModelCut(_)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e.body, Body::ModelResponse(_)))
+                .count(),
+            1
+        );
+    }
+}
+
 /// Python 3.13 on Alpine, for each processor.
 const PYTHON: &str = "oci:docker.io/library/python@sha256:\
                       2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e";
