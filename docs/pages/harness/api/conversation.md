@@ -10,7 +10,7 @@ does not wait for the answer.
 |---|---|
 | `send(text)` | sends a message; it opens the next turn |
 | `steer(text)` | says something to the turn that runs, at its next step |
-| `answer(call, answer)` | answers a question |
+| `answer(call, seq, answer)` | answers a question |
 | `allow(level)` | what runs without asking from now on |
 | `stop()` | stops the turn |
 
@@ -40,13 +40,15 @@ use types::{Body, CallState};
 
 if let (Body::CallState(change), Some(call)) = (&event.body, &event.call) {
     if change.state == CallState::Asking {
-        chat.answer(call, UserAnswer::Allow)?;
+        chat.answer(call, event.seq, UserAnswer::Allow)?;
     }
 }
 ```
 
 The answer is `Allow`, `Deny`, or `Edit(args)` to run it with other arguments,
-which are decided again.
+which are decided again. Pass the sequence number from the `Asking` event
+that you displayed. After an edit, wait for the new event before answering
+again. A delayed answer to the earlier event cannot approve the edit.
 
 To answer in advance, set the [level](../permissions.md#ask-less):
 

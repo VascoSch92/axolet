@@ -1312,7 +1312,11 @@ impl World {
                         let asks = |e: &&Event| matches!(&e.body, Body::CallState(s) if s.state == CallState::Asking);
                         // It may have asked after the events were read.
                         if let Some(asked) = events.iter().rfind(asks) {
-                            let _ = c.answer(asked.call.as_ref().unwrap(), UserAnswer::Allow);
+                            let _ = c.answer(
+                                asked.call.as_ref().unwrap(),
+                                asked.seq,
+                                UserAnswer::Allow,
+                            );
                         }
                     }
                     _ => {}

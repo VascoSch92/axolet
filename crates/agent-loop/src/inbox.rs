@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
-use types::{Allow, CallId};
+use types::{Allow, CallId, Seq};
 
 /// Something you send a conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,8 +13,8 @@ pub enum InboxItem {
     Message(String),
     /// Lands at the next step boundary (L5).
     Steer(String),
-    /// Taken only by the call it names, while that call is asking (V1).
-    Answer(CallId, UserAnswer),
+    /// The call and the seq of the Asking event being answered (V1, V3).
+    Answer(CallId, Seq, UserAnswer),
     /// What you allow from now on without asking. It lands when the next
     /// turn starts, or at the next step boundary of the one that runs.
     Allow(Allow),

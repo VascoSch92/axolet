@@ -308,6 +308,8 @@ enum Target {
 }
 
 struct Call {
+    /// Sequence of the durable Asking event for this revision.
+    asking: Option<Seq>,
     target: Target,
     tool: String,
     args: String,
@@ -1070,6 +1072,7 @@ impl AgentLoop {
         run.calls.insert(
             id,
             Call {
+                asking: None,
                 target: Target::Model(http),
                 tool: MODEL_TOOL.into(),
                 args,
@@ -1102,6 +1105,7 @@ impl AgentLoop {
                 claims: claims.clone(),
             });
             let call = Call {
+                asking: None,
                 target,
                 tool,
                 args,
@@ -1142,6 +1146,9 @@ impl AgentLoop {
                     run.checks.may_log(&call, &body)?;
                     let e = self.log(run.c, &mut run.open, Some(call.clone()), by, body)?;
                     run.checks.logged(&call, &e.body);
+                    if matches!(&e.body, Body::CallState(s) if s.state == CallState::Asking) {
+                        run.calls.get_mut(&call).expect("known call").asking = Some(e.seq);
+                    }
                     run.on(TurnInput::Durable(e.seq))?
                 }
                 Action::CollectVotes(id) => {
@@ -1224,6 +1231,7 @@ impl AgentLoop {
     /// to this call or a stop is taken; a steer waits (L5). `None` if you
     /// stopped the turn.
     fn ask(&self, run: &mut Run, id: CallId) -> Result<Option<Vec<Action>>, Error> {
+        let asking = run.calls[&id].asking.expect("the ask was logged");
         let body = Body::ConversationState(ConversationState::AwaitingAnswer);
         self.log(run.c, &mut run.open, None, By::Kernel, body)?;
         let state = lock(&run.turn).state(&id);
@@ -1234,12 +1242,12 @@ impl AgentLoop {
         let until = Instant::now() + Duration::from_millis(deadline_ms.saturating_sub(now_ms()));
         let pick = |i: &InboxItem| match i {
             InboxItem::Stop => true,
-            InboxItem::Answer(call, _) => *call == id,
+            InboxItem::Answer(call, seq, _) => *call == id && *seq == asking,
             _ => false,
         };
         let actions = match run.inbox.wait(pick, until) {
             Some(InboxItem::Stop) => return Ok(None),
-            Some(InboxItem::Answer(_, answer)) => {
+            Some(InboxItem::Answer(_, _, answer)) => {
                 // The time first: an answer taken after the deadline is too
                 // late, and the ask expires instead (V2).
                 let mut out = run.on(TurnInput::Tick { now_ms: now_ms() })?;
