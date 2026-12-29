@@ -56,8 +56,11 @@ Before the first step, `turn.pinned` records the source commit, the base
 decision, the time allowed to answer and the name and built artifact hash
 of each policy in voting order. The host supplies these identities. The
 record leaves the model endpoint, sandbox backend, host build and runtime
-limits to the host. Your advance permissions are recorded separately as
-`input.allow` and still apply across turns.
+limits to the host. Before resuming an interrupted turn the host must
+rebuild the same gateway restrictions. For example, replacing a file-only
+gateway with the ordinary backend can enable commands even when the pin
+matches. Advance permissions are recorded separately as `input.allow`
+and remain in force across turns and version changes.
 
 On restart, the worker takes the conversation lease and cancels unfinished
 calls. If the pin matches, the turn continues at a new step with its
