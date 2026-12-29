@@ -10,7 +10,9 @@ use agent_loop::{AgentLoop, Config, Inbox, InboxItem, UserAnswer};
 use event_log::{BlobStore, Content, LogStore, Subscription};
 use gateway::{Gateway, Pipe, SandboxBackend};
 use kernel::Budget;
-use types::{Allow, BlobRef, Body, CallId, CallState, ConversationId, ConversationState, Seq};
+use types::{
+    Allow, BlobRef, Body, CallId, CallState, ConversationId, ConversationState, Event, Seq,
+};
 
 use crate::Error;
 use crate::harness::Shared;
@@ -148,15 +150,32 @@ impl Conversation {
         Ok(())
     }
 
-    /// Answers the call's ask. Fails unless the call is asking (V1); an
-    /// answer that comes after the ask's deadline is too late, and the
-    /// call is refused (V2).
-    pub fn answer(&self, call: &CallId, answer: UserAnswer) -> Result<(), Error> {
+    /// Answers the specific Asking event you saw. An edit keeps the
+    /// call id but a new ask has a different sequence number (V1–V3).
+    pub fn answer(&self, call: &CallId, asking: Seq, answer: UserAnswer) -> Result<(), Error> {
         self.worker()?;
-        if self.call_state(call)? != Some(CallState::Asking) {
+        let log = &*self.shared.log;
+        let head = log.head(&self.id)?;
+        let current = latest(log, &self.id, head, |e| {
+            if e.call.as_ref() != Some(call) {
+                return None;
+            }
+            match &e.body {
+                Body::CallState(s) => Some(
+                    s.state == CallState::Asking
+                        && e.seq == asking
+                        && s.deadline
+                            .is_none_or(|t| t.as_ms() > crate::harness::now_ms()),
+                ),
+                Body::CallResult(_) => Some(false),
+                _ => None,
+            }
+        })?;
+        if current != Some(true) {
             return Err(Error::NotAsking(call.clone()));
         }
-        self.inbox.send(InboxItem::Answer(call.clone(), answer));
+        self.inbox
+            .send(InboxItem::Answer(call.clone(), asking, answer));
         Ok(())
     }
 
@@ -171,9 +190,9 @@ impl Conversation {
         Ok(())
     }
 
-    /// Every event from seq `from` on: the stored ones, then each one this
-    /// harness appends (O1–O3). To resume, pass the last seq you saw plus
-    /// one.
+    /// Every event from seq `from` on: the stored ones, then each one a
+    /// writer appends (O1–O3), including writers in other processes.
+    /// To resume, pass the last seq you saw plus one.
     pub fn subscribe(&self, from: Seq) -> Result<Subscription, Error> {
         Ok(self.shared.log.subscribe(&self.id, from)?)
     }
@@ -265,26 +284,6 @@ impl Conversation {
         });
         Ok(wake)
     }
-
-    /// The call's last state in the log.
-    fn call_state(&self, call: &CallId) -> Result<Option<CallState>, Error> {
-        let mut state = None;
-        let mut next = 1;
-        loop {
-            let events = self.shared.log.read(&self.id, next, PAGE)?;
-            let Some(last) = events.last() else {
-                return Ok(state);
-            };
-            next = last.seq + 1;
-            for e in events.iter().filter(|e| e.call.as_ref() == Some(call)) {
-                match &e.body {
-                    Body::CallState(s) => state = Some(s.state),
-                    Body::CallResult(r) => state = Some(r.state),
-                    _ => {}
-                }
-            }
-        }
-    }
 }
 
 /// Takes a worker that has stopped out of `slot`, and returns its error.
@@ -358,20 +357,29 @@ fn state_at(
     id: &ConversationId,
     head: Seq,
 ) -> Result<ConversationState, Error> {
-    let mut end = head;
+    let state = latest(log, id, head, |e| match &e.body {
+        Body::ConversationState(s) => Some(s.clone()),
+        _ => None,
+    })?;
+    Ok(state.unwrap_or(ConversationState::Idle))
+}
+
+/// Look back from a fixed head, stopping on the first page with a match.
+fn latest<T>(
+    log: &dyn LogStore,
+    id: &ConversationId,
+    mut end: Seq,
+    find: impl Fn(&Event) -> Option<T>,
+) -> Result<Option<T>, Error> {
     while end > 0 {
         let start = end.saturating_sub(Seq::from(PAGE) - 1).max(1);
         let events = log.read(id, start, (end - start + 1) as u32)?;
-        let last = events.iter().rev().find_map(|e| match &e.body {
-            Body::ConversationState(s) => Some(s.clone()),
-            _ => None,
-        });
-        if let Some(s) = last {
-            return Ok(s);
+        if let Some(value) = events.iter().rev().find_map(&find) {
+            return Ok(Some(value));
         }
         end = start - 1;
     }
-    Ok(ConversationState::Idle)
+    Ok(None)
 }
 
 /// A conversation's state, then each change: what [`Conversation::watch`]
@@ -405,4 +413,69 @@ impl Watch {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use event_log::{EventDraft, Fence, Result};
+    use std::cell::Cell;
+    use types::{By, CallStateChange, Timestamp};
+
+    struct Pages(Cell<usize>);
+
+    impl LogStore for Pages {
+        fn read(&self, id: &ConversationId, start: Seq, limit: u32) -> Result<Vec<Event>> {
+            self.0.set(self.0.get() + 1);
+            let asks = [1, Seq::from(PAGE) * 10];
+            Ok(asks
+                .into_iter()
+                .filter(|&seq| (start..start + Seq::from(limit)).contains(&seq))
+                .map(|seq| Event {
+                    v: types::ENVELOPE_VERSION,
+                    seq,
+                    ts: Timestamp::from_ms(1),
+                    conversation: id.clone(),
+                    call: Some(CallId(seq.to_string())),
+                    cand: None,
+                    by: By::Kernel,
+                    body: Body::CallState(CallStateChange {
+                        state: CallState::Asking,
+                        verdict: None,
+                        reason: None,
+                        deadline: None,
+                    }),
+                    prev: None,
+                })
+                .collect())
+        }
+        fn head(&self, _: &ConversationId) -> Result<Seq> {
+            Ok(Seq::from(PAGE) * 10)
+        }
+        fn acquire(&self, _: &ConversationId) -> Result<Fence> {
+            unreachable!()
+        }
+        fn release(&self, _: &ConversationId, _: Fence) -> Result<()> {
+            unreachable!()
+        }
+        fn append(&self, _: &ConversationId, _: EventDraft, _: Fence) -> Result<Event> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn the_latest_ask_is_found_without_reading_older_pages() {
+        let log = Pages(Cell::new(0));
+        let id = ConversationId("test".into());
+        let head = log.head(&id).unwrap();
+        for (seq, pages) in [(head, 1), (1, 10)] {
+            let call = CallId(seq.to_string());
+            let found = latest(&log, &id, head, |e| {
+                (e.call.as_ref() == Some(&call)).then_some(e.seq)
+            })
+            .unwrap();
+            assert_eq!(found, Some(seq));
+            assert_eq!(log.0.replace(0), pages);
+        }
+    }
 }

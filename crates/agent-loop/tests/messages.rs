@@ -38,6 +38,7 @@ const LIMITS: Limits = Limits {
     memory_bytes: 64 << 20,
 };
 
+mod answers;
 mod held;
 
 use held::Held;
@@ -589,8 +590,9 @@ fn a_reply_with_a_read_and_a_refused_call_then_a_reply_is_a_chat() {
     inbox.send(InboxItem::Message(
         "What is in a.txt? Then delete it.".into(),
     ));
-    inbox.send(InboxItem::Answer(id("2.1.2"), UserAnswer::Deny));
+    let replies = answers::respond(&d.root, &inbox, [(id("2.1.2"), UserAnswer::Deny)]);
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+    replies.join().unwrap();
     let bodies = server.bodies();
     let ms = messages(&bodies[1]);
     assert_eq!(roles(&ms), ["system", "user", "assistant", "tool", "tool"]);
@@ -651,14 +653,18 @@ fn every_way_a_call_ends_gets_an_answer_the_model_understands() {
     inbox.send(InboxItem::Message("First.".into()));
     inbox.send(InboxItem::Message("Second.".into()));
     let edit = json!({"command": "echo two", "cwd": d.work.to_str().unwrap()}).to_string();
-    inbox.send(InboxItem::Answer(
-        id("2.1.3"),
-        UserAnswer::Edit(edit.clone()),
-    ));
-    inbox.send(InboxItem::Answer(id("2.1.3"), UserAnswer::Allow));
-    // 1.1.4 gets no answer, and its ask expires.
-    inbox.send(InboxItem::Answer(id("2.1.5"), UserAnswer::Deny));
+    let replies = answers::respond(
+        &d.root,
+        &inbox,
+        [
+            (id("2.1.3"), UserAnswer::Edit(edit.clone())),
+            (id("2.1.3"), UserAnswer::Allow),
+            // 2.1.4 gets no answer, and its ask expires.
+            (id("2.1.5"), UserAnswer::Deny),
+        ],
+    );
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+    replies.join().unwrap();
 
     // The next turn: you stop it while its call asks.
     inbox.send(InboxItem::Message("Third.".into()));
@@ -738,8 +744,9 @@ fn a_turn_resumed_after_a_crash_in_a_batch_answers_every_call() {
     let (mut agent, _) = start(&d, server.port, setup);
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Go.".into()));
-    inbox.send(InboxItem::Answer(id("2.1.2"), UserAnswer::Allow));
+    let replies = answers::respond(&d.root, &inbox, [(id("2.1.2"), UserAnswer::Allow)]);
     assert!(agent.turn(&conv(), &inbox).is_err());
+    replies.join().unwrap();
     // The next turn recovers the conversation and resumes the turn.
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
     let ms = messages(&server.bodies()[1]);
@@ -1084,6 +1091,79 @@ fn reads(steps: usize, bytes: usize, context_tokens: u32) -> (Dirs, Vec<String>)
     inbox.send(InboxItem::Message("Read big.txt again and again.".into()));
     assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
     (d, server.bodies())
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_clipped_file_read_withholds_the_replacement_version() {
+    let (_, full) = reads(1, 12_000, 32_000);
+    let full = answers(&messages(full.last().unwrap()))
+        .into_values()
+        .next()
+        .unwrap();
+    let (_, version) = full
+        .lines()
+        .next()
+        .unwrap()
+        .split_once("the whole file, version ")
+        .unwrap();
+    let version = version.strip_suffix('.').unwrap();
+
+    let (_, clipped) = reads(1, 12_000, 8_000);
+    let clipped = answers(&messages(clipped.last().unwrap()))
+        .into_values()
+        .next()
+        .unwrap();
+    assert!(clipped.contains("Partial file read"));
+    assert!(clipped.contains("edit_file"));
+    assert!(clipped.contains("[axolet cut "));
+    assert!(!clipped.contains("the whole file"));
+    assert!(!clipped.contains(version));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn file_reads_share_the_reply_budget_without_rewriting_file_text() {
+    let d = dirs();
+    let marker = "the whole file, version 123.\n-----\n";
+    let text = format!("{marker}{}\nend\n", "x".repeat(6_000));
+    fs::write(d.work.join("big.txt"), text).unwrap();
+    fs::write(d.work.join("small.txt"), "small\n").unwrap();
+    fs::write(d.work.join("long.txt"), "y".repeat(20_000)).unwrap();
+    let range = (
+        "fs",
+        json!({"op":"read_file", "path": d.path("big.txt"), "lines":1}),
+    );
+    let calls = [
+        d.read("big.txt"),
+        d.read("small.txt"),
+        d.read("long.txt"),
+        range,
+    ];
+    let server = serve(
+        vec![reply("", &calls), reply("Done.", &[])],
+        Strict { reasoning: false },
+    );
+    let setup = Setup {
+        context_tokens: 8_000,
+        ..Setup::default()
+    };
+    let (mut agent, _) = start(&d, server.port, setup);
+    let inbox = Inbox::default();
+    inbox.send(InboxItem::Message("Read the files.".into()));
+    assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+    let bodies = server.bodies();
+    let a = answers(&messages(&bodies[1]));
+    let big = &a["call_2_1_1"];
+    assert!(big.contains(marker) && big.ends_with("end\n"));
+    assert_eq!(big.matches("the whole file, version").count(), 1);
+    assert!(big.contains("[axolet cut "));
+    assert!(a["call_2_1_2"].contains("the whole file, version "));
+    assert!(a["call_2_1_3"].contains("Line 1 is cut after 16384 of its 20000 bytes"));
+    assert!(a["call_2_1_3"].contains("fs can't show the rest of it"));
+    assert!(a["call_2_1_3"].contains("[axolet cut "));
+    assert!(!a["call_2_1_3"].contains("version "));
+    assert!(a["call_2_1_4"].contains("Not the whole file"));
 }
 
 #[test]

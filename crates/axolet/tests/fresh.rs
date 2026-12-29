@@ -426,6 +426,7 @@ fn two_versions_go_their_own_way(w: &World, fresh: &str, requires: &str) {
         let report = run.report.clone();
         assert_eq!(report.end, RunEnd::Finished);
         assert_eq!(report.tokens, 15 * requests as u64);
+        assert!(!report.uncounted);
         assert_eq!(report.plan, plan.digest());
         let events = w.events(&report);
         assert!(calls(&events).iter().all(|s| *s == CallState::Done));
@@ -492,6 +493,29 @@ fn two_versions_go_their_own_way_on_the_fixture() {
                           "stdout": "def total(xs):\n    return sum(xs[1:])\n"}]);
     let fresh = w.scripted("all", "scripted", &answers);
     two_versions_go_their_own_way(&w, &fresh, "scripted");
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_partial_token_count_keeps_the_known_usage_in_either_order() {
+    let w = World::new();
+    let fresh = w.scripted("all", "scripted", &json!([]));
+    let env = environment(&["scripted"], 30);
+    for missing in [0, 1] {
+        let mut replies = vec![reply(&[write("note.txt", "hello")]), reply(&[])];
+        let mut partial: Value = serde_json::from_str(&replies[missing]).unwrap();
+        partial.as_object_mut().unwrap().remove("usage");
+        replies[missing] = partial.to_string();
+        let (port, model) = serve("200 OK", replies);
+        let version = w.commit(port, &fresh);
+        let runs = Runs::open(&w.source).unwrap();
+        let agent = runs.agent(Some(&version), Arc::new(Vault)).unwrap();
+        let plan = runs.plan(&env).unwrap();
+        let run = runs.run(&agent, &plan, &task(&[]), &env).unwrap();
+        assert_eq!(model.join().unwrap().len(), 2);
+        assert_eq!(run.report.tokens, 15);
+        assert!(run.report.uncounted);
+    }
 }
 
 /// Python 3.13 on Alpine, for each processor.
@@ -733,6 +757,7 @@ fn a_report_says_how_a_run_ended() {
     assert!(began.elapsed() < Duration::from_secs(60));
     assert_eq!((run.report.end, run.report.outage), (RunEnd::Limit, true));
     assert_eq!(started(&run).len(), initial);
+    assert!(!run.report.uncounted);
     drop(run);
 
     // A provider that fails until the time is up is told apart.
@@ -1287,7 +1312,11 @@ impl World {
                         let asks = |e: &&Event| matches!(&e.body, Body::CallState(s) if s.state == CallState::Asking);
                         // It may have asked after the events were read.
                         if let Some(asked) = events.iter().rfind(asks) {
-                            let _ = c.answer(asked.call.as_ref().unwrap(), UserAnswer::Allow);
+                            let _ = c.answer(
+                                asked.call.as_ref().unwrap(),
+                                asked.seq,
+                                UserAnswer::Allow,
+                            );
                         }
                     }
                     _ => {}

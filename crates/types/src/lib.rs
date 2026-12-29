@@ -473,6 +473,10 @@ pub struct ModelResponse {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tokens {
+    /// Every contributing count came from the provider. Older records
+    /// cannot distinguish a missing count from an explicit zero.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub complete: bool,
     #[serde(rename = "in")]
     pub input: u64,
     #[serde(rename = "out")]
@@ -796,10 +800,10 @@ pub struct GateRun {
     pub passed: Option<bool>,
     /// In and out.
     pub tokens: u64,
-    /// The model answered in it, and its server did not say how many tokens
-    /// that took.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub uncounted: bool,
+    /// Whether any usage was missing. Older records omitted this field
+    /// even for partial totals, so only an explicit false certifies the sum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncounted: Option<bool>,
     pub wall_ms: u64,
 }
 
