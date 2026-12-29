@@ -41,8 +41,11 @@ fn families(fresh: &[usize]) -> Vec<FamilyCases> {
 }
 
 fn ok(passed: bool, tokens: u64) -> Showed {
-    let tokens = Some(tokens);
-    Ok(Shown { passed, tokens })
+    Ok(Shown {
+        passed,
+        tokens,
+        complete: true,
+    })
 }
 
 /// Runs all that `c` asks for, and says which those were.
@@ -347,7 +350,7 @@ fn the_replay_is_one_more_case_of_its_family() {
 #[test]
 fn a_run_shows_something_only_if_it_was_graded_and_the_provider_answered() {
     use RunEnd::*;
-    let showed = |end, outage, passed| shown(end, outage, passed, Some(7));
+    let showed = |end, outage, passed| shown(end, outage, passed, 7, true);
     for end in [Finished, Limit] {
         for passed in [true, false] {
             assert_eq!(showed(end, false, Some(passed)), ok(passed, 7));
@@ -381,7 +384,7 @@ fn an_outage_is_the_providers() {
         for side in [Side::Main, Side::Candidate] {
             let mut c = Comparison::new(families(&[1]), n(1), ANY).unwrap();
             go(&mut c, |run| match run.side == side {
-                true => shown(RunEnd::Finished, outage, Some(false), Some(1)),
+                true => shown(RunEnd::Finished, outage, Some(false), 1, true),
                 false => ok(true, 1),
             });
             let incomplete = c.compared() == Compared::Incomplete(Missing::Outage);
@@ -411,7 +414,13 @@ fn a_version_with_a_run_that_was_not_counted_has_no_tokens() {
             go(&mut c, |run| {
                 let one = (run.case, run.repeat, run.side) == (1, 0, side);
                 let tokens = if one { of_one } else { Some(10) };
-                shown(RunEnd::Finished, false, Some(true), tokens)
+                shown(
+                    RunEnd::Finished,
+                    false,
+                    Some(true),
+                    tokens.unwrap_or(0),
+                    tokens.is_some(),
+                )
             });
             let compared = c.compared();
             assert!(
