@@ -12,6 +12,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::Event;
+use crate::activity::Activity;
 use crate::ask::{Asking, Did, Question};
 use crate::buffer;
 use crate::draw::{self, Colors, Grid, Style, View};
@@ -31,9 +32,10 @@ const OUT: RawFd = libc::STDOUT_FILENO;
 /// terminal's cursor.
 const TAKE: &[u8] = b"\x1b[?1049h\x1b[?7l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?25l\x1b[H\x1b[J";
 /// Gives all of that back: the look, the mouse, the screen as it was, with
-/// the cursor where it was, the cursor and plain paste.
+/// the cursor where it was, the cursor and plain paste. What the program did
+/// is told no more.
 const GIVE: &[u8] =
-    b"\x1b[?2026l\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?7h\x1b[?1049l\x1b[?25h\x1b[?2004l";
+    b"\x1b[?2026l\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?7h\x1b[?1049l\x1b[?25h\x1b[?2004l\x1b]7501;state=clear\x07";
 
 /// The same between two programs that show one screen, one after the other:
 /// what is on it stays until the next draws over it.
@@ -195,6 +197,8 @@ struct Terminal {
     keys: Decoder,
     /// Each row of the screen, as the bytes that drew it.
     drawn: Vec<String>,
+    /// What the terminal was told that the program does.
+    told: Option<Activity>,
     /// Readable when a signal came: a resize, or a return from Ctrl-Z.
     signals: RawFd,
 }
@@ -205,6 +209,7 @@ impl Terminal {
             colors,
             keys: Decoder::default(),
             drawn: Vec::new(),
+            told: None,
             signals: own()?,
         })
     }
@@ -226,6 +231,15 @@ impl Terminal {
     fn signaled(&mut self) {
         drain(self.signals);
         self.drawn.clear();
+        // It may be back from Ctrl-Z, which took it back.
+        self.told = self.told.filter(|a| !a.goes_on());
+    }
+
+    /// Tells the terminal what the program does, if it was not told.
+    fn tell(&mut self, activity: Activity) {
+        if self.told.replace(activity) != Some(activity) {
+            guarded(activity.report().as_bytes());
+        }
     }
 
     /// Draws `screen`, each row as the bytes that draw it. Only those that
@@ -353,6 +367,11 @@ impl Tui {
             self.status = status.into();
             self.changed = true;
         }
+    }
+
+    /// Tells the terminal what the program does, to show it as on its tab.
+    pub fn tell(&mut self, activity: Activity) {
+        self.term.tell(activity);
     }
 
     /// Offers `commands` in a menu under the status line, while what you
@@ -636,6 +655,7 @@ impl Tui {
         // SAFETY: setpgid takes no pointer. The other program is in the group.
         unsafe { libc::setpgid(0, self.group) };
         take_on();
+        self.term.told = None;
         if self.asking.is_some() {
             self.flush_input();
         }
@@ -851,7 +871,13 @@ impl Panel {
         }
         take_on();
         self.term.drawn.clear();
+        self.term.told = None;
         Ok(done)
+    }
+
+    /// See [`Tui::tell`].
+    pub fn tell(&mut self, activity: Activity) {
+        self.term.tell(activity);
     }
 
     /// Tells the terminal to put `text` on the clipboard.

@@ -100,6 +100,7 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
         let (pose, left) = axolotl::pose(ms(came));
         control.pose = pose;
         panel.draw(|buffer| control.draw(buffer));
+        panel.tell(control.activity());
         // Another terminal may go on with a conversation meanwhile.
         let left = left.min(FOLLOW_MS.saturating_sub(ms(followed)));
         let keys = panel
@@ -108,6 +109,10 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
         if keys.is_empty() && control.home() && ms(followed) >= FOLLOW_MS {
             control.follow(now_ms());
             followed = Instant::now();
+        }
+        if !keys.is_empty() {
+            // You are here, and see how they ended.
+            control.ended.clear();
         }
         for key in keys {
             match control.key(key) {
@@ -377,6 +382,8 @@ struct Control {
     busy: Option<&'static str>,
     /// The chats you left in the middle of a turn, which go on.
     running: Vec<Running>,
+    /// The conversations of those that ended since the last key.
+    ended: Vec<String>,
     /// Why the last chat could not run.
     failed: Option<String>,
     /// When all of it was read.
@@ -460,6 +467,7 @@ impl Control {
             docs: Rect::ZERO,
             busy: None,
             running: Vec::new(),
+            ended: Vec::new(),
             failed: None,
             now,
         }
