@@ -270,6 +270,7 @@ fn context_basic_builds_the_chat_from_a_log_made_before_this_change() {
             model: "m".into(),
             response: reply,
             tokens: Tokens {
+                complete: true,
                 input: 1,
                 output: 1,
                 reasoning: 0,
@@ -375,6 +376,7 @@ fn context_basic_keeps_the_start_and_end_of_a_long_output_and_marks_the_cut() {
                 model: "m".into(),
                 response: reply,
                 tokens: Tokens {
+                    complete: true,
                     input: 1,
                     output: 1,
                     reasoning: 0,
@@ -1297,4 +1299,45 @@ fn tool_mcp_has_the_servers_that_you_set_and_claims_the_host_of_the_one_it_asks(
         declared(&none, call),
         claims(&[], &["*"], Risk::Destructive)
     );
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_missing_token_count_is_distinct_from_zero_in_both_adapters() {
+    let (_d, _s, host) = host();
+    for (name, mut body, input, output) in [
+        (
+            "model_http",
+            json!({"choices":[{"message":{"content":"ok"}}]}),
+            "prompt_tokens",
+            "completion_tokens",
+        ),
+        (
+            "model_responses",
+            json!({"status":"completed","output":[]}),
+            "input_tokens",
+            "output_tokens",
+        ),
+    ] {
+        let adapter = host.model_adapter(&wasm(name)).unwrap();
+        let decode = |body: &Value| {
+            adapter
+                .decode(&HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: body.to_string().into_bytes(),
+                })
+                .unwrap()
+                .unwrap()
+        };
+        assert!(!decode(&body).usage_complete);
+        body["usage"] = json!({input: 10});
+        let partial = decode(&body);
+        assert!(!partial.usage_complete);
+        assert_eq!(partial.input_tokens, 10);
+        body["usage"][output] = json!(0);
+        assert!(decode(&body).usage_complete);
+        body["usage"][input] = Value::Null;
+        assert!(!decode(&body).usage_complete);
+    }
 }

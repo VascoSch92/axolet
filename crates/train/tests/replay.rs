@@ -264,6 +264,7 @@ fn a_replay_is_scored_against_what_you_answered() {
         model: "m".into(),
         response: log.blobs.put(&log.blobs.hold().unwrap(), b"reply").unwrap(),
         tokens: Tokens {
+            complete: true,
             input: 10,
             output: 5,
             reasoning: 2,
@@ -343,6 +344,7 @@ fn a_call_that_started_a_sub_agent_is_decided_again_as_any_other() {
         reason: EndReason::Completed,
         model_calls: 2,
         tokens: Tokens {
+            complete: true,
             input: 20,
             output: 10,
             reasoning: 0,

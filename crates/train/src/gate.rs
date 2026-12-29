@@ -244,8 +244,13 @@ fn spent(recipe: &Recipe, spent: Spent) -> Option<GateClosing> {
 
 /// What a run showed of its version.
 fn showed(ran: &GateRun) -> Result<Shown, Missing> {
-    let tokens = (!ran.uncounted).then_some(ran.tokens);
-    shown(ran.end, ran.outage, ran.passed, tokens)
+    shown(
+        ran.end,
+        ran.outage,
+        ran.passed,
+        ran.tokens,
+        ran.uncounted == Some(false),
+    )
 }
 
 /// An error of the conversations, without the name of one.
