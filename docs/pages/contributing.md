@@ -41,6 +41,44 @@ and back. It needs the network, and takes about three minutes:
 cargo test -p axolet --test path -- --ignored
 ```
 
+## Run a turn with file tools only
+
+On Linux or macOS, you can give an `AgentLoop` a
+`Gateway::for_file_tools(&workspace, secrets)`. Pass an existing canonical
+directory below the filesystem root. This is a Rust API for a host that
+constructs the loop. The CLI and `ConversationSpec::new` still use the
+[ordinary command backend](harness/permissions.md#what-is-not-protected).
+
+| Route | What the gateway allows |
+|---|---|
+| Read, write, list or search | The granted files or directories within the workspace. Context reads also stay within its bounds. |
+| Command | The backend refuses every command, even if a tool has a grant for the whole workspace. Removing the shell plugin alone would leave other tools able to request commands. |
+| Fetch | The host allowlist is empty. |
+| Model | The loop still contacts the model, including for questions from a tool. The host must trust the adapter, destination and source of the key. |
+| Sub-agent | The gateway copy keeps the same bounds and command backend. |
+
+The host still writes events and blobs. Keep its store, the version ledger,
+the agent source and settings outside the workspace. Use a private directory
+with no hard links or mounts to protected files. The host and OS must keep
+other writers from replacing paths during a file operation. The gateway
+doesn't isolate native host code, plugin builds or other processes.
+
+To check the boundary with the pinned Rust toolchain, run
+
+```sh
+cargo test --locked -p gateway --test gateway file_tools
+plugins/build.sh
+cargo test --locked -p agent-loop --test turn file_tools -- --ignored
+```
+
+The turn test uses disposable files, the Wasm file and shell tools,
+`policy-base`, `context-basic` and a scripted model on loopback through
+`model-http`. It gives advance permission for every call. A workspace write
+succeeds. Attempts to edit sample source, settings and ledger files, create
+a file outside the workspace or run a shell command end in `Failed` after
+`Granted` and `Enforcing`. The test reads the files and the saved event log
+to check both outcomes.
+
 ## Where things are
 
 - `crates/` — the program. What each crate does is in

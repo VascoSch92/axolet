@@ -400,6 +400,25 @@ pub const FILE_LIMIT: u64 = 64 << 20;
 /// seen within a fraction of a second.
 pub const TEXT_LIMIT: usize = 1 << 10;
 
+/// A tool can import exec even if no shell tool is loaded. Refuse the
+/// command here, regardless of the tool's name or the grant it holds.
+struct NoCommands;
+
+impl SandboxBackend for NoCommands {
+    fn exec(
+        &self,
+        _: &Command,
+        _: &Claims,
+        _: &[(String, Secret)],
+        _: Stop,
+        _: Out,
+    ) -> Result<ExecReport> {
+        Err(GatewayError::SandboxRefused(
+            "commands are disabled for file tools".into(),
+        ))
+    }
+}
+
 /// The `none` backend, for development: it confines nothing. So the
 /// gateway lets a command run only on a grant that writes `workspace:*`,
 /// and that claim makes the policy ask you first (docs/14).
@@ -727,6 +746,28 @@ impl Gateway {
             bounds: None,
             home: None,
         })
+    }
+
+    /// For a loop whose tools may work on files in one private workspace.
+    /// Even a granted tool cannot run commands or fetch URLs. The loop can
+    /// still send data to its model, including a tool's questions, using
+    /// the provider key from `secrets`.
+    ///
+    /// Pass a canonical directory. Keep source, logs and settings outside
+    /// it. The host must keep the tree stable during file operations and
+    /// exclude hard links and mounts to protected files. See the path
+    /// checks and their limits in the [crate documentation](crate).
+    pub fn for_file_tools(dir: &Path, secrets: Box<dyn Secrets>) -> Result<Gateway> {
+        let real = fs::canonicalize(dir).map_err(failed)?;
+        if real.as_os_str() != dir.as_os_str() || real.parent().is_none() || !real.is_dir() {
+            return Err(failed(
+                "expected a canonical workspace directory below the root",
+            ));
+        }
+        let dir = real
+            .to_str()
+            .ok_or_else(|| failed("workspace path is not UTF-8"))?;
+        Ok(Gateway::new(Box::new(NoCommands), secrets)?.with_bounds(dir, &[]))
     }
 
     /// The same gateway for a fresh run: it touches only files below `dir`,
