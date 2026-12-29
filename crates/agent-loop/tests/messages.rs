@@ -1088,6 +1088,77 @@ fn reads(steps: usize, bytes: usize, context_tokens: u32) -> (Dirs, Vec<String>)
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_clipped_file_read_withholds_the_replacement_version() {
+    let (_, full) = reads(1, 12_000, 32_000);
+    let full = answers(&messages(full.last().unwrap()))
+        .into_values()
+        .next()
+        .unwrap();
+    let (_, version) = full
+        .lines()
+        .next()
+        .unwrap()
+        .split_once("the whole file, version ")
+        .unwrap();
+    let version = version.strip_suffix('.').unwrap();
+
+    let (_, clipped) = reads(1, 12_000, 8_000);
+    let clipped = answers(&messages(clipped.last().unwrap()))
+        .into_values()
+        .next()
+        .unwrap();
+    assert!(clipped.contains("Partial file read"));
+    assert!(clipped.contains("edit_file"));
+    assert!(clipped.contains("[axolet cut "));
+    assert!(!clipped.contains("the whole file"));
+    assert!(!clipped.contains(version));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn file_reads_share_the_reply_budget_without_rewriting_file_text() {
+    let d = dirs();
+    let marker = "the whole file, version 123.\n-----\n";
+    let text = format!("{marker}{}\nend\n", "x".repeat(6_000));
+    fs::write(d.work.join("big.txt"), text).unwrap();
+    fs::write(d.work.join("small.txt"), "small\n").unwrap();
+    fs::write(d.work.join("long.txt"), "y".repeat(20_000)).unwrap();
+    let range = (
+        "fs",
+        json!({"op":"read_file", "path": d.path("big.txt"), "lines":1}),
+    );
+    let calls = [
+        d.read("big.txt"),
+        d.read("small.txt"),
+        d.read("long.txt"),
+        range,
+    ];
+    let server = serve(
+        vec![reply("", &calls), reply("Done.", &[])],
+        Strict { reasoning: false },
+    );
+    let setup = Setup {
+        context_tokens: 8_000,
+        ..Setup::default()
+    };
+    let (mut agent, _) = start(&d, server.port, setup);
+    let inbox = Inbox::default();
+    inbox.send(InboxItem::Message("Read the files.".into()));
+    assert_eq!(turn(&mut agent, &inbox), Some(EndReason::Completed));
+    let bodies = server.bodies();
+    let a = answers(&messages(&bodies[1]));
+    let big = &a["call_2_1_1"];
+    assert!(big.contains(marker) && big.ends_with("end\n"));
+    assert_eq!(big.matches("the whole file, version").count(), 1);
+    assert!(big.contains("[axolet cut "));
+    assert!(a["call_2_1_2"].contains("the whole file, version "));
+    assert!(a["call_2_1_3"].contains("Partial file read"));
+    assert!(!a["call_2_1_3"].contains("version "));
+    assert!(a["call_2_1_4"].contains("Not the whole file"));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn a_60_step_turn_keeps_your_message_and_most_requests_share_their_start() {
     let (_d, bodies) = reads(60, 4_096, 32_000);
     assert_eq!(bodies.len(), 61);

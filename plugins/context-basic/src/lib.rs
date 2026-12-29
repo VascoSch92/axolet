@@ -338,6 +338,44 @@ fn left_out(blocks: &[Block], keep: &[bool]) -> String {
     )
 }
 
+/// A file read's notes describe the original result. Never send its
+/// replacement version with a partial view. Use the last declaration so
+/// an edit to the call is reflected here too.
+fn clipped_fs(call: &Call, o: &Blob, share: u64) -> String {
+    let args = call.args.last().and_then(Blob::text);
+    let Some(args) = args.and_then(|a| serde_json::from_str::<Value>(&a).ok()) else {
+        return gone();
+    };
+    if args["op"] != "read_file" {
+        return output(o, share);
+    }
+
+    // The fs tool separates its notes from the file with a line of
+    // dashes. Skip the exact path first, as it too may contain newlines.
+    let prefix = log_read::blob(&o.digest, clamp(OUTPUT_BYTES));
+    let Some(prefix) = prefix else { return gone() };
+    let notes = args["path"]
+        .as_str()
+        .and_then(|path| prefix.strip_prefix(path))
+        .and_then(|rest| rest.split_once("\n-----\n"));
+    let Some((_, body)) = notes else {
+        return "[axolet cut this file read. Read a smaller range of lines or use edit_file.]"
+            .into();
+    };
+    let start = (prefix.len() - body.len()) as u64;
+    let half = (share / 2).min((o.size - start) / 2);
+    let head = &body[..body.floor_char_boundary(half as usize)];
+    let Some(tail) = log_read::blob_range(&o.digest, o.size - half, clamp(half)) else {
+        return gone();
+    };
+    let cut = o.size - head.len() as u64 - tail.len() as u64;
+    format!(
+        "[Partial file read. Read a smaller range of lines or use edit_file.]\n{head}\n\
+         [axolet cut {cut} of {} bytes from the result, including the file notes.]\n{tail}",
+        o.size
+    )
+}
+
 /// An output cut to `share` bytes: its start and its end, and a line
 /// between them that says what is cut.
 fn output(o: &Blob, share: u64) -> String {
@@ -363,12 +401,13 @@ fn gone() -> String {
 }
 
 /// The text that answers a call: how it ended.
-fn answer(c: Option<&Call>, share: u64) -> String {
+fn answer(c: Option<&Call>, tool: &Value, share: u64) -> String {
     let not_run = "[axolet stopped before this call ran. It did not run.]".to_string();
     let Some(c) = c else { return not_run };
     let reason = c.end.as_ref().and_then(|(_, r)| r.clone());
     let text = match c.end.as_ref().map(|(s, _)| s.as_str()) {
         Some("Done") => match &c.output {
+            Some(o) if tool == "fs" && o.size > share => clipped_fs(c, o, share),
             Some(o) => output(o, share),
             None => "[The call is done.]".into(),
         },
@@ -436,7 +475,7 @@ fn reply(h: &History, model: &str, response: &Blob, prefix: &str, budget: u64) -
             "type": "function",
             "function": {"name": c["tool"], "arguments": c["args"]},
         }));
-        let content = answer(h.calls.get(&call), share);
+        let content = answer(h.calls.get(&call), &c["tool"], share);
         answers.push(json!({"role": "tool", "tool_call_id": id, "content": content}));
     }
     let mut m = json!({"role": "assistant", "content": content});
