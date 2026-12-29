@@ -177,7 +177,7 @@ struct Heard {
     outage: Option<Failure>,
     /// The longest wait that ended with something of a reply.
     longest: Duration,
-    /// A provider cut a reply before the adapter could report usage.
+    /// At least one cutoff lacked complete provider usage.
     unmetered_cut: bool,
     /// See [`AgentLoop::cut`].
     cut: bool,
@@ -243,6 +243,7 @@ impl Open {
             (Body::ConversationState(ConversationState::Running { step }), _) => self.step = *step,
             // A tool's question to the model, spent once it may be sent.
             (Body::ModelRequest(_), _) => self.used.model_calls += 1,
+            (Body::ModelCut(r), _) => self.used.tokens += r.tokens.input + r.tokens.output,
             (Body::ModelAnswer(r), _) => self.used.tokens += r.tokens.input + r.tokens.output,
             (Body::ModelResponse(r), _) => {
                 self.used.tokens += r.tokens.input + r.tokens.output;
@@ -308,6 +309,8 @@ enum Target {
 }
 
 struct Call {
+    /// Sequence of the durable Asking event for this revision.
+    asking: Option<Seq>,
     target: Target,
     tool: String,
     args: String,
@@ -543,7 +546,7 @@ impl AgentLoop {
     }
 
     /// A provider can reach its own output limit even with budget left.
-    /// Such replies leave no token record, including in tools and sub-agents.
+    /// Whether any such reply, including in tools and sub-agents, lacked counts.
     pub fn unmetered_cut(&self) -> bool {
         lock(&self.heard).unmetered_cut
     }
@@ -631,6 +634,7 @@ impl AgentLoop {
             self.fences.insert(c.clone(), fence);
         }
         let mut open: Option<Open> = None;
+        let mut missing_end = None;
         let mut unfinished: Vec<CallId> = Vec::new();
         let mut allowed = (Allow::Ask, String::new());
         let mut files = HashSet::new();
@@ -643,8 +647,19 @@ impl AgentLoop {
             next = last.seq + 1;
             for e in &events {
                 match (&e.body, &mut open) {
-                    (Body::InputUser(_), None) => open = Some(Open::new(e)),
-                    (Body::TurnEnded(_), _) => open = None,
+                    (Body::InputUser(_), None) => {
+                        missing_end = None;
+                        open = Some(Open::new(e));
+                    }
+                    (Body::TurnEnded(end), _) => {
+                        open = None;
+                        missing_end = Some(end.reason);
+                    }
+                    (Body::ConversationState(ConversationState::Ended { reason }), None)
+                        if missing_end == Some(*reason) =>
+                    {
+                        missing_end = None;
+                    }
                     (_, Some(o)) => o.observe(e),
                     _ => {}
                 }
@@ -671,7 +686,12 @@ impl AgentLoop {
         }
         lock(&self.allowed).insert(c.clone(), allowed);
         lock(&self.files).insert(c.clone(), files);
+        // A crash between TurnEnded and its state leaves no turn to
+        // resume. Publish the original outcome once under this lease.
         if open.is_none() && unfinished.is_empty() {
+            if let Some(reason) = missing_end {
+                self.state(c, ConversationState::Ended { reason })?;
+            }
             return Ok(false);
         }
         self.state(c, ConversationState::Recovering)?;
@@ -1053,6 +1073,7 @@ impl AgentLoop {
         run.calls.insert(
             id,
             Call {
+                asking: None,
                 target: Target::Model(http),
                 tool: MODEL_TOOL.into(),
                 args,
@@ -1085,6 +1106,7 @@ impl AgentLoop {
                 claims: claims.clone(),
             });
             let call = Call {
+                asking: None,
                 target,
                 tool,
                 args,
@@ -1125,6 +1147,9 @@ impl AgentLoop {
                     run.checks.may_log(&call, &body)?;
                     let e = self.log(run.c, &mut run.open, Some(call.clone()), by, body)?;
                     run.checks.logged(&call, &e.body);
+                    if matches!(&e.body, Body::CallState(s) if s.state == CallState::Asking) {
+                        run.calls.get_mut(&call).expect("known call").asking = Some(e.seq);
+                    }
                     run.on(TurnInput::Durable(e.seq))?
                 }
                 Action::CollectVotes(id) => {
@@ -1207,6 +1232,7 @@ impl AgentLoop {
     /// to this call or a stop is taken; a steer waits (L5). `None` if you
     /// stopped the turn.
     fn ask(&self, run: &mut Run, id: CallId) -> Result<Option<Vec<Action>>, Error> {
+        let asking = run.calls[&id].asking.expect("the ask was logged");
         let body = Body::ConversationState(ConversationState::AwaitingAnswer);
         self.log(run.c, &mut run.open, None, By::Kernel, body)?;
         let state = lock(&run.turn).state(&id);
@@ -1217,12 +1243,12 @@ impl AgentLoop {
         let until = Instant::now() + Duration::from_millis(deadline_ms.saturating_sub(now_ms()));
         let pick = |i: &InboxItem| match i {
             InboxItem::Stop => true,
-            InboxItem::Answer(call, _) => *call == id,
+            InboxItem::Answer(call, seq, _) => *call == id && *seq == asking,
             _ => false,
         };
         let actions = match run.inbox.wait(pick, until) {
             Some(InboxItem::Stop) => return Ok(None),
-            Some(InboxItem::Answer(_, answer)) => {
+            Some(InboxItem::Answer(_, _, answer)) => {
                 // The time first: an answer taken after the deadline is too
                 // late, and the ask expires instead (V2).
                 let mut out = run.on(TurnInput::Tick { now_ms: now_ms() })?;
@@ -1362,19 +1388,20 @@ impl AgentLoop {
                     failure.retry_after_ms = retry_after_ms(&resp.headers, SystemTime::now());
                     run.failure = Some((failure, None));
                 }
-                let reply = match adapter.decode(&resp.into()) {
+                let reply = match adapter.decode_with_usage(&resp.into()) {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(e)) => {
-                        if e.starts_with(CUT) {
-                            lock(&self.heard).unmetered_cut = true;
+                        if let Some(usage) = e.cut {
+                            let body = cutoff(&self.config.model.name, usage, &self.heard);
+                            self.log(run.c, &mut run.open, None, self.adapter().by(), body)?;
                             *lock(&self.unanswered) = None;
-                        }
-                        if let Some(status) = broke_off(&e) {
+                            run.failure = None;
+                        } else if let Some(status) = broke_off(&e.message) {
                             failure.status = status;
                             *lock(&self.unanswered) = Some(failure);
                             run.failure = Some((failure, took()));
                         }
-                        return Ok(Err(e));
+                        return Ok(Err(e.message));
                     }
                     Err(crash) => return Ok(Err(format!("the model adapter crashed: {crash}"))),
                 };
@@ -1584,17 +1611,17 @@ impl Asker {
             }
         };
         let status = Some(resp.status);
-        let reply = match adapter.plugin.decode(&resp.into()) {
+        let reply = match adapter.plugin.decode_with_usage(&resp.into()) {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
-                match e.starts_with(CUT) {
-                    true => {
-                        lock(&self.heard).unmetered_cut = true;
-                        cut();
-                    }
-                    false => failed(broke_off(&e).unwrap_or(status)),
+                if let Some(usage) = e.cut {
+                    let body = cutoff(&m.name, usage, &self.heard);
+                    self.append(open, g, adapter.by(), body)?;
+                    cut();
+                } else {
+                    failed(broke_off(&e.message).unwrap_or(status));
                 }
-                return Ok(Err(e));
+                return Ok(Err(e.message));
             }
             Err(crash) => {
                 failed(status);
@@ -1661,8 +1688,19 @@ fn encode(
     Ok(http)
 }
 
-/// How the error of an adapter's `decode` starts if the provider cut the reply.
-const CUT: &str = "the reply was cut";
+/// Record usage without a reply, so neither text nor calls can be replayed.
+fn cutoff(model: &str, usage: host::ModelUsage, heard: &Mutex<Heard>) -> Body {
+    lock(heard).unmetered_cut |= !usage.complete;
+    Body::ModelCut(types::ModelCut {
+        model: model.into(),
+        tokens: Tokens {
+            complete: usage.complete,
+            input: usage.input_tokens.into(),
+            output: usage.output_tokens.into(),
+            reasoning: usage.reasoning_tokens.into(),
+        },
+    })
+}
 
 /// Whether `error`, of an adapter's `decode`, says that only a part of the
 /// reply came, in the words that the WIT gives, and the status it names.

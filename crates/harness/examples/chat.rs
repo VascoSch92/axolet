@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         match (event.body, event.call) {
             (Body::CallState(call), Some(id)) if call.state == CallState::Asking => {
-                chat.answer(&id, UserAnswer::Deny)?;
+                chat.answer(&id, event.seq, UserAnswer::Deny)?;
             }
             (Body::ModelResponse(reply), _) => answer = Some(reply.response),
             (Body::TurnEnded(turn), _) => {

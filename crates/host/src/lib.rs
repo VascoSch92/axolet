@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use bindings::legacy_model_adapter::LegacyModelAdapterPre;
 use bindings::messages::{Messages as MessagesWorld, MessagesPre};
+use bindings::metered_model_adapter::MeteredModelAdapterPre;
 use bindings::model_adapter::{ModelAdapter as AdapterWorld, ModelAdapterPre};
 use bindings::policy::{Policy as PolicyWorld, PolicyPre};
 use bindings::projection::{Projection as ProjectionWorld, ProjectionPre};
@@ -51,7 +52,7 @@ pub use bindings::resolver::{ProviderOffer, RuntimeOffer};
 pub use bindings::task_verifier::{CommandReport, GradingCommand};
 pub use bindings::tool::harness::api::plugin_types::ToolSpec;
 pub use bindings::tool::harness::api::wire_types::{
-    HttpRequest, HttpResponse, ModelPiece, ModelRequest, ModelResponse,
+    DecodeError, HttpRequest, HttpResponse, ModelPiece, ModelRequest, ModelResponse, ModelUsage,
 };
 pub use examples::{Evaluation, Examples, RequestError, RunEnd, RunReport, Version};
 pub use making::{ArtifactDraft, FileEntry, Generator, Making, NewFile, Reading, Transformer};
@@ -431,11 +432,11 @@ impl Host {
             &[WIRE_TYPES],
             &["encode", "decode", "piece"],
             |l| AdapterWorld::add_to_linker::<_, HasSelf<_>>(l, |c| c),
-            |pre| match ModelAdapterPre::new(pre.clone()) {
-                Ok(adapter) => Ok(Adapter::Current(adapter)),
-                Err(error) => LegacyModelAdapterPre::new(pre)
-                    .map(Adapter::Legacy)
-                    .map_err(|_| error),
+            |pre| {
+                MeteredModelAdapterPre::new(pre.clone())
+                    .map(Adapter::Metered)
+                    .or_else(|_| ModelAdapterPre::new(pre.clone()).map(Adapter::Current))
+                    .or_else(|_| LegacyModelAdapterPre::new(pre).map(Adapter::Legacy))
             },
         )
     }
@@ -868,6 +869,7 @@ pub type ModelAdapter = Plugin<Adapter>;
 
 #[derive(Clone)]
 pub enum Adapter {
+    Metered(MeteredModelAdapterPre<Ctx>),
     Current(ModelAdapterPre<Ctx>),
     Legacy(LegacyModelAdapterPre<Ctx>),
 }
@@ -878,6 +880,7 @@ impl ModelAdapter {
     pub fn encode(&self, req: &ModelRequest) -> Result<Result<HttpRequest, String>, Crash> {
         self.shared
             .run(&self.limits, None, |store| match &self.pre {
+                Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
                 Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
                 Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
             })
@@ -887,12 +890,36 @@ impl ModelAdapter {
     /// loop can retry. `Ok(Err(..))` is an error the adapter returned; `Err`
     /// is a crash.
     pub fn decode(&self, resp: &HttpResponse) -> Result<Result<ModelResponse, String>, Crash> {
+        Ok(self.decode_with_usage(resp)?.map_err(|e| e.message))
+    }
+
+    /// Keeps the provider's counts when a reply was cut before completion.
+    pub fn decode_with_usage(
+        &self,
+        resp: &HttpResponse,
+    ) -> Result<Result<ModelResponse, DecodeError>, Crash> {
+        // Older adapters signal cutoffs only through the message.
+        let unmetered = |message: String| {
+            let cut = message
+                .starts_with("the reply was cut")
+                .then_some(ModelUsage {
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    reasoning_tokens: 0,
+                    complete: false,
+                });
+            DecodeError { message, cut }
+        };
         self.shared.run(&self.limits, None, |store| {
             match &self.pre {
-                Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_decode(store, resp),
+                Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_decode(store, resp),
+                Adapter::Current(pre) => Ok(pre
+                    .instantiate(&mut *store)?
+                    .call_decode(store, resp)?
+                    .map_err(unmetered)),
                 Adapter::Legacy(pre) => {
                     let result = pre.instantiate(&mut *store)?.call_decode(store, resp)?;
-                    Ok(result.map(|old| ModelResponse {
+                    Ok(result.map_err(unmetered).map(|old| ModelResponse {
                         content: old.content,
                         tool_calls: old.tool_calls,
                         input_tokens: old.input_tokens,
@@ -917,6 +944,7 @@ impl ModelAdapter {
     pub fn piece(&self, events: &[String]) -> Result<Result<ModelPiece, String>, Crash> {
         self.shared
             .run(&self.limits, None, |store| match &self.pre {
+                Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
                 Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
                 Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
             })
