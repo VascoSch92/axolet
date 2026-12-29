@@ -558,6 +558,13 @@ impl JsonlStore {
         conversation: &ConversationId,
         ev: EventDraft,
     ) -> Result<Event> {
+        // With no head, readers can only recognize the first line as
+        // possibly in flight. Publish its durable boundary before writing
+        // a second line, even if the first attempt to do so failed.
+        if w.head_behind && w.last_seq == 1 {
+            write_head(&w.dir, w.last_seq, w.last_hash.as_ref(), false)?;
+            w.head_behind = false;
+        }
         let seq = w.last_seq + 1;
         let event = Event {
             v: ENVELOPE_VERSION,
@@ -581,8 +588,8 @@ impl JsonlStore {
         let written = w
             .segment
             .write_all(&line)
-            .and_then(|()| self.fail_point())
             .inspect(|()| stop("written"))
+            .and_then(|()| self.fail_point())
             .and_then(|()| w.segment.sync_data())
             .inspect(|()| stop("synced"));
         if let Err(e) = written {
@@ -1466,6 +1473,41 @@ mod tests {
         assert_eq!(ends(&store, &conv), [0; 3]);
         child.goes_on();
         assert_eq!(ends(&store, &conv), [1; 3]);
+    }
+
+    #[test]
+    fn a_failed_first_head_write_does_not_publish_the_next_line() {
+        let test = "jsonl::tests::a_failed_first_head_write_does_not_publish_the_next_line";
+        let conv = ConversationId("c".into());
+        if let Some(root) = stops::root() {
+            let store = JsonlStore::new(&root);
+            let fence = store.acquire(&conv).unwrap();
+            let tmp = root.join("conversations/c/head.tmp");
+            fs::create_dir(&tmp).unwrap();
+            store.append(&conv, ev(0), fence).unwrap();
+            fs::remove_dir(tmp).unwrap();
+
+            let fail = root.join("fail").exists();
+            store.fail_next_write.store(fail, Ordering::SeqCst);
+            assert_eq!(store.append(&conv, ev(1), fence).is_err(), fail);
+            return;
+        }
+
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            if fail {
+                fs::write(dir.path().join("fail"), "").unwrap();
+            }
+            let reader = JsonlStore::new(dir.path());
+            let child = Child::stopped_after(test, dir.path(), "written", 1);
+            let before_sync = ends(&reader, &conv);
+            child.goes_on();
+            assert_eq!(before_sync, [1; 3]);
+            let last = if fail { 1 } else { 2 };
+            assert_eq!(ends(&reader, &conv), [last; 3]);
+            reader.acquire(&conv).unwrap();
+            assert_eq!(ends(&reader, &conv), [last; 3]);
+        }
     }
 
     #[test]
