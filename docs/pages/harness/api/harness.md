@@ -14,7 +14,10 @@ let agent = Harness::load(&source, None, secrets)?;
 ```
 
 - **The source:** the agent's git repository, `~/.axolet/source` by default.
-- **The version:** a commit of it, or `None` for the one that runs now.
+- **The version:** `None` loads the current selection under the policy
+  on `main`. Passing a commit explicitly requests historical replay,
+  including its policy and settings. Only a trusted operator should
+  select this mode.
 - **The secrets:** where the model's key is. See [below](#your-own-secrets).
 
 Two versions side by side are two `Harness` values.
@@ -26,7 +29,8 @@ Two versions side by side are two `Harness` values.
 | `start(spec)` | starts a [conversation](conversation.md) |
 | `resume(id)` | gives a handle on one that exists |
 | `replay(id)` | how the policies of this version would decide its calls; nothing runs |
-| `version()` | the commit that was loaded |
+| `version()` | the selected behavioral commit |
+| `selection()` | the behavioral and governing commits loaded for this harness |
 | `model()` | the model, as `axolet.toml` sets it |
 | `allow()` | the [permissions](conversation.md#answer-its-questions) that `axolet.toml` sets for a new conversation; it is for you to pass them on |
 | `store()` | the folder with the logs |

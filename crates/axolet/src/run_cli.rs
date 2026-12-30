@@ -130,8 +130,8 @@ pub struct RunArgs {
     /// Go on with a conversation, in the workspace it started in.
     #[arg(long, value_name = "ID", conflicts_with = "workspace")]
     resume: Option<String>,
-    /// Run this version of the agent: a commit of its source, by any name
-    /// git has for it [default: the latest, taken anew before each turn].
+    /// Run an exact historical commit, including its policies and settings
+    /// [default: selected behavior under current policy before each turn].
     #[arg(long, value_name = "COMMIT")]
     version: Option<String>,
     /// Read whole lines, as the terminal gives them, without the box.
@@ -584,7 +584,8 @@ impl Chat {
     /// Takes the agent's version as it is now, if that is another than the
     /// one that runs: a candidate landed, or you rolled back. This is
     /// between two turns, so each turn runs on one version (V7). With a
-    /// version that does not load or start, the one that ran goes on.
+    /// version that does not load or start, the previous loop may go on
+    /// only when it still satisfies the governing policy.
     fn renew(&mut self, source: &Path, secrets: &Arc<FileSecrets>) -> Result<(), String> {
         let short = |c: &Commit| c.0.get(..12).unwrap_or(&c.0).to_string();
         let ran = self.harness.version().clone();

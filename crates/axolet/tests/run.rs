@@ -308,7 +308,7 @@ model_calls = 10
 "#
     );
     fs::write(source.join("axolet.toml"), manifest).unwrap();
-    git(&source, &["init", "-q"]);
+    git(&source, &["init", "-q", "-b", "main"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "source"]);
     // Only you may enter it, or the secrets in it are not read.
@@ -1127,7 +1127,7 @@ fn a_command_you_deny_never_runs() {
 }
 
 /// You deny a command three times. One step of training makes a policy of
-/// it, which refuses the command and asks no more, until you roll it back.
+/// it, which keeps refusing the command after rollback.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn the_agent_learns_to_refuse_what_you_denied() {
@@ -1147,6 +1147,7 @@ fn the_agent_learns_to_refuse_what_you_denied() {
     let plain = [shell(&h.work, "git push nowhere")];
     steps.extend([now(reply("", &plain)), now(reply("Done.", &[]))]);
     steps.extend(push("e"));
+    steps.extend(push("f"));
     let (port, _, server) = serve(steps);
 
     let says = |args: &[&str]| {
@@ -1236,11 +1237,22 @@ model_calls = 3
     s.expect("Done.\n");
     assert_eq!(s.end().0, 0);
 
-    // The version before it asks you again.
-    says(&["rollback", &format!("{tag}^")]);
-    denies();
+    // Rolling back the behavior leaves the learned policy active.
+    let prior = format!("{tag}^");
+    says(&["rollback", &prior]);
+    let out = piped(axolet(&h, &["-p", "Push it."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("  refused: denied by policy\n"), "{stderr}");
+
+    // An operator can still request an explicit historical replay.
+    let mut s = Session::start(&h, &["--version", &prior, "-p", "Push it."]);
+    s.expect(CHOOSE);
+    s.send("deny\n");
+    s.expect("Not pushed.\n");
+    assert_eq!(s.end().0, 0);
     let bodies = server.join().unwrap();
-    assert_eq!(bodies.len(), 14);
+    assert_eq!(bodies.len(), 16);
     assert!(bodies[6].contains("git push --force a"), "{}", bodies[6]);
     let again = "it refuses none of the calls that the user denied";
     assert!(bodies[7].contains(again), "{}", bodies[7]);

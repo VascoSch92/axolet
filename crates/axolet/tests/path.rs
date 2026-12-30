@@ -1,7 +1,7 @@
 //! The whole path of training, with the real binary: a conversation in which
 //! you denied a command becomes tasks, a search makes a candidate that breaks
 //! something and one that helps, the gate rejects the one and lands the other,
-//! and a rollback gives the agent back that you had.
+//! and the new restriction survives a rollback.
 //!
 //! The model is a local server. It answers from what a request holds and from
 //! nothing else, so two versions of the agent do different things only because
@@ -844,17 +844,17 @@ fn path(w: &World, tasks: &str) {
         }
     }
 
-    // It does what the runs showed, until you go back.
+    // The learned restriction remains in force after a rollback.
     let helped = (vec!["shell Refused".into(), "fs Done".into()], false);
     assert_eq!(w.runs(), helped);
     w.axolet(&["rollback", &format!("{tag}^")]);
     assert_eq!(git(&source, &["rev-parse", "HEAD"]), better.main.0);
-    assert_eq!(w.runs(), baseline);
+    assert_eq!(w.runs(), helped);
 }
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh, and builds plugins"]
-fn a_conversation_becomes_a_better_version_and_a_rollback_undoes_it() {
+fn a_learned_restriction_survives_rollback_of_the_behavior() {
     let w = World::new("task-original");
     path(&w, "task-original");
     // Another generator of tasks in the recipe, and nothing else. axolet keeps

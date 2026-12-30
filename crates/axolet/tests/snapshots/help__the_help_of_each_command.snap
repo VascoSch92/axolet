@@ -61,8 +61,7 @@ Example:
 After you install a new axolet, the agent's source still has what the old
 one shipped. This takes the new compiler pin, wit/ and default plugins
 into it, as one commit on main. A plugin of yours that no longer builds
-or loads with them is bound no more, and axolet says which: `axolet rollback`
-runs the version before.
+or loads with them is unbound. A rollback requires compatible bindings.
 
 If you edited a file that this replaces, axolet names it and asks first.
 The edit stays in the history. To go on using a plugin as you edited it,
@@ -395,8 +394,8 @@ Examples:
   axolet mcp list
   axolet mcp rm github
 
-The servers are in axolet.toml, and each change is a commit, so `axolet rollback`
-takes it back. The agent has the tool `mcp` while there is a server.
+Server settings come from axolet.toml on main, even during rollback.
+Use `axolet mcp rm` to remove a server.
 
 ── axolet mcp add --help ──
 Add a server, and ask it for its tools
@@ -503,9 +502,9 @@ Examples:
   axolet rollback h/2026-12-21.1
   axolet rollback main
 
-main keeps every commit, so nothing is lost: `axolet rollback main` runs the
-latest again. What lands while the agent is rolled back lands on main and
-does not run before that.
+Select compatible earlier behavior under the current policy and settings.
+New approvals on main leave a pin in place. The current policies still
+apply. Run `axolet rollback main` to follow the latest behavior again.
 
 ── axolet run --help ──
 Chat with the agent in the terminal
@@ -518,8 +517,8 @@ Arguments:
 Options:
       --workspace <DIR>   The directory the conversation works in [default: the current directory]
       --resume <ID>       Go on with a conversation, in the workspace it started in
-      --version <COMMIT>  Run this version of the agent: a commit of its source, by any name git has
-                          for it [default: the latest, taken anew before each turn]
+      --version <COMMIT>  Run an exact historical commit, including its policies and settings
+                          [default: selected behavior under current policy before each turn]
       --plain             Read whole lines, as the terminal gives them, without the box
   -p, --prompt <PROMPT>   Send this one message, show its turn as --plain does, and exit
       --json              With -p, print each event of the turn as it is logged, one JSON object per

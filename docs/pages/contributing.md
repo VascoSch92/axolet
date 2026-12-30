@@ -84,6 +84,31 @@ a file outside the workspace or run a shell command end in `Failed` after
 `Granted` and `Enforcing`. The test reads the files and the saved event log
 to check both outcomes.
 
+## Check rollback and interrupted turns
+
+Build the components first. The following tests use temporary Git repositories
+and local model servers.
+
+```sh
+cargo test --locked -p gateway --test gateway -- a_grant_that_is_not_live a_write_is_not_installed
+cargo test --locked -p versions --test versions -- selection_keeps fallback_requires
+cargo test --locked -p versions --test gate -- --ignored a_rollback a_promotion_cannot
+cargo test --locked -p axolet --test conversation rollback -- --ignored
+cargo test --locked -p axolet --test fresh a_fresh_run_keeps -- --ignored
+cargo test --locked -p agent-loop --test turn -- --include-ignored switches:: recovery_ --test-threads=1
+cargo test --locked -p types --test events
+cargo test --locked -p axolet --test run -- --ignored a_new_version_of_the_agent_runs failed_credential_change the_agent_learns_to_refuse
+```
+
+The switch tests use a real promotion and rollback. To simulate a crash
+where the API cannot pause, they resume from copies of a log truncated at
+the ask, an accepted answer before the grant, a durable grant, enforcement
+and a completed write. They check the log and the workspace after repeated
+recovery, a delayed answer and an approved new write to the same target.
+The completed write remains visible. Only the fresh approval permits a
+new write. A separate test restarts a file-only turn on the ordinary gateway
+and checks that the old turn fails.
+
 ## Where things are
 
 - `crates/` — the program. What each crate does is in
