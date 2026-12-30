@@ -136,6 +136,13 @@ impl Versions {
     /// when it still obeys the accepted policy. Compare the policy
     /// sources and their shared build inputs as well as the bindings.
     pub fn preserves_policy(&self, running: &Selection, policy: &Commit) -> Result<bool, Error> {
+        // Loading can take long enough for another promotion to land.
+        // Check the accepted head even if the attempted reload only
+        // changed the selected behavior under the same policy.
+        let _lock = self.selection_lock()?;
+        if self.resolve(MAIN)? != *policy {
+            return Ok(false);
+        }
         if running.policy == *policy {
             return Ok(true);
         }

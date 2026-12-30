@@ -1596,3 +1596,23 @@ fn fallback_requires_the_same_model_budget_and_adapter_sources() {
     let changed = commit(&dir, &base);
     assert!(!v.preserves_policy(&initial, &changed).unwrap());
 }
+
+#[test]
+fn fallback_rejects_a_policy_superseded_while_loading() {
+    let (_tmp, dir) = source();
+    commit(&dir, BARE);
+    let versions = Versions::open(&dir).unwrap();
+    let running = versions.selection().unwrap();
+    let loading = commit(&dir, &format!("{BARE}# behavior change\n"));
+    assert!(versions.preserves_policy(&running, &loading).unwrap());
+
+    // Another writer changes the provider while the chat tries to reload.
+    let newer = BARE.replace("name = \"x\"", "name = \"new\"");
+    commit(&dir, &newer);
+    assert!(!versions.preserves_policy(&running, &loading).unwrap());
+    assert!(
+        !versions
+            .preserves_policy(&running, &running.policy)
+            .unwrap()
+    );
+}
