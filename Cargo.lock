@@ -23,6 +23,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "types",
+ "versions",
  "wat",
 ]
 
@@ -3015,6 +3016,7 @@ dependencies = [
  "gateway",
  "host",
  "kernel",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

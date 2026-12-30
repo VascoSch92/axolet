@@ -60,8 +60,9 @@ If your agent is older than this feature, run `axolet bump` first.
   it hears back from that test is yes or no, so it can't learn the test.
 - **It can't change the rules.** `train.toml` and the checks are yours: a
   candidate that touches them is refused.
-- **You can undo it.** What it learned is a [version](versions.md), and
-  `axolet rollback` takes it back.
+- **You can select earlier behavior.** [Rollback](versions.md) keeps
+  current policy restrictions. To withdraw a learned refusal, review the
+  policy and change it explicitly on `main`.
 
 What the agent wrote is built in a sandbox, on macOS and on Linux 6.2 or newer.
 An older Linux can't train.

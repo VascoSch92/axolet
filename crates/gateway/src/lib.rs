@@ -690,6 +690,7 @@ pub struct Gateway {
     exec_timeout: Duration,
     http_timeout: Duration,
     bounds: Option<Bounds>,
+    file_tools_only: bool,
     home: Option<PathBuf>,
 }
 
@@ -749,6 +750,7 @@ impl Gateway {
             exec_timeout: EXEC_TIMEOUT,
             http_timeout: HTTP_TIMEOUT,
             bounds: None,
+            file_tools_only: false,
             home: None,
         })
     }
@@ -772,7 +774,18 @@ impl Gateway {
         let dir = real
             .to_str()
             .ok_or_else(|| failed("workspace path is not UTF-8"))?;
-        Ok(Gateway::new(Box::new(NoCommands), secrets)?.with_bounds(dir, &[]))
+        let mut gateway = Gateway::new(Box::new(NoCommands), secrets)?.with_bounds(dir, &[]);
+        gateway.file_tools_only = true;
+        Ok(gateway)
+    }
+
+    /// Identity of the file-only backend for turn recovery. Custom
+    /// backends are still the embedding host's responsibility.
+    pub fn file_workspace(&self) -> Option<&str> {
+        self.bounds
+            .as_ref()
+            .filter(|b| self.file_tools_only && b.hosts.is_empty())
+            .map(|b| b.dir.as_str())
     }
 
     /// The same gateway for a fresh run: it touches only files below `dir`,
@@ -844,6 +857,7 @@ impl Gateway {
             exec_timeout: self.exec_timeout,
             http_timeout: self.http_timeout,
             bounds: self.bounds.clone(),
+            file_tools_only: self.file_tools_only,
             home: self.home.clone(),
         }
     }

@@ -33,7 +33,7 @@ The architecture repo explains them at length.
 - **I3** Every effect goes through the gateway.
 - **I4** The strictest vote wins: deny, then ask, then allow. One more policy can only tighten.
 - **I5** A plugin gets only the capabilities its kind allows.
-- **I6** A version of the agent is one git commit: its plugins and its settings.
+- **I6** Each behavioral revision is one Git commit. A turn pins that revision and, when different, the governing commit for policy and settings. The decision record also identifies the ordered policy artifacts.
 - **I7** What is not declared gets the strictest default.
 
 ## L: the loop
@@ -43,7 +43,7 @@ The architecture repo explains them at length.
 - **L3** Results are logged in the order the model made the calls.
 - **L4** The budget is checked before every model call.
 - **L5** A steer lands only between steps, and never answers an ask.
-- **L6** A turn ends only by the continue rule. One that a crash cut short is found and resumed.
+- **L6** Recovery closes unfinished calls. A turn interrupted by a crash may resume only if its recorded pin still matches. A mismatch ends the old turn as failed.
 - **L7** A call that starts early, while the model still writes, skips no check.
 
 ## O: watching a conversation

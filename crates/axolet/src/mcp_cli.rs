@@ -20,8 +20,8 @@ use crate::text::clean_line;
     "  axolet mcp add github https://api.githubcopilot.com/mcp/readonly --key github\n",
     "  axolet mcp list\n",
     "  axolet mcp rm github\n\n",
-    "The servers are in axolet.toml, and each change is a commit, so `axolet rollback`\n",
-    "takes it back. The agent has the tool `mcp` while there is a server.",
+    "Server settings come from axolet.toml on main, even during rollback.\n",
+    "Use `axolet mcp rm` to remove a server.",
 ))]
 pub struct McpArgs {
     #[command(subcommand)]
@@ -111,7 +111,7 @@ fn add(
 
 /// A closed stdout, as by `| head`, ends it quietly.
 fn list(source: &Path) -> Result<(), String> {
-    let read = Versions::open(source).and_then(|v| v.manifest(&v.head()?));
+    let read = Versions::open(source).and_then(|v| v.selected_manifest(&v.selection()?));
     let servers = read.map_err(|e| e.to_string())?.mcp;
     let mut out = io::stdout().lock();
     let written = servers

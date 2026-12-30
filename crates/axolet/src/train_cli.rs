@@ -66,7 +66,9 @@ fn train(args: TrainArgs) -> Result<(), String> {
                 match t.tag {
                     Some(tag) => {
                         landed(&versions, &ledger, &t.id.0, &tag)?;
-                        println!("`axolet rollback {tag}^` goes back to the version before it.");
+                        println!(
+                            "`axolet rollback {tag}^` selects earlier behavior under the current policies."
+                        );
                     }
                     None => {
                         let state = match t.state {
