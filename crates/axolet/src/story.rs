@@ -135,11 +135,10 @@ impl Story {
         let workspace = t.workspace.as_deref().unwrap_or("");
         let mut calls = Calls::new();
         for e in events {
-            call::take(&mut calls, e, |tool, args| match tool {
-                // What a model call was given is the whole conversation so far.
-                agent_loop::MODEL_TOOL => String::new(),
-                _ => text(args),
-            });
+            // Skip model requests, whose arguments are the whole conversation.
+            if !e.call.as_ref().is_some_and(agent_loop::is_model_call) {
+                call::take(&mut calls, e, text);
+            }
         }
         // A turn goes on to its end, and what comes after is of the next.
         let turns: Vec<Turn> = events
@@ -687,8 +686,7 @@ fn turn(
                 }
             }
             Body::CallProposed(_) => {
-                let call = e.call.as_ref().and_then(|id| calls.get(id));
-                let Some(call) = call.filter(|c| c.tool != agent_loop::MODEL_TOOL) else {
+                let Some(call) = e.call.as_ref().and_then(|id| calls.get(id)) else {
                     continue;
                 };
                 // The calls that come together are one part.
@@ -699,11 +697,11 @@ fn turn(
                     part.calls.push(Shown::new(call, workspace, text));
                 }
             }
-            Body::CallState(s) if matches!(s.state, CallState::Failed | CallState::Refused) => {
-                let call = e.call.as_ref().and_then(|id| calls.get(id));
-                if call.is_some_and(|c| c.tool == agent_loop::MODEL_TOOL) {
-                    failure.clone_from(&s.reason);
-                }
+            Body::CallState(s)
+                if matches!(s.state, CallState::Failed | CallState::Refused)
+                    && e.call.as_ref().is_some_and(agent_loop::is_model_call) =>
+            {
+                failure.clone_from(&s.reason);
             }
             Body::TurnEnded(t) => {
                 let (style, text) = match t.reason {
@@ -1028,14 +1026,14 @@ mod tests {
         log.end(EndReason::StoppedByYou, None);
         log.you("Are you there?");
         log.push(
-            Some("6"),
+            Some("3.1.model"),
             By::Kernel,
             Body::CallProposed(CallProposed {
                 tool: agent_loop::MODEL_TOOL.into(),
                 args: blob("{}"),
             }),
         );
-        log.state("6", CallState::Failed, Some("HTTP 500"));
+        log.state("3.1.model", CallState::Failed, Some("HTTP 500"));
         log.end(EndReason::Failed, None);
         log
     }
@@ -1055,6 +1053,21 @@ mod tests {
     fn row(rows: &[String], text: &str) -> u16 {
         let k = rows.iter().position(|r| r.contains(text));
         k.unwrap_or_else(|| panic!("no {text:?} in {rows:#?}")) as u16
+    }
+
+    #[test]
+    fn only_the_tool_named_model_appears_in_replay() {
+        let mut log = Log::default();
+        log.you("Use the tool.");
+        log.call("1.1.model", "model", json!({}), Vote::Allow, "request");
+        log.model(None, "", &["model"]);
+        log.call("1.1.1", "model", json!({"n": 42}), Vote::Allow, "tool");
+        log.runs("1.1.1", 1, "done");
+        log.end(EndReason::Completed, None);
+        let story = log.story();
+        let calls: Vec<_> = story.turns[0].parts.iter().flat_map(|p| &p.calls).collect();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].line, r#"model {"n":42}"#);
     }
 
     #[test]

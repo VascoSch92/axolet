@@ -42,12 +42,12 @@ pub(crate) struct Call {
 
 /// Takes `e` into the call of `calls` it is of. `args` reads a tool's
 /// arguments.
-pub(crate) fn take(calls: &mut Calls, e: &Event, args: impl Fn(&str, &BlobRef) -> String) {
+pub(crate) fn take(calls: &mut Calls, e: &Event, args: impl Fn(&BlobRef) -> String) {
     let Some(id) = &e.call else { return };
     if let Body::CallProposed(p) = &e.body {
         let call = Call {
             tool: p.tool.clone(),
-            args: args(&p.tool, &p.args),
+            args: args(&p.args),
             ..Call::default()
         };
         calls.insert(id.clone(), call);
@@ -60,11 +60,11 @@ pub(crate) fn take(calls: &mut Calls, e: &Event, args: impl Fn(&str, &BlobRef) -
 
 impl Call {
     /// Takes an event of the call, after the one that proposed it.
-    fn take(&mut self, e: &Event, args: impl Fn(&str, &BlobRef) -> String) {
+    fn take(&mut self, e: &Event, args: impl Fn(&BlobRef) -> String) {
         match &e.body {
             // Declared again if you edited it.
             Body::CallDeclared(d) => {
-                self.args = args(&self.tool, &d.args);
+                self.args = args(&d.args);
                 self.claims = Some(d.claims.clone());
             }
             Body::CallVote(v) => {

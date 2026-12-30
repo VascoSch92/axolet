@@ -48,9 +48,6 @@ const OVERHEAD: u64 = 40;
 /// About the size of a line axolet writes, such as why a call has no output.
 const LINE: u64 = 200;
 
-/// The tool a model call is logged under.
-const MODEL_TOOL: &str = "model";
-
 /// A payload, by its blob reference.
 #[derive(Clone, Debug, PartialEq)]
 struct Blob {
@@ -165,8 +162,14 @@ impl History {
         let call = e.call.as_deref().unwrap_or("");
         // Most events are state changes and the model call's own: skip
         // them before parsing their body.
-        let model_call = call.ends_with(MODEL_TOOL) && e.kind != "call.proposed";
-        if model_call || e.kind == "conversation.state" || e.kind == "model.request" {
+        // Match agent_loop::is_model_call. A tool can be named "model".
+        if let Some(step) = call.strip_suffix(".model") {
+            if e.kind == "call.proposed" {
+                r.prefix = Some(format!("{step}."));
+            }
+            return;
+        }
+        if e.kind == "conversation.state" || e.kind == "model.request" {
             return;
         }
         let body: Value = serde_json::from_str(&e.body).unwrap_or(Value::Null);
@@ -196,10 +199,7 @@ impl History {
                     self.push(kind, r.turn);
                 }
             }
-            "call.proposed" if body["tool"] == MODEL_TOOL => {
-                r.prefix = call.strip_suffix(MODEL_TOOL).map(str::to_string);
-            }
-            _ if call.is_empty() || call.ends_with(MODEL_TOOL) => {}
+            _ if call.is_empty() => {}
             "call.proposed" => {
                 let p = &call[..call.rfind('.').map_or(0, |i| i + 1)];
                 *self.count.entry(p.to_string()).or_default() += 1;

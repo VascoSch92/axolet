@@ -2712,6 +2712,26 @@ fn text_typed_before_an_ask_does_not_answer_it() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_tool_named_model_is_shown_with_its_refusal() {
+    let h = home();
+    let (port, _, server) = serve(vec![
+        now(reply("", &[("model", json!({}))])),
+        now(reply("No such tool.", &[])),
+    ]);
+    source(&h, port, 60_000);
+    let out = piped(axolet(&h, &["-p", "Use model."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(stderr.matches("- model ").count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("- model {}\n  refused: denied by policy\n"),
+        "{stderr}"
+    );
+    assert_eq!(server.join().unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn without_a_terminal_an_ask_expires_and_the_call_is_refused() {
     let h = home();
     let b = h.work.join("b.txt");

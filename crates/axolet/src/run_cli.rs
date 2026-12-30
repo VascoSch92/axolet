@@ -528,9 +528,7 @@ impl Chat {
                 Body::ConversationState(_) => {}
                 Body::CallDeclared(_) | Body::CallState(_) | Body::CallResult(_) => {
                     let conv = &self.conv;
-                    call::take(&mut self.log.calls, &e, |_, args| {
-                        text::blob(conv.blob(args))
-                    });
+                    call::take(&mut self.log.calls, &e, |args| text::blob(conv.blob(args)));
                     if let Body::CallState(s) = &e.body
                         && matches!(s.state, CallState::Refused | CallState::Failed)
                     {
@@ -548,7 +546,7 @@ impl Chat {
         self.log.failure = None;
         self.log
             .calls
-            .retain(|_, c| c.tool != agent_loop::MODEL_TOOL);
+            .retain(|id, _| !agent_loop::is_model_call(id));
         // What each line opens on, now that all of it is known.
         for k in 0..self.log.groups.len() {
             let fold = self.fold(k);
@@ -765,7 +763,7 @@ impl Chat {
         // The tool calls open after the turn too.
         self.log
             .calls
-            .retain(|_, c| c.tool != agent_loop::MODEL_TOOL);
+            .retain(|id, _| !agent_loop::is_model_call(id));
         let mut stopped = Vec::new();
         for (id, call) in self.log.calls.iter_mut() {
             if std::mem::take(&mut call.running) {
@@ -1167,9 +1165,7 @@ impl Chat {
 
     fn show(&mut self, e: Event) {
         let conv = &self.conv;
-        call::take(&mut self.log.calls, &e, |_, args| {
-            text::blob(conv.blob(args))
-        });
+        call::take(&mut self.log.calls, &e, |args| text::blob(conv.blob(args)));
         let Some(id) = e.call else {
             match e.body {
                 Body::ModelResponse(r) => {
@@ -1224,24 +1220,21 @@ impl Chat {
             return;
         };
         match e.body {
-            Body::CallProposed(p) => {
-                let shown = p.tool != agent_loop::MODEL_TOOL;
-                if shown {
-                    if self.view.folds() {
-                        // One line counts the calls that come together;
-                        // A click on it opens them.
-                        if !self.view.counting() {
-                            self.log.groups.push(Vec::new());
-                        }
-                        let k = self.log.groups.len() - 1;
-                        self.log.groups[k].push(id);
-                        let fold = self.fold(k);
-                        self.view.count_calls(k, fold);
-                    } else {
-                        let call = &self.log.calls[&id];
-                        let text = summary(&call.tool, &call.args);
-                        self.view.item(Kind::Doing, "- ", &text);
+            Body::CallProposed(_) if !agent_loop::is_model_call(&id) => {
+                if self.view.folds() {
+                    // One line counts the calls that come together;
+                    // A click on it opens them.
+                    if !self.view.counting() {
+                        self.log.groups.push(Vec::new());
                     }
+                    let k = self.log.groups.len() - 1;
+                    self.log.groups[k].push(id);
+                    let fold = self.fold(k);
+                    self.view.count_calls(k, fold);
+                } else {
+                    let call = &self.log.calls[&id];
+                    let text = summary(&call.tool, &call.args);
+                    self.view.item(Kind::Doing, "- ", &text);
                 }
             }
             Body::CallDeclared(_) => {
@@ -1284,7 +1277,7 @@ impl Chat {
         }
         let call = self.log.calls.get(id);
         let asked = call.is_some_and(|c| c.asked);
-        let model = call.is_none_or(|c| c.tool == agent_loop::MODEL_TOOL);
+        let model = agent_loop::is_model_call(id);
         let word = match state {
             CallState::Refused => "refused",
             CallState::Failed => "failed",
