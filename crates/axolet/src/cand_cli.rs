@@ -88,9 +88,9 @@ enum Cand {
     "Examples:\n",
     "  axolet rollback h/2026-12-21.1\n",
     "  axolet rollback main\n\n",
-    "main keeps every commit, so nothing is lost: `axolet rollback main` runs the\n",
-    "latest again. What lands while the agent is rolled back lands on main and\n",
-    "does not run before that.",
+    "Select compatible earlier behavior under the current policy and settings.\n",
+    "New approvals on main leave a pin in place. The current policies still\n",
+    "apply. Run `axolet rollback main` to follow the latest behavior again.",
 ))]
 pub struct RollbackArgs {
     /// A tag such as h/2026-12-21.1, any commit that main has, or `main`.
@@ -104,8 +104,7 @@ pub struct RollbackArgs {
     "After you install a new axolet, the agent's source still has what the old\n",
     "one shipped. This takes the new compiler pin, wit/ and default plugins\n",
     "into it, as one commit on main. A plugin of yours that no longer builds\n",
-    "or loads with them is bound no more, and axolet says which: `axolet rollback`\n",
-    "runs the version before.\n\n",
+    "or loads with them is unbound. A rollback requires compatible bindings.\n\n",
     "If you edited a file that this replaces, axolet names it and asks first.\n",
     "The edit stays in the history. To go on using a plugin as you edited it,\n",
     "copy it to a name of its own.",

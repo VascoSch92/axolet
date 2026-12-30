@@ -54,13 +54,18 @@ The model is told about each end, so it can try something else.
 
 Before the first step, `turn.pinned` records the source commit, the base
 decision, the time allowed to answer and the name and built artifact hash
-of each policy in voting order. The host supplies these identities. The
-record leaves the model endpoint, sandbox backend, host build and runtime
-limits to the host. Before resuming an interrupted turn the host must
-rebuild the same gateway restrictions. For example, replacing a file-only
-gateway with the ordinary backend can enable commands even when the pin
-matches. Advance permissions are recorded separately as `input.allow`
-and remain in force across turns and version changes.
+of each policy in voting order. If the governing source differs from
+the selected code, `policy_source` records the additional commit.
+`file_workspace` identifies the canonical workspace when the host uses
+the file-only gateway. A change from that recorded gateway to an ordinary
+one closes the interrupted turn. This also applies to a change of workspace.
+
+The host must reinstate other sandbox settings, provider restrictions
+and runtime limits. A pin written before these optional fields existed
+cannot attest to the old gateway. Only resume such logs in the original
+environment. Advance permissions are separate `input.allow` events and
+remain in force across turns and version changes. They may answer an ask,
+but cannot override a policy denial.
 
 On restart, the worker takes the conversation lease and cancels unfinished
 calls. If the pin matches, the turn continues at a new step with its
@@ -75,3 +80,10 @@ call IDs. A grant belongs to one running call of one turn, and recovery
 never restores a grant. A cancelled call may already have changed a file
 or sent a request. Check those effects before asking for the same work
 again.
+
+Model retries belong to the same turn and spend its remaining budget.
+Tool callbacks execute within the running call and use its grant, which
+names the turn, call and claims. There is no API for delivering a delayed
+tool callback or a retry into a different turn. A stop invalidates the
+running call for subsequent gateway checks. It cannot recall a request
+that the gateway has already dispatched.

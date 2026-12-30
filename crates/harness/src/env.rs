@@ -766,10 +766,13 @@ impl Envs {
         let runs = self.runs(self.provider()?, &made.runtime)?;
         let agent = runs.agent(None, self.secrets.clone())?;
         let versions = Versions::open(&self.source)?;
-        let version = versions.head()?;
-        let manifest = versions.manifest(&version)?;
+        // Display the provider and budget of this exact prepared run.
+        // HEAD may be pinned or may have moved since loading the agent.
+        let version = agent.selection.selected.clone();
+        let policy = &agent.selection.policy;
+        let manifest = versions.manifest(policy)?;
         let secrets = Box::new(self.secrets.clone());
-        let asks = Asks::of(&self.source, &versions, &version, secrets, 0)?;
+        let asks = Asks::of(&self.source, &versions, policy, secrets, 0)?;
         let of = [&made.environment, &made.task];
         let what = self.what(&access, &runs, of, made.verifier.as_ref())?;
         let seconds = match &what {

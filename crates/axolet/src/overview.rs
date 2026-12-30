@@ -194,7 +194,8 @@ fn agent(source: &Path, shown: &Path) -> Result<Agent, versions::Error> {
             rejected: c.rejected,
         })
         .collect();
-    let live = versions.head()?;
+    let selection = versions.selection()?;
+    let live = selection.selected.clone();
     // One that can't be read says nothing here: its page does.
     let changes = |dir: &Path, on: &Commit| {
         let files = versions.changed(dir).unwrap_or_default();
@@ -205,13 +206,15 @@ fn agent(source: &Path, shown: &Path) -> Result<Agent, versions::Error> {
         .iter()
         .filter_map(|c| changes(c.dir.as_deref()?, &c.commit));
     let changes = changes(source, &live).into_iter().chain(of_cands).collect();
-    let (recipe, untrained) = match recipe(&versions, &live) {
+    let (recipe, untrained) = match recipe(&versions, &selection.policy) {
         Ok(recipe) => (recipe, None),
         Err(e) => (None, Some(e)),
     };
     Ok(Agent {
-        manifest: versions.manifest(&live).map_err(|e| e.to_string()),
-        plugins: plugins(&versions, &live, recipe).map_err(|e| e.to_string()),
+        manifest: versions
+            .selected_manifest(&selection)
+            .map_err(|e| e.to_string()),
+        plugins: plugins(&versions, &selection, recipe).map_err(|e| e.to_string()),
         untrained,
         live,
         versions: versions.history()?,
@@ -232,10 +235,10 @@ fn recipe(versions: &Versions, version: &Commit) -> Result<Option<Recipe>, Strin
 /// `recipe`, then those that neither names.
 fn plugins(
     versions: &Versions,
-    version: &Commit,
+    selection: &versions::Selection,
     recipe: Option<Recipe>,
 ) -> Result<Vec<Plugin>, versions::Error> {
-    let slots = versions.manifest(version)?.plugins;
+    let slots = versions.selected_manifest(selection)?.plugins;
     let mut uses = vec![("messages", slots.messages)];
     let mut name = |what, names: Vec<String>| uses.extend(names.into_iter().map(|n| (what, n)));
     name("context", slots.context);
@@ -251,7 +254,20 @@ fn plugins(
         }
         validators = recipe.validators.extra;
     }
-    let mut installed = versions.installed(version)?;
+    let mut installed = versions.installed(&selection.selected)?;
+    if selection.selected != selection.policy {
+        let trusted = |n: &str| {
+            uses.iter()
+                .any(|(kind, name)| name == n && !matches!(*kind, "tool" | "messages" | "context"))
+        };
+        installed.retain(|item| !trusted(&item.name));
+        installed.extend(
+            versions
+                .installed(&selection.policy)?
+                .into_iter()
+                .filter(|item| trusted(&item.name)),
+        );
+    }
     let mut all: Vec<Plugin> = Vec::new();
     for (what, name) in uses {
         if let Some(p) = all.iter_mut().find(|p| p.name == name) {
@@ -266,7 +282,7 @@ fn plugins(
         });
     }
     // They are in a place of their own.
-    let mut there = versions.installed_validators(version)?;
+    let mut there = versions.installed_validators(&selection.policy)?;
     all.extend(validators.into_iter().map(|name| {
         Plugin {
             is: there
@@ -671,7 +687,15 @@ mod tests {
         git(source, &["commit", "-q", "-m", "one"]);
         let versions = Versions::open(source).unwrap();
         let live = versions.head().unwrap();
-        let all = plugins(&versions, &live, None).unwrap();
+        let all = plugins(
+            &versions,
+            &versions::Selection {
+                selected: live.clone(),
+                policy: live,
+            },
+            None,
+        )
+        .unwrap();
         let seen: Vec<_> = all
             .iter()
             .map(|p| (p.name.as_str(), p.is.is_some(), p.on.join(" ")))

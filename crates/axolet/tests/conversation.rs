@@ -177,7 +177,7 @@ fn dirs() -> Dirs {
         fs::copy(&from, source.join(format!("plugins/{name}.wasm")))
             .expect("run plugins/build.sh first");
     }
-    git(&source, &["init", "-q"]);
+    git(&source, &["init", "-q", "-b", "main"]);
     Dirs {
         _tmp: tmp,
         source,
@@ -1089,7 +1089,7 @@ fn a_git_source_loads_at_a_commit_by_any_name() {
 
     // The first commit has an `axolet.toml` that is not one, the second none.
     fs::write(source.join("axolet.toml"), "nonsense = 1\n").unwrap();
-    git(&source, &["init", "-q"]);
+    git(&source, &["init", "-q", "-b", "main"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "one"]);
     let first = git(&source, &["rev-parse", "HEAD"]);
@@ -1559,7 +1559,7 @@ fn git_variables_do_not_change_the_source() {
     }
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("axolet.toml"), "nonsense = 1\n").unwrap();
-    git(tmp.path(), &["init", "-q"]);
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
     git(tmp.path(), &["add", "."]);
     git(tmp.path(), &["commit", "-q", "-m", "one"]);
     let out = Command::new(std::env::current_exe().unwrap())
@@ -1624,4 +1624,83 @@ fn handles_can_be_shared_between_threads() {
     fn shared<T: Send + Sync>() {}
     shared::<Harness>();
     shared::<harness::Conversation>();
+}
+
+/// The older version allowed a write without review. A rollback selects
+/// its code under today's policy. Both the model input and the file are real.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn rollback_applies_the_current_policy_to_the_earlier_behavior() {
+    let d = dirs();
+    let out = d.work.join("report");
+    let ask = || reply("", &[fs_write(&out, "current")]);
+    let (port, server) = serve(vec![
+        ask(),
+        reply("done", &[]),
+        ask(),
+        reply("done", &[]),
+        ask(),
+        reply("done", &[]),
+    ]);
+    git(&d.source, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    let h = harness(&d, port);
+    drop(h);
+    let manifest = d.source.join("axolet.toml");
+    let strict = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        strict.replace("policies = [\"policy-base\"]", "policies = []"),
+    )
+    .unwrap();
+    git(&d.source, &["commit", "-qam", "earlier behavior"]);
+    let run = |h: &Harness, answer| {
+        let c = h.start(ConversationSpec::new(&d.work)).unwrap();
+        let mut sub = c.subscribe(1).unwrap();
+        c.send("Write the report.").unwrap();
+        let mut asks = 0;
+        let log = until_ended(&mut sub, |e| {
+            asks += 1;
+            c.answer(
+                e.call.as_ref().unwrap(),
+                e.seq,
+                match answer {
+                    Some(true) => UserAnswer::Allow,
+                    Some(false) => UserAnswer::Deny,
+                    None => panic!("unexpected approval request"),
+                },
+            )
+            .unwrap();
+        });
+        assert_eq!(asks, usize::from(answer.is_some()));
+        assert_eq!(ended(&log), [EndReason::Completed]);
+        log
+    };
+    let earlier = Harness::load(&d.source, None, Arc::new(Vault)).unwrap();
+    run(&earlier, None);
+    assert_eq!(fs::read_to_string(&out).unwrap(), "current");
+    fs::remove_file(&out).unwrap();
+
+    fs::write(&manifest, strict).unwrap();
+    git(&d.source, &["commit", "-qam", "require review"]);
+    let versions = versions::Versions::open(&d.source).unwrap();
+    let main = versions.head().unwrap();
+    versions.rollback(&earlier.version().0).unwrap();
+    let current = Harness::load(&d.source, None, Arc::new(Vault)).unwrap();
+    assert_eq!(current.version(), earlier.version());
+    assert_eq!(current.selection().policy, main);
+    let refused = run(&current, Some(false));
+    assert!(
+        final_states(&refused)
+            .iter()
+            .any(|(_, s)| *s == CallState::Refused)
+    );
+    assert!(!out.exists());
+    let allowed = run(&current, Some(true));
+    assert!(
+        allowed
+            .iter()
+            .any(|e| matches!(&e.body, Body::TurnPinned(p) if p.policies[0].name == "policy-base"))
+    );
+    assert_eq!(fs::read_to_string(out).unwrap(), "current");
+    assert_eq!(server.join().unwrap(), 6);
 }

@@ -308,7 +308,7 @@ model_calls = 10
 "#
     );
     fs::write(source.join("axolet.toml"), manifest).unwrap();
-    git(&source, &["init", "-q"]);
+    git(&source, &["init", "-q", "-b", "main"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "source"]);
     // Only you may enter it, or the secrets in it are not read.
@@ -1127,7 +1127,7 @@ fn a_command_you_deny_never_runs() {
 }
 
 /// You deny a command three times. One step of training makes a policy of
-/// it, which refuses the command and asks no more, until you roll it back.
+/// it, which keeps refusing the command after rollback.
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn the_agent_learns_to_refuse_what_you_denied() {
@@ -1147,6 +1147,7 @@ fn the_agent_learns_to_refuse_what_you_denied() {
     let plain = [shell(&h.work, "git push nowhere")];
     steps.extend([now(reply("", &plain)), now(reply("Done.", &[]))]);
     steps.extend(push("e"));
+    steps.extend(push("f"));
     let (port, _, server) = serve(steps);
 
     let says = |args: &[&str]| {
@@ -1236,11 +1237,22 @@ model_calls = 3
     s.expect("Done.\n");
     assert_eq!(s.end().0, 0);
 
-    // The version before it asks you again.
-    says(&["rollback", &format!("{tag}^")]);
-    denies();
+    // Rolling back the behavior leaves the learned policy active.
+    let prior = format!("{tag}^");
+    says(&["rollback", &prior]);
+    let out = piped(axolet(&h, &["-p", "Push it."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("  refused: denied by policy\n"), "{stderr}");
+
+    // An operator can still request an explicit historical replay.
+    let mut s = Session::start(&h, &["--version", &prior, "-p", "Push it."]);
+    s.expect(CHOOSE);
+    s.send("deny\n");
+    s.expect("Not pushed.\n");
+    assert_eq!(s.end().0, 0);
     let bodies = server.join().unwrap();
-    assert_eq!(bodies.len(), 14);
+    assert_eq!(bodies.len(), 16);
     assert!(bodies[6].contains("git push --force a"), "{}", bodies[6]);
     let again = "it refuses none of the calls that the user denied";
     assert!(bodies[7].contains(again), "{}", bodies[7]);
@@ -1891,7 +1903,7 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     // lands that names another model. Then, one with each reply: a
     // version that does not load, as it binds a plugin that is not there;
     // one that loads and does not start, with a tool bound twice; and
-    // one whose model has a key that is not set. Nothing lands with the
+    // one with an unavailable context builder. Nothing lands with the
     // fifth reply, so the last of them is found again. With the sixth
     // the source can no longer be read.
     let mut child = axolet(&h, &["--plain"])
@@ -1911,11 +1923,12 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
         go.next().unwrap().send(()).unwrap();
         landed
     };
-    let new = during(&|| commit(manifest.replace("\"scripted\"", "\"newer\"")));
+    let newer = manifest.replace("\"scripted\"", "\"newer\"");
+    let new = during(&|| commit(newer.clone()));
     let tools = "\"tool-shell\"]";
-    let broken = during(&|| commit(manifest.replace(tools, "\"tool-shell\", \"none\"]")));
-    let twice = during(&|| commit(manifest.replace(tools, "\"tool-shell\", \"tool-shell\"]")));
-    let keyless = during(&|| commit(manifest.replace("secret = \"model\"", "secret = \"other\"")));
+    let broken = during(&|| commit(newer.replace(tools, "\"tool-shell\", \"none\"]")));
+    let twice = during(&|| commit(newer.replace(tools, "\"tool-shell\", \"tool-shell\"]")));
+    let missing = during(&|| commit(newer.replace("\"context-basic\"", "\"missing\"")));
     during(&String::new);
     let at = source.join(".git/HEAD");
     let on = fs::read_to_string(&at).unwrap();
@@ -1960,11 +1973,7 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     };
     not(&broken, "load", "");
     not(&twice, "start", "");
-    not(
-        &keyless,
-        "load",
-        "the model's key, the secret `other`, is not set",
-    );
+    not(&missing, "load", "");
     once("the agent's source: ");
     once(&format!("; version {} goes on\n", &new[..12]));
 
@@ -1992,6 +2001,41 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     assert!(!stderr.contains("the agent is now"), "{stderr}");
     let bodies = server.join().unwrap();
     assert!(bodies.iter().all(|b| b.contains("\"scripted\"")));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn failed_credential_change_does_not_fall_back_to_the_old_provider_key() {
+    let h = home();
+    let (wait, go) = held(reply("One.", &[]));
+    let (port, arrivals, server) = serve(vec![wait]);
+    source(&h, port, 60_000);
+    let dir = h.home.join(".axolet/source");
+    let path = dir.join("axolet.toml");
+    let mut child = axolet(&h, &["--plain"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"1\n2\n").unwrap();
+    arrivals.recv_timeout(WAIT).unwrap();
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        manifest.replace("secret = \"model\"", "secret = \"other\""),
+    )
+    .unwrap();
+    git(&dir, &["commit", "-qam", "retire old key"]);
+    go.send(()).unwrap();
+    let out = ended(child);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("cannot continue under a superseded policy"),
+        "{stderr}"
+    );
+    assert_eq!(server.join().unwrap().len(), 1);
 }
 
 #[test]
@@ -2663,6 +2707,26 @@ fn text_typed_before_an_ask_does_not_answer_it() {
     let (code, screen) = s.end();
     assert_eq!(code, 0, "{screen}");
     assert!(!b.exists());
+    assert_eq!(server.join().unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_tool_named_model_is_shown_with_its_refusal() {
+    let h = home();
+    let (port, _, server) = serve(vec![
+        now(reply("", &[("model", json!({}))])),
+        now(reply("No such tool.", &[])),
+    ]);
+    source(&h, port, 60_000);
+    let out = piped(axolet(&h, &["-p", "Use model."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(stderr.matches("- model ").count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("- model {}\n  refused: denied by policy\n"),
+        "{stderr}"
+    );
     assert_eq!(server.join().unwrap().len(), 2);
 }
 

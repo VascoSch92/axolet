@@ -11,6 +11,8 @@
       "required": ["commit", "base", "ask_ms", "policies"],
       "properties": {
         "commit": { "$ref": "envelope.json#/$defs/commit" },
+        "policy_source": { "$ref": "envelope.json#/$defs/commit" },
+        "file_workspace": { "type": "string" },
         "base": { "$ref": "envelope.json#/$defs/decision" },
         "ask_ms": { "type": "integer", "minimum": 0 },
         "policies": {

@@ -508,6 +508,8 @@ fn examples() -> Vec<Event> {
             None,
             By::Kernel,
             Body::TurnPinned(TurnPinned {
+                policy_source: None,
+                file_workspace: None,
                 commit: Commit("a".repeat(40)),
                 base: Decision::Ask,
                 ask_ms: 60_000,

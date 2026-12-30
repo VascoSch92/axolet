@@ -1332,6 +1332,37 @@ fn what_passes_can_start_a_loop() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_promotion_cannot_invalidate_a_pin() {
+    let w = World::built();
+    let bound = manifest("").replace("tools = []", r#"tools = ["tool-fs"]"#);
+    fs::write(w.source.join("axolet.toml"), bound).unwrap();
+    let selected = commit(&w.source);
+    let current = w.you_commit(2);
+    w.versions.rollback(&selected.0).unwrap();
+    let before = w.versions.selection().unwrap();
+    assert_eq!(before.selected, selected);
+    assert_eq!(before.policy, current);
+
+    let (id, dir) = w.candidate();
+    let removed = manifest("").replace("model_calls = 1", "model_calls = 2");
+    fs::write(dir.join("axolet.toml"), removed).unwrap();
+    commit(&dir);
+    w.to_review(&id);
+    let review = w.versions.review(&id, &w.ledger).unwrap();
+    let error = w.versions.answer(review, true, &w.ledger).unwrap_err();
+    assert!(error.to_string().contains("tool-fs"), "{error}");
+    assert_eq!(w.versions.selection().unwrap(), before);
+    assert_eq!(w.states(&id).last(), Some(&Asking));
+    // It can still land after explicitly releasing the incompatible pin.
+    w.versions.rollback("main").unwrap();
+    let again = w.versions.review(&id, &w.ledger).unwrap();
+    w.versions.answer(again, true, &w.ledger).unwrap().unwrap();
+    assert_eq!(w.states(&id).last(), Some(&Accepted));
+    assert!(w.versions.rollback(&selected.0).is_err());
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn a_rollback_runs_an_earlier_commit_and_main_keeps_the_later_ones() {
     let w = World::built();
     let zero = w.main();

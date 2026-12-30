@@ -379,6 +379,7 @@ pub struct AgentLoop {
     blobs: Arc<dyn BlobStore + Send + Sync>,
     gateway: Arc<Gateway>,
     config: Config,
+    policy_source: Option<Commit>,
     fences: HashMap<ConversationId, Fence>,
     /// Turns that recovery found open, resumed by the next `turn`.
     open: HashMap<ConversationId, Open>,
@@ -443,6 +444,7 @@ impl AgentLoop {
             blobs,
             gateway,
             config,
+            policy_source: None,
             fences: HashMap::new(),
             open: HashMap::new(),
             allowed: Mutex::default(),
@@ -455,11 +457,20 @@ impl AgentLoop {
         })
     }
 
+    /// Identify the governing revision if the host loads current policy
+    /// over an older behavioral revision. Set before the first recovery.
+    pub fn with_policy_source(mut self, policy: Commit) -> Self {
+        self.policy_source = (policy != self.config.commit).then_some(policy);
+        self
+    }
+
     /// The version and the policy inputs fixed when this loop was loaded.
     /// The user's advance permissions are separate events in the log.
     fn pin(&self) -> TurnPinned {
         TurnPinned {
             commit: self.config.commit.clone(),
+            policy_source: self.policy_source.clone(),
+            file_workspace: self.gateway.file_workspace().map(str::to_owned),
             base: self.config.gate.base,
             ask_ms: self.config.gate.ask_ms,
             policies: self
@@ -1360,6 +1371,7 @@ impl AgentLoop {
                     gateway: self.gateway.clone(),
                     plugins: self.plugins.clone(),
                     config: self.config.clone(),
+                    policy_source: self.policy_source.clone(),
                     allowed: lock(&self.allowed)[run.c].clone(),
                     nested: self.within.is_some(),
                     heard: self.heard.clone(),
@@ -1556,6 +1568,7 @@ struct Asker {
     gateway: Arc<Gateway>,
     plugins: Plugins,
     config: Config,
+    policy_source: Option<Commit>,
     /// What you allow in the conversation, and its workspace.
     allowed: (Allow, String),
     /// The conversation is a sub-agent's.

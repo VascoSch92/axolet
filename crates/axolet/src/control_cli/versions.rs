@@ -214,12 +214,17 @@ impl Control {
             Err(e) => out.push(vec![(Style::Error, clean_line(&e))]),
         }
         out.push(Vec::new());
+        out.push(vec![(
+            Style::Dim,
+            "Replay with this commit's policy".into(),
+        )]);
         out.push(command(&format!(
             "axolet run --version {}",
             short(&v.commit)
         )));
         // Only a commit of main can be gone back to.
         if agent.versions.iter().any(|m| m.commit == v.commit) {
+            out.push(vec![(Style::Dim, "Roll back under current policy".into())]);
             out.push(command(&format!("axolet rollback {}", short(&v.commit))));
         }
         for c in cands {

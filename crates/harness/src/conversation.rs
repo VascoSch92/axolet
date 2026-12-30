@@ -273,7 +273,8 @@ impl Conversation {
             s.blobs.clone(),
             self.gateway.clone(),
             self.config.clone(),
-        )?;
+        )?
+        .with_policy_source(s.selection.policy.clone());
         agent.recover(&self.id)?;
         let (wake, woken) = mpsc::channel();
         let (id, inbox, running) = (self.id.clone(), self.inbox.clone(), self.running.clone());
