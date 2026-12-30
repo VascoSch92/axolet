@@ -134,10 +134,33 @@ fn text<'a>(path: &str, data: &'a [u8]) -> Result<&'a str, String> {
     })
 }
 
-/// Whether `text` has a line end, and every one is `\r\n`.
-fn crlf(text: &str) -> bool {
-    let lf = text.matches('\n').count();
-    lf > 0 && lf == text.matches("\r\n").count()
+struct Lines<'a> {
+    total: usize,
+    crlf: bool,
+    /// Text starting at the requested line.
+    from: &'a str,
+}
+
+/// Count the whole file for the notes, keeping only the start of the range.
+/// A newline is one byte even in UTF-8, so the next byte is a safe boundary.
+fn lines(text: &str, first: u64) -> Lines<'_> {
+    let mut breaks = 0;
+    let mut start = 0;
+    let mut crlf = true;
+    for (i, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            breaks += 1;
+            crlf &= i > 0 && text.as_bytes()[i - 1] == b'\r';
+            if breaks as u64 == first - 1 {
+                start = i + 1;
+            }
+        }
+    }
+    Lines {
+        total: breaks + usize::from(!text.is_empty() && !text.ends_with('\n')),
+        crlf: breaks != 0 && crlf,
+        from: &text[start..],
+    }
 }
 
 /// What a read shows: notes, [`END_OF_NOTES`], then up to [`READ_BYTES`]
@@ -150,8 +173,6 @@ fn show(
     count: Option<u64>,
 ) -> Result<String, String> {
     let text = text(path, data)?;
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let n = lines.len();
     let first = first.unwrap_or(1);
     if first == 0 {
         return Err("first_line counts from 1".into());
@@ -159,6 +180,8 @@ fn show(
     if count == Some(0) {
         return Err("lines must be at least 1".into());
     }
+    let lines = lines(text, first);
+    let n = lines.total;
     if first > n.max(1) as u64 {
         return Err(format!(
             "{path} has {n} lines; first_line {first} is past its end"
@@ -166,26 +189,23 @@ fn show(
     }
     let start = first as usize - 1;
     let want = count.map_or(n - start, |c| c.min((n - start) as u64) as usize);
-    let mut body = String::new();
+    let mut bytes = 0;
     let mut shown = 0;
     // A line too long to show whole: the bytes shown, and its size.
     let mut cut = None;
-    for line in &lines[start..start + want] {
-        if body.len() + line.len() > READ_BYTES {
+    for line in lines.from.split_inclusive('\n').take(want) {
+        if bytes + line.len() > READ_BYTES {
             if shown == 0 {
-                let mut end = READ_BYTES;
-                while !line.is_char_boundary(end) {
-                    end -= 1;
-                }
-                body.push_str(&line[..end]);
+                bytes = line.floor_char_boundary(READ_BYTES);
                 shown = 1;
-                cut = Some((end, line.len()));
+                cut = Some((bytes, line.len()));
             }
             break;
         }
-        body.push_str(line);
+        bytes += line.len();
         shown += 1;
     }
+    let body = &lines.from[..bytes];
     let last = start + shown;
     let whole = start == 0 && last == n && cut.is_none();
     let mut notes = if n == 0 {
@@ -213,7 +233,7 @@ fn show(
     if last == n && n > 0 && cut.is_none() && !text.ends_with('\n') {
         notes.push_str("The file does not end with a newline.\n");
     }
-    if crlf(text) {
+    if lines.crlf {
         notes.push_str("Lines end with CRLF.\n");
     }
     Ok(format!("{notes}{END_OF_NOTES}\n{body}"))
@@ -227,7 +247,7 @@ fn edit(path: &str, data: &[u8], old: &str, new: &str) -> Result<(Vec<u8>, usize
     if old.is_empty() {
         return Err("old_text is empty: give text that appears once in the file".into());
     }
-    let (old, new) = if crlf(text) {
+    let (old, new) = if lines(text, 1).crlf {
         let to_crlf = |s: &str| s.replace("\r\n", "\n").replace('\n', "\r\n");
         (to_crlf(old), to_crlf(new))
     } else {
@@ -735,6 +755,28 @@ mod tests {
             show("/w/a", b"", 7, Some(2), None),
             Err("/w/a has 0 lines; first_line 2 is past its end".into())
         );
+    }
+
+    #[test]
+    fn a_range_keeps_the_line_endings_and_counts_unshown_lines() {
+        let data = "é\r\n\r\n終".as_bytes();
+        let shown = show("/w/a", data, 7, Some(2), Some(u64::MAX)).unwrap();
+        assert_eq!(
+            shown,
+            format!(
+                "/w/a: lines 2-3 of 3.\n{PARTIAL}\n\
+                 The file does not end with a newline.\nLines end with CRLF.\n-----\n\r\n終"
+            )
+        );
+        // A line outside the range can still change the notes.
+        let shown = show("/w/a", b"one\r\ntwo\n", 7, Some(1), Some(1)).unwrap();
+        assert_eq!(
+            shown,
+            format!(
+                "/w/a: lines 1-1 of 2. To read on, use first_line 2.\n{PARTIAL}\n-----\none\r\n"
+            )
+        );
+        assert!(show("/w/a", data, 7, Some(u64::MAX), None).is_err());
     }
 
     #[test]
