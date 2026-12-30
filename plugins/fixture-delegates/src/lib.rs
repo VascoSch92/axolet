@@ -21,7 +21,8 @@ struct Delegates;
 impl Guest for Delegates {
     fn spec() -> ToolSpec {
         ToolSpec {
-            name: "delegate".into(),
+            // Exercise a tool that shares the model call’s display name.
+            name: "model".into(),
             description: "Runs a sub-agent.".into(),
             parameters: r#"{"type": "object"}"#.into(),
         }

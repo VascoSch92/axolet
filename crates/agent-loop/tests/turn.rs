@@ -1429,28 +1429,49 @@ fn a_command_runs_once() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_tool_that_is_not_loaded_is_denied_without_asking() {
     let d = dirs();
+    let calls = [("model", json!({})), ("nope", json!({}))];
     let server = serve(
-        vec![reply("", &[("nope", json!({}))]), reply("ok", &[])],
+        vec![reply("", &calls), reply("ok", &[])],
         Box::new(|_, _| {}),
     );
     let (mut agent, store, _) = agent(&d.root, server.port, Setup::default());
     let inbox = Inbox::default();
-    inbox.send(InboxItem::Message("Use nope.".into()));
+    inbox.send(InboxItem::Message("Use model and nope.".into()));
     assert_eq!(
         agent.turn(&conv(), &inbox).unwrap(),
         Some(EndReason::Completed)
     );
-    server.bodies.join().unwrap();
+    let bodies = server.bodies.join().unwrap();
     let log = events(&*store);
-    let votes: Vec<(&types::By, Vote)> = log
-        .iter()
-        .filter_map(|e| match &e.body {
-            Body::CallVote(v) if e.call == Some(id("1.1.1")) => Some((&e.by, v.vote)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(votes, [(&types::By::Kernel, Vote::Deny)]);
-    assert_eq!(refused(&log, "1.1.1").0, Some(Decision::Deny));
+    // Each answer carries its call's own denial, even for a tool named model.
+    let body: Value = serde_json::from_str(&bodies[1]).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    let [.., assistant, first, second] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    for (i, answer) in [first, second].into_iter().enumerate() {
+        let call = format!("1.1.{}", i + 1);
+        let votes: Vec<_> = log
+            .iter()
+            .filter_map(|e| match &e.body {
+                Body::CallVote(v) if e.call == Some(id(&call)) => Some((&e.by, v)),
+                _ => None,
+            })
+            .collect();
+        let [(By::Kernel, vote)] = votes.as_slice() else {
+            panic!("{votes:?}");
+        };
+        assert_eq!(vote.vote, Vote::Deny);
+        assert_eq!(refused(&log, &call).0, Some(Decision::Deny));
+        assert_eq!(answer["role"], "tool");
+        assert_eq!(answer["tool_call_id"], assistant["tool_calls"][i]["id"]);
+        assert_eq!(answer["tool_call_id"], format!("call_1_1_{}", i + 1));
+        let reason = vote.reason.as_deref().unwrap();
+        assert_eq!(
+            answer["content"],
+            format!("[A policy refused this call: {reason}. It did not run.]")
+        );
+    }
     assert!(!log.iter().any(|e| matches!(
         e.body,
         Body::ConversationState(ConversationState::AwaitingAnswer)
@@ -2884,7 +2905,7 @@ fn a_sub_agent_gets_half_of_what_is_left_and_what_it_spends_counts_in_the_turn()
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_sub_agent_starts_no_other_and_has_only_tools_there_are() {
     let d = dirs();
-    let delegate = |tools: &[&str]| ("delegate", json!({"task": "Go.", "tools": tools}));
+    let delegate = |tools: &[&str]| ("model", json!({"task": "Go.", "tools": tools}));
     let (end, _, bodies) = agent_turn(
         &d,
         Setup {
@@ -2892,7 +2913,7 @@ fn a_sub_agent_starts_no_other_and_has_only_tools_there_are() {
             ..Setup::default()
         },
         vec![
-            reply("", &[delegate(&["delegate"]), delegate(&["nothing"])]),
+            reply("", &[delegate(&["model"]), delegate(&["nothing"])]),
             reply("", &[delegate(&["fs"])]),
             reply("I could not.", &[]),
             reply("done", &[]),
@@ -2900,7 +2921,24 @@ fn a_sub_agent_starts_no_other_and_has_only_tools_there_are() {
     );
     assert_eq!(end, EndReason::Completed);
     assert!(bodies[2].contains("a sub-agent can't start another one"));
-    assert!(bodies[3].contains("I could not.") && bodies[3].contains("no tool is named `nothing`"));
+    // The loaded tool named model returns the sub-agent's answer.
+    let body: Value = serde_json::from_str(&bodies[3]).unwrap();
+    let messages = body["messages"].as_array().unwrap();
+    let [.., assistant, first, second] = messages.as_slice() else {
+        panic!("{messages:?}");
+    };
+    for (i, answer) in [first, second].into_iter().enumerate() {
+        let tool = &assistant["tool_calls"][i];
+        assert_eq!(tool["function"]["name"], "model");
+        assert_eq!(answer["tool_call_id"], tool["id"]);
+    }
+    assert_eq!(first["content"], "I could not.");
+    assert!(
+        second["content"]
+            .as_str()
+            .unwrap()
+            .contains("no tool is named `nothing`")
+    );
     sub_agent(&d.root);
 }
 
