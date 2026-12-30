@@ -45,7 +45,7 @@ use crate::artifact::{
     BODIES, MAKES, Read, SCHEMA, TOO_LARGE, blobs_of, checked, content, events_in, show, sizes_in,
 };
 use crate::gate::{lease, now};
-use crate::{Draft, Held, Maker, Manifest, Parent, Placed, SourceFile, Span};
+use crate::{Draft, Held, Maker, Manifest, NewFile, Parent, Placed, SourceFile, Span};
 
 /// How long to wait for another writer. One call can make 1,000 files, and
 /// each is flushed to the disk: that took 9 s.
@@ -241,9 +241,9 @@ pub struct Artifact {
 
 /// The files that an artifact has, or that a trajectory started from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Files {
-    /// In the registry: [`Registry::read_file`] reads them.
-    Kept(Vec<SourceFile>),
+pub enum Files<T = SourceFile> {
+    /// In the registry. [`Registry::files`] lists them and [`Registry::read_files`] loads them.
+    Kept(Vec<T>),
     /// In the store of the snapshots.
     Snapshot(Commit),
     /// Nothing says which files this trajectory started from.
@@ -728,6 +728,39 @@ impl Registry {
     pub fn files(&self, access: &Access, r: &ArtifactRef) -> Result<Files> {
         let manifest = self.readable(access, r, &mut Known::default())?;
         self.files_of(manifest).map_err(|e| access.hide(e))
+    }
+
+    /// Like [`Registry::files`], with the bytes of the selected registry files.
+    /// A snapshot is still read from the snapshot store by the caller.
+    pub fn read_files(
+        &self,
+        access: &Access,
+        r: &ArtifactRef,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Files<NewFile>> {
+        let files = match self.files(access, r)? {
+            Files::Kept(files) => files,
+            Files::Snapshot(commit) => return Ok(Files::Snapshot(commit)),
+            Files::Unknown => return Ok(Files::Unknown),
+        };
+        let mut loaded = Vec::new();
+        for f in files {
+            if include(&f.path) {
+                let data = self
+                    .bytes(&self.blobs, &f.data.blob)
+                    .map_err(|e| access.hide(e))?;
+                loaded.push(NewFile {
+                    path: f.path,
+                    data,
+                    executable: f.executable,
+                });
+            }
+        }
+        if !loaded.is_empty() {
+            // A parent may have been revoked while the blobs were read.
+            self.readable(access, r, &mut Known::default())?;
+        }
+        Ok(Files::Kept(loaded))
     }
 
     fn files_of(&self, manifest: Manifest) -> Result<Files> {

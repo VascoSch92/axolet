@@ -123,21 +123,20 @@ fn files(
     out: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<File>, Error> {
     let no = Error::Refused;
-    let file = |path: &str, data, executable| File {
-        path: path.into(),
+    let file = |path, data, executable| File {
+        path,
         data,
         executable,
         modified: None,
     };
-    let own = match registry.files(access, r).map_err(kept)? {
-        Files::Kept(files) => {
-            let own = files.iter().filter(|f| !out(&f.path)).map(|f| {
-                let data = registry.read_file(access, r, &f.path, 0, usize::MAX)?;
-                Ok(file(&f.path, data, f.executable))
-            });
-            own.collect::<Result<Vec<_>, ArtifactError>>()
-                .map_err(kept)?
-        }
+    let own = match registry
+        .read_files(access, r, |path| !out(path))
+        .map_err(kept)?
+    {
+        Files::Kept(files) => files
+            .into_iter()
+            .map(|f| file(f.path, f.data, f.executable))
+            .collect(),
         Files::Snapshot(commit) => {
             let all = snapshot::list(registry.root(), &commit).map_err(lost)?;
             let all: Vec<_> = all.iter().filter(|f| !out(&f.path)).collect();
@@ -154,7 +153,7 @@ fn files(
                     let path = &f.path;
                     return Err(no(format!("`{path}` was redacted: name it in `leave_out`")));
                 }
-                files.push(file(&f.path, data, f.executable));
+                files.push(file(f.path.clone(), data, f.executable));
             }
             files
         }

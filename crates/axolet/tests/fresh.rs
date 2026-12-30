@@ -1263,6 +1263,37 @@ fn add(registry: &Registry, kind: ArtifactKind, input: &Input, origin: Origin) -
     registry.add(draft, origin).unwrap()
 }
 
+#[test]
+fn stored_files_keep_their_order_and_permissions_across_an_overlay() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = Registry::open(dir.path());
+    let access = Access::host(&Record::open(dir.path()).hold().unwrap(), &[]).unwrap();
+    let mut script = file("run", "#!/bin/sh\n");
+    script.executable = true;
+    let base = input(
+        json!({}),
+        vec![script.clone(), file("skip", "unused"), file("a", "old")],
+    );
+    let parent = add(
+        &registry,
+        ArtifactKind::Environment,
+        &base,
+        Origin::Window(kernel::Window::Dev),
+    );
+    let own = input(
+        json!({"files_from": parent.digest, "leave_out": ["skip"]}),
+        vec![file("a", "new"), file("b", "last")],
+    );
+    let env = add(
+        &registry,
+        ArtifactKind::Environment,
+        &own,
+        Origin::Parents(vec![parent]),
+    );
+    let loaded = Input::stored(&registry, &access, &env).unwrap();
+    assert_eq!(loaded.files, [script, file("a", "new"), file("b", "last")]);
+}
+
 /// What was approved is named by its digest: other bytes are not graded
 /// with.
 #[test]
