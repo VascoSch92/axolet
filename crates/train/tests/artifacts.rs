@@ -211,6 +211,53 @@ impl Case {
     }
 }
 
+#[test]
+fn a_revocation_during_a_read_withholds_the_whole_batch() {
+    let s = Store::new();
+    s.conversation("a", 100, '1', &["a"]);
+    let host = s.host(&[("a", 100, Train)]);
+    let r = s.registry();
+    let parent = r.record(&id("a"), 1, 2).unwrap();
+    let env = draft(Environment, json!({}), &[("a", "one"), ("b", "two")]);
+    let env = r.add(env, Origin::Parents(vec![parent])).unwrap();
+    let read = r.read_files(&host, &env, |path| {
+        if path == "b" {
+            // The first file is already in memory. There are no more reads.
+            assert!(s.registry().revoke(&id("a")).unwrap());
+            return false;
+        }
+        true
+    });
+    assert!(matches!(read, Err(ArtifactError::Unavailable)), "{read:?}");
+}
+
+#[test]
+fn only_selected_blobs_are_read_and_each_must_match_its_digest() {
+    let s = Store::new();
+    let r = s.registry();
+    let env = draft(Environment, json!({}), &[("a", "one"), ("b", "two")]);
+    let env = r.add(env, Origin::Window(Train)).unwrap();
+    let host = s.host(&[]);
+    let search = s.search(&[]);
+    let blob = s
+        .kept()
+        .into_iter()
+        .find(|p| fs::read(p).unwrap() == b"two")
+        .unwrap();
+    let check = || {
+        let read = r.read_files(&host, &env, |_| true);
+        assert!(matches!(read, Err(ArtifactError::Changed(_))), "{read:?}");
+        let read = r.read_files(&search, &env, |_| true);
+        assert!(matches!(read, Err(ArtifactError::Unavailable)), "{read:?}");
+        let read = r.read_files(&host, &env, |path| path == "a").unwrap();
+        assert!(matches!(read, Files::Kept(files) if files.len() == 1 && files[0].data == b"one"));
+    };
+    fs::write(&blob, b"bad").unwrap();
+    check();
+    fs::remove_file(blob).unwrap();
+    check();
+}
+
 /// What each way to read `r` says, in words, if none of them reads it.
 fn refusals(r: &Arc<Registry>, access: &Access, it: &ArtifactRef) -> Vec<String> {
     let other = |kind| ArtifactRef {
@@ -223,6 +270,9 @@ fn refusals(r: &Arc<Registry>, access: &Access, it: &ArtifactRef) -> Vec<String>
         r.get(access, it).unwrap_err().to_string(),
         r.events(access, it, 1, 9).unwrap_err().to_string(),
         r.read_file(access, it, "notes/a.md", 0, 9)
+            .unwrap_err()
+            .to_string(),
+        r.read_files(access, it, |_| panic!("listed a forbidden path"))
             .unwrap_err()
             .to_string(),
         call.err().unwrap().to_string(),
@@ -413,7 +463,7 @@ fn what_a_search_may_not_read_looks_like_what_is_not_there() {
         for artifact in hidden.all() {
             let nothing = refusals(&r, &search, &unknown(artifact.kind));
             assert_eq!(refusals(&r, &search, artifact), nothing);
-            assert_eq!(nothing, vec!["there is no such artifact to read"; 5]);
+            assert_eq!(nothing, vec!["there is no such artifact to read"; 6]);
         }
         let e = r.case(&search, hidden.case()).unwrap_err();
         assert!(matches!(e, ArtifactError::Unavailable), "{e}");
