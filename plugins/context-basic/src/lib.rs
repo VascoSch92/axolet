@@ -287,19 +287,36 @@ fn answer_size(c: &Call, share: u64) -> u64 {
 /// blocks in the newest block's turn stay, and so does the newest block.
 /// Returns whether each block stays, and how many bytes stay.
 fn cut(blocks: &[Block], room: u64) -> (Vec<bool>, u64) {
+    cut_with_visits(blocks, room, |_| {})
+}
+
+fn cut_with_visits(blocks: &[Block], room: u64, mut visit: impl FnMut(usize)) -> (Vec<bool>, u64) {
     let mut keep = vec![true; blocks.len()];
     let mut total = 0;
+    let mut next = 0;
+    let mut protected = None;
     for (i, b) in blocks.iter().enumerate() {
         total += b.size;
         if total <= room {
             continue;
         }
-        for (j, old) in blocks[..i].iter().enumerate() {
-            if total <= room / 2 {
-                break;
-            }
-            let yours = matches!(old.kind, Kind::User(_)) && old.turn == b.turn;
-            if keep[j] && !yours {
+        // Resume at the first user message skipped in a previous turn, once
+        // it can go too. Turns are contiguous, so we visit a block at most
+        // twice: in its own turn and once more after that turn ends.
+        if let Some((turn, first)) = protected
+            && turn != b.turn
+        {
+            next = first;
+            protected = None;
+        }
+        while next < i && total > room / 2 {
+            let j = next;
+            next += 1;
+            visit(j);
+            let old = &blocks[j];
+            if old.turn == b.turn && matches!(old.kind, Kind::User(_)) {
+                protected.get_or_insert((b.turn, j));
+            } else if keep[j] {
                 keep[j] = false;
                 total -= old.size;
             }
@@ -607,6 +624,82 @@ mod tests {
         let (keep, total) = cut(&blocks, 100);
         assert_eq!(keep, [false, true, true]);
         assert_eq!(total, 510);
+    }
+
+    /// The original rule, scanning from the beginning on each overflow.
+    fn reference(blocks: &[Block], room: u64) -> (Vec<bool>, u64) {
+        let mut keep = vec![true; blocks.len()];
+        let mut total = 0;
+        for (i, b) in blocks.iter().enumerate() {
+            total += b.size;
+            if total <= room {
+                continue;
+            }
+            for (j, old) in blocks[..i].iter().enumerate() {
+                if total <= room / 2 {
+                    break;
+                }
+                let yours = matches!(old.kind, Kind::User(_)) && old.turn == b.turn;
+                if keep[j] && !yours {
+                    keep[j] = false;
+                    total -= old.size;
+                }
+            }
+        }
+        (keep, total)
+    }
+
+    #[test]
+    fn trimming_keeps_the_same_blocks_and_total_as_a_full_scan() {
+        // Fixed seed for repeatable histories with steers, short turns,
+        // oversize blocks and budgets on both sides of a block boundary.
+        let mut seed = 42_u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            seed >> 32
+        };
+        for _ in 0..512 {
+            let mut turn = 1;
+            let mut blocks = Vec::new();
+            for _ in 0..random() % 96 {
+                let size = random() % 128;
+                blocks.push(match random() % 8 {
+                    0 => {
+                        turn += 1;
+                        user(turn, size)
+                    }
+                    1 | 2 => user(turn, size),
+                    _ => step(turn, size),
+                });
+            }
+            for room in [0, 1, 127, 128, random() % 2048] {
+                assert_eq!(
+                    cut(&blocks, room),
+                    reference(&blocks, room),
+                    "{room}: {blocks:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn overflow_on_every_step_visits_each_older_block_at_most_twice() {
+        let mut blocks: Vec<_> = (0..10_000).map(|_| step(1, 60)).collect();
+        let mut visits = vec![0; blocks.len()];
+        cut_with_visits(&blocks, 100, |j| visits[j] += 1);
+        assert_eq!(visits.iter().sum::<usize>(), blocks.len() - 1);
+
+        // Every turn has a protected user message followed by replies.
+        // On the next turn the user message becomes the oldest candidate.
+        for (i, b) in blocks.iter_mut().enumerate() {
+            b.turn = (i / 10) as u32 + 1;
+            if i % 10 == 0 {
+                *b = user(b.turn, 60);
+            }
+        }
+        visits.fill(0);
+        cut_with_visits(&blocks, 100, |j| visits[j] += 1);
+        assert!(visits.iter().all(|&n| n <= 2));
     }
 
     #[test]

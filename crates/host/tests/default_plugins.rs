@@ -30,12 +30,16 @@ fn wasm(name: &str) -> Vec<u8> {
 }
 
 fn host() -> (tempfile::TempDir, Arc<JsonlStore>, Host) {
+    host_with_memory(16 << 20)
+}
+
+fn host_with_memory(memory_bytes: usize) -> (tempfile::TempDir, Arc<JsonlStore>, Host) {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(JsonlStore::new(dir.path()));
     let limits = Limits {
         fuel: 1_000_000_000,
         time_ms: 5_000,
-        memory_bytes: 16 << 20,
+        memory_bytes,
     };
     let blobs = Arc::new(LocalBlobStore::new(dir.path()));
     let host = Host::new(store.clone(), blobs, limits).unwrap();
@@ -635,6 +639,29 @@ fn work() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 const PARTIAL: &str = "Not the whole file, so no version: change it with edit_file.";
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn tool_fs_reads_one_line_of_many_under_the_harness_memory_limit() {
+    // In wasm32, a slice per line would alone take all 64 MiB.
+    let (_d, _s, host) = host_with_memory(64 << 20);
+    let t = host.tool(&wasm("tool_fs")).unwrap();
+    let (_w, dir) = work();
+    let path = dir.join("short.txt");
+    let n = 8 << 20;
+    fs::write(&path, vec![b'\n'; n]).unwrap();
+    for first in [1, n] {
+        let args = json!({"op":"read_file", "path": path, "first_line": first, "lines": 1});
+        let shown = run(&t, &args).unwrap();
+        let (notes, text) = notes_and_text(&shown);
+        assert_eq!(text, "\n");
+        assert!(
+            notes.contains(&format!("lines {first}-{first} of {n}.")),
+            "{notes}"
+        );
+        assert!(notes.ends_with(PARTIAL), "{notes}");
+    }
+}
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
