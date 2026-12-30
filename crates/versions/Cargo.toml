@@ -20,6 +20,9 @@ toml_edit = "0.25.21"
 types = { path = "../types" }
 wit-component = "0.263.0"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 wat = "1.264.0"
 wit-parser = "0.263.0"

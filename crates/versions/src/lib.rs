@@ -1,6 +1,7 @@
 //! The versions of the agent: the commits of its source, a git repo.
 //!
-//! One commit holds everything that decides how the agent behaves (I6):
+//! Each historical version is one commit. A live selection combines the
+//! behavioral plugins at HEAD with the trusted settings and policy at main.
 //! `axolet.toml`, which binds each slot to a plugin by name, and the plugins.
 //! A plugin is a crate at `plugins/<name>/` that is built into a component,
 //! or a component at `plugins/<name>.wasm`. [`Versions`] reads all of it
@@ -35,6 +36,7 @@ mod gate;
 mod learn;
 mod ledger;
 mod plugin;
+mod selection;
 mod settings;
 
 pub use build::{Files, Shipped, component};
@@ -42,6 +44,7 @@ pub use bump::{Bumped, Edits, Upstream};
 pub use gate::{Candidate, Passed, Rejected, Review, Rules, SUPERSEDED, brief};
 pub use ledger::{Entry, Ledger};
 pub use plugin::PluginFile;
+pub use selection::{Selection, SelectionRecord};
 pub use settings::{MCP_TOOL, SKILLS, Setting, check_server};
 
 /// What to do with an `axolet.toml` made before axolet built messages.
@@ -564,9 +567,31 @@ impl Versions {
         kept: &Path,
         shipped: &[Shipped<'_>],
     ) -> Result<Plugins, Error> {
+        self.selected_plugins(
+            &Selection {
+                selected: commit.clone(),
+                policy: commit.clone(),
+            },
+            host,
+            kept,
+            shipped,
+        )
+    }
+
+    /// Loads current policy and model components even when the behavioral
+    /// plugins have been rolled back. Raw plugins() is for an exact build.
+    pub fn selected_plugins(
+        &self,
+        selection: &Selection,
+        host: &Host,
+        kept: &Path,
+        shipped: &[Shipped<'_>],
+    ) -> Result<Plugins, Error> {
         let Manifest {
             plugins: s, mcp, ..
-        } = self.manifest(commit)?;
+        } = self.selected_manifest(selection)?;
+        let commit = &selection.selected;
+        let trusted = |name: &String| self.plugin(&selection.policy, name, kept, shipped);
         let mcp = serde_json::to_string(&mcp).expect("names and text");
         let settings = ToolSettings::new([("mcp".to_string(), mcp)].into());
         let load = |name: &String| self.plugin(commit, name, kept, shipped);
@@ -596,14 +621,14 @@ impl Versions {
         for n in &s.policies {
             plugins
                 .policies
-                .push(named(n, load(n)?, |b| host.policy(b))?);
+                .push(named(n, trusted(n)?, |b| host.policy(b))?);
         }
         for n in &s.tools {
             let tool = named(n, load(n)?, |b| host.tool_with(b, settings.clone()))?;
             plugins.tools.push(tool);
         }
         for n in &s.models {
-            let adapter = named(n, load(n)?, |b| host.model_adapter(b))?;
+            let adapter = named(n, trusted(n)?, |b| host.model_adapter(b))?;
             plugins.models.insert(n.clone(), adapter);
         }
         Ok(plugins)

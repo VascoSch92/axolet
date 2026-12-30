@@ -3015,6 +3015,7 @@ dependencies = [
  "gateway",
  "host",
  "kernel",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

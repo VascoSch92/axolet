@@ -344,6 +344,7 @@ pub fn delete(root: &Path, id: &ConversationId) -> Result<(), Error> {
 
 /// What a harness shares with its conversations.
 pub(crate) struct Shared {
+    selection: versions::Selection,
     /// The store, where the snapshots of workspaces are too.
     root: PathBuf,
     pub(crate) log: Arc<Log>,
@@ -384,30 +385,40 @@ impl ConversationSpec {
 
 impl Harness {
     /// Loads the version of the agent at `version` of `source`: a commit,
-    /// by any name git has for it, or its `HEAD` for `None`. The gateway
+    /// by any name git has for it. Naming a version explicitly opts
+    /// into its historical policy. None uses the selected code under
+    /// the current policy, including after rollback. The gateway
     /// finds the model's key, and every other secret, in `secrets`.
     pub fn load(
         source: &Path,
         version: Option<&Commit>,
         secrets: Arc<dyn Secrets>,
     ) -> Result<Harness, Error> {
-        Harness::load_in(source, version, secrets, |store| store)
+        let versions = Versions::open(source)?;
+        let selection = match version {
+            // An explicit version is a trusted request for exact replay.
+            Some(v) => {
+                let selected = versions.resolve(&v.0)?;
+                versions::Selection {
+                    policy: selected.clone(),
+                    selected,
+                }
+            }
+            None => versions.selection()?,
+        };
+        Harness::load_in(source, selection, secrets, |store| store)
     }
 
-    /// The same with its logs in the store that `logs` makes of the
-    /// agent's. The plugins that were built stay in the agent's.
+    /// Load the same selection into an isolated log for a fresh run.
     pub(crate) fn load_in(
         source: &Path,
-        version: Option<&Commit>,
+        selection: versions::Selection,
         secrets: Arc<dyn Secrets>,
         logs: impl FnOnce(PathBuf) -> PathBuf,
     ) -> Result<Harness, Error> {
         let versions = Versions::open(source)?;
-        let commit = match version {
-            Some(v) => versions.resolve(&v.0)?,
-            None => versions.head()?,
-        };
-        let m = versions.manifest(&commit)?;
+        let commit = selection.selected.clone();
+        let m = versions.selected_manifest(&selection)?;
         let budget = Budget {
             tokens: m.budget.tokens.unwrap_or(Budget::UNLIMITED),
             cost_micro_usd: Budget::UNLIMITED,
@@ -426,7 +437,7 @@ impl Harness {
         let blobs = Arc::new(LocalBlobStore::new(&root));
         let host = Host::new(log.clone(), blobs.clone(), PLUGIN_LIMITS)
             .map_err(|e| Error::Host(format!("{e:#}")))?;
-        let plugins = versions.plugins(&commit, &host, &kept, &shipped::built())?;
+        let plugins = versions.selected_plugins(&selection, &host, &kept, &shipped::built())?;
 
         let config = Config {
             gate: kernel::GateSettings {
@@ -454,6 +465,7 @@ impl Harness {
         };
         Ok(Harness {
             shared: Arc::new(Shared {
+                selection,
                 root,
                 log,
                 blobs,
@@ -463,6 +475,11 @@ impl Harness {
                 secrets,
             }),
         })
+    }
+
+    /// Effective behavioral and governing source revisions for this load.
+    pub fn selection(&self) -> &versions::Selection {
+        &self.shared.selection
     }
 
     /// The commit of the source this version is.

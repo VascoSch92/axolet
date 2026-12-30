@@ -52,7 +52,7 @@ use types::{
     Allow, BlobRef, Body, CallId, CallState, Commit, ConversationId, ConversationState, EndReason,
     Event, Seq, Timestamp,
 };
-use versions::Versions;
+use versions::{Selection, Versions};
 
 use crate::ask::{describe, named, question};
 use crate::call::{self, Call, Calls, Gave, call_rows, read_gave, summary};
@@ -365,7 +365,7 @@ struct Chat {
     harness: Harness,
     /// A version that did not load or start: said once, and not tried
     /// again.
-    refused: Option<Commit>,
+    refused: Option<Selection>,
     /// Whether the agent's source could not be read: said once.
     lost: bool,
     log: Log,
@@ -588,7 +588,7 @@ impl Chat {
     fn renew(&mut self, source: &Path, secrets: &Arc<FileSecrets>) -> Result<(), String> {
         let short = |c: &Commit| c.0.get(..12).unwrap_or(&c.0).to_string();
         let ran = self.harness.version().clone();
-        let now = match Versions::open(source).and_then(|v| v.head()) {
+        let now = match Versions::open(source).and_then(|v| v.selection()) {
             Ok(now) => now,
             Err(e) => {
                 if !std::mem::replace(&mut self.lost, true) {
@@ -600,13 +600,16 @@ impl Chat {
             }
         };
         self.lost = false;
-        if now == ran || Some(&now) == self.refused.as_ref() {
+        if &now == self.harness.selection() || Some(&now) == self.refused.as_ref() {
             return Ok(());
         }
         let id = self.conv.id().clone();
         let said = |e: harness::Error| e.to_string();
         let load = || -> Result<(Harness, Conversation, Subscription), String> {
-            let harness = Harness::load(source, Some(&now), secrets.clone()).map_err(said)?;
+            let harness = Harness::load(source, None, secrets.clone()).map_err(said)?;
+            if harness.selection() != &now {
+                return Err("selection changed while loading the next turn".into());
+            }
             keyed(&harness, secrets)?;
             let conv = harness.resume(&id).map_err(said)?;
             // It reads on where the old one stopped.
@@ -616,7 +619,7 @@ impl Chat {
         let (harness, conv, events) = match load() {
             Ok(loaded) => loaded,
             Err(e) => {
-                self.refuse(now, "load", &e);
+                self.refuse(source, now, "load", &e)?;
                 return Ok(());
             }
         };
@@ -631,10 +634,10 @@ impl Chat {
             let events = old.subscribe(self.log.seen + 1).map_err(said)?;
             self.log.events = events;
             self.hand(old);
-            self.refuse(now, "start", &e.to_string());
+            self.refuse(source, now, "start", &e.to_string())?;
             return Ok(());
         }
-        let text = format!("the agent is now version {}\n", short(&now));
+        let text = format!("the agent is now version {}\n", short(&now.selected));
         self.view.say(Kind::Header, &text);
         (self.harness, self.refused) = (harness, None);
         Ok(())
@@ -642,16 +645,32 @@ impl Chat {
 
     /// Says once that the version `new` does not `load` or `start`, and
     /// why. It is not tried again.
-    fn refuse(&mut self, new: Commit, what: &str, why: &str) {
+    fn refuse(
+        &mut self,
+        source: &Path,
+        new: Selection,
+        what: &str,
+        why: &str,
+    ) -> Result<(), String> {
+        if !Versions::open(source)
+            .and_then(|v| v.preserves_policy(self.harness.selection(), &new.policy))
+            .map_err(|e| e.to_string())?
+        {
+            return Err(format!(
+                "cannot continue under a superseded policy: {}",
+                clean(why)
+            ));
+        }
         let short = |c: &Commit| c.0.get(..12).unwrap_or(&c.0).to_string();
         let text = format!(
             "version {} of the agent does not {what}, so version {} goes on: {}\n",
-            short(&new),
+            short(&new.selected),
             short(self.harness.version()),
             clean(why)
         );
         self.view.say(Kind::Error, &text);
         self.refused = Some(new);
+        Ok(())
     }
 
     /// Makes `conv` the conversation's handle, once its events are those

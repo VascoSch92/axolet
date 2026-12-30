@@ -345,7 +345,7 @@ pub struct Run {
 /// its plugins read the store of that run and no other.
 #[derive(Clone)]
 pub struct Agent {
-    commit: Commit,
+    selection: versions::Selection,
     secrets: Arc<dyn Secrets>,
     /// What none of its tasks may have in it.
     contents: Arc<Contents>,
@@ -643,11 +643,11 @@ impl Runs {
         secrets: Arc<dyn Secrets>,
     ) -> Result<Agent, Error> {
         let agent = Harness::load(&self.source, version, secrets.clone())?;
-        let commit = agent.version().clone();
-        let manifest = Versions::open(&self.source)?.manifest(&commit)?;
+        let selection = agent.selection().clone();
+        let manifest = Versions::open(&self.source)?.selected_manifest(&selection)?;
         let contents = Contents::of(&manifest, secrets.clone(), &self.recipe.secret_files);
         Ok(Agent {
-            commit,
+            selection,
             contents: Arc::new(contents),
             secrets,
             left: kernel::Budget::UNLIMITED,
@@ -840,7 +840,7 @@ impl Runs {
         }
         let loaded = Harness::load_in(
             &self.source,
-            Some(&agent.commit),
+            agent.selection.clone(),
             agent.secrets.clone(),
             |_| self.store(id),
         )?;

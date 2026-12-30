@@ -111,7 +111,7 @@ fn add(
 
 /// A closed stdout, as by `| head`, ends it quietly.
 fn list(source: &Path) -> Result<(), String> {
-    let read = Versions::open(source).and_then(|v| v.manifest(&v.head()?));
+    let read = Versions::open(source).and_then(|v| v.selected_manifest(&v.selection()?));
     let servers = read.map_err(|e| e.to_string())?.mcp;
     let mut out = io::stdout().lock();
     let written = servers
