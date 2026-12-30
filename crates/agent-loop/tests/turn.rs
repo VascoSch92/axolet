@@ -34,6 +34,7 @@ use types::{
 
 mod answers;
 mod held;
+mod switches;
 
 use held::Held;
 
@@ -178,6 +179,7 @@ fn dirs() -> Dirs {
 /// How a test sets up the loop.
 struct Setup {
     commit: &'static str,
+    source: Option<PathBuf>,
     /// The policies' names, in voting order. All are policy-base.
     policies: Vec<&'static str>,
     /// Fuel for the policy; too little makes every vote a crash, which
@@ -210,6 +212,7 @@ impl Default for Setup {
     fn default() -> Self {
         Setup {
             commit: "test",
+            source: None,
             policies: vec!["policy-base"],
             policy_fuel: 1_000_000_000,
             context_fuel: 1_000_000_000,
@@ -320,6 +323,18 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             })
             .collect(),
     };
+    // Selected-source tests replace the fixture plugins with real bindings.
+    let (plugins, commit, policy) = match &s.source {
+        Some(path) => {
+            let v = versions::Versions::open(path).unwrap();
+            let selection = v.selection().unwrap();
+            let loaded = v
+                .selected_plugins(&selection, &host, &root.join("kept"), &[])
+                .unwrap();
+            (loaded, selection.selected, selection.policy)
+        }
+        None => (plugins, Commit(s.commit.into()), Commit(s.commit.into())),
+    };
     let gateway = match s.file_tools {
         Some(work) => Gateway::for_file_tools(&work, Box::new(Vault)),
         None => Gateway::new(Box::new(UnconfinedBackend), Box::new(Vault)),
@@ -355,7 +370,7 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
             }),
             url: Some(format!("http://127.0.0.1:{port}/v1/chat/completions")),
         },
-        commit: Commit(s.commit.into()),
+        commit,
         capped: s.capped,
     };
     let refusing = Arc::new(Refusing {
@@ -368,7 +383,8 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
         refusing,
         gateway,
         config,
-    )?;
+    )?
+    .with_policy_source(policy);
     Ok((agent, store, blobs))
 }
 
@@ -758,6 +774,10 @@ fn copy_dir(from: &Path, to: &Path) {
 /// A store as a crash during the second model call of a turn leaves it:
 /// that call is Enforcing. Returns its root.
 fn crash_in_the_second_model_call(d: &Dirs) -> PathBuf {
+    interrupted(d, Setup::default())
+}
+
+fn interrupted(d: &Dirs, setup: Setup) -> PathBuf {
     let a = d.work.join("a.txt");
     let crashed = d.root.with_file_name("crashed");
     let replies = vec![
@@ -779,7 +799,7 @@ fn crash_in_the_second_model_call(d: &Dirs) -> PathBuf {
             }
         }),
     );
-    let (mut first, _, _) = agent(&d.root, server.port, Setup::default());
+    let (mut first, _, _) = agent(&d.root, server.port, setup);
     let inbox = Inbox::default();
     inbox.send(InboxItem::Message("Write a.txt.".into()));
     let replies = answers::respond(&d.root, &inbox, [(id("1.1.1"), UserAnswer::Allow)]);

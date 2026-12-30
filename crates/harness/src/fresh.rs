@@ -923,7 +923,8 @@ impl Runs {
             shared.blobs.clone(),
             Arc::new(gateway),
             config,
-        )?;
+        )?
+        .with_policy_source(shared.selection.policy.clone());
         // It takes the lease. From here on a deletion sees that the run goes
         // on. One that came before is seen here, and then no text of the task
         // was written yet.

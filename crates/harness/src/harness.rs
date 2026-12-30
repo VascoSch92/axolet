@@ -344,7 +344,7 @@ pub fn delete(root: &Path, id: &ConversationId) -> Result<(), Error> {
 
 /// What a harness shares with its conversations.
 pub(crate) struct Shared {
-    selection: versions::Selection,
+    pub(crate) selection: versions::Selection,
     /// The store, where the snapshots of workspaces are too.
     root: PathBuf,
     pub(crate) log: Arc<Log>,

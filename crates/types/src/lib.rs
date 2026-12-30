@@ -935,6 +935,12 @@ pub struct CallResult {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnPinned {
     pub commit: Commit,
+    /// Source of policy and trusted settings when different from commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_source: Option<Commit>,
+    /// Scope of the file-only gateway when the host chose that backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_workspace: Option<String>,
     pub base: Decision,
     pub ask_ms: u64,
     pub policies: Vec<PinnedPolicy>,
