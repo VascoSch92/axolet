@@ -144,6 +144,15 @@ impl Versions {
         if old.allow != current.allow
             || old.ask_ms != current.ask_ms
             || old.plugins.policies != current.plugins.policies
+            || old.model.adapter != current.model.adapter
+            || old.model.url != current.model.url
+            || old.model.key != current.model.key
+            || old.store != current.store
+            || old
+                .plugins
+                .models
+                .iter()
+                .any(|name| !current.plugins.models.contains(name))
             || old
                 .plugins
                 .tools
@@ -157,7 +166,7 @@ impl Versions {
             Ok(self.at(&running.policy, path)?.map(|o| o.id)
                 == self.at(policy, path)?.map(|o| o.id))
         };
-        for name in old.plugins.policies {
+        for name in old.plugins.policies.into_iter().chain(old.plugins.models) {
             if !unchanged(&format!("plugins/{name}"))?
                 || !unchanged(&format!("plugins/{name}.wasm"))?
             {
@@ -236,7 +245,7 @@ impl Versions {
     fn select(&self, rev: &str, main: &Commit) -> Result<Commit, Error> {
         let to = self.resolve(rev)?;
         if !self.before(&to, main)? {
-            return Err(Error::Source(format!("{} is no commit that main has", rev)));
+            return Err(Error::Source(format!("{rev} is no commit that main has")));
         }
         self.selected_manifest(&Selection {
             selected: to.clone(),

@@ -1891,7 +1891,7 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     // lands that names another model. Then, one with each reply: a
     // version that does not load, as it binds a plugin that is not there;
     // one that loads and does not start, with a tool bound twice; and
-    // one whose model has a key that is not set. Nothing lands with the
+    // one with an unavailable context builder. Nothing lands with the
     // fifth reply, so the last of them is found again. With the sixth
     // the source can no longer be read.
     let mut child = axolet(&h, &["--plain"])
@@ -1915,7 +1915,7 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     let tools = "\"tool-shell\"]";
     let broken = during(&|| commit(manifest.replace(tools, "\"tool-shell\", \"none\"]")));
     let twice = during(&|| commit(manifest.replace(tools, "\"tool-shell\", \"tool-shell\"]")));
-    let keyless = during(&|| commit(manifest.replace("secret = \"model\"", "secret = \"other\"")));
+    let missing = during(&|| commit(manifest.replace("\"context-basic\"", "\"missing\"")));
     during(&String::new);
     let at = source.join(".git/HEAD");
     let on = fs::read_to_string(&at).unwrap();
@@ -1960,11 +1960,7 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     };
     not(&broken, "load", "");
     not(&twice, "start", "");
-    not(
-        &keyless,
-        "load",
-        "the model's key, the secret `other`, is not set",
-    );
+    not(&missing, "load", "");
     once("the agent's source: ");
     once(&format!("; version {} goes on\n", &new[..12]));
 
@@ -1992,6 +1988,41 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
     assert!(!stderr.contains("the agent is now"), "{stderr}");
     let bodies = server.join().unwrap();
     assert!(bodies.iter().all(|b| b.contains("\"scripted\"")));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn failed_credential_change_does_not_fall_back_to_the_old_provider_key() {
+    let h = home();
+    let (wait, go) = held(reply("One.", &[]));
+    let (port, arrivals, server) = serve(vec![wait]);
+    source(&h, port, 60_000);
+    let dir = h.home.join(".axolet/source");
+    let path = dir.join("axolet.toml");
+    let mut child = axolet(&h, &["--plain"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"1\n2\n").unwrap();
+    arrivals.recv_timeout(WAIT).unwrap();
+    let manifest = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        manifest.replace("secret = \"model\"", "secret = \"other\""),
+    )
+    .unwrap();
+    git(&dir, &["commit", "-qam", "retire old key"]);
+    go.send(()).unwrap();
+    let out = ended(child);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("cannot continue under a superseded policy"),
+        "{stderr}"
+    );
+    assert_eq!(server.join().unwrap().len(), 1);
 }
 
 #[test]
