@@ -345,7 +345,7 @@ pub struct Run {
 /// its plugins read the store of that run and no other.
 #[derive(Clone)]
 pub struct Agent {
-    selection: versions::Selection,
+    pub(crate) selection: versions::Selection,
     secrets: Arc<dyn Secrets>,
     /// What none of its tasks may have in it.
     contents: Arc<Contents>,

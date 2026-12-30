@@ -177,7 +177,7 @@ fn dirs() -> Dirs {
         fs::copy(&from, source.join(format!("plugins/{name}.wasm")))
             .expect("run plugins/build.sh first");
     }
-    git(&source, &["init", "-q"]);
+    git(&source, &["init", "-q", "-b", "main"]);
     Dirs {
         _tmp: tmp,
         source,
@@ -1089,7 +1089,7 @@ fn a_git_source_loads_at_a_commit_by_any_name() {
 
     // The first commit has an `axolet.toml` that is not one, the second none.
     fs::write(source.join("axolet.toml"), "nonsense = 1\n").unwrap();
-    git(&source, &["init", "-q"]);
+    git(&source, &["init", "-q", "-b", "main"]);
     git(&source, &["add", "."]);
     git(&source, &["commit", "-q", "-m", "one"]);
     let first = git(&source, &["rev-parse", "HEAD"]);
@@ -1559,7 +1559,7 @@ fn git_variables_do_not_change_the_source() {
     }
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("axolet.toml"), "nonsense = 1\n").unwrap();
-    git(tmp.path(), &["init", "-q"]);
+    git(tmp.path(), &["init", "-q", "-b", "main"]);
     git(tmp.path(), &["add", "."]);
     git(tmp.path(), &["commit", "-q", "-m", "one"]);
     let out = Command::new(std::env::current_exe().unwrap())

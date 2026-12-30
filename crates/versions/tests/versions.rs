@@ -1573,3 +1573,26 @@ fn selection_keeps_current_policy_and_audits_success_and_refusal_after_restart()
     #[cfg(unix)]
     assert!(records[0].actor.starts_with("uid:"));
 }
+
+#[test]
+fn fallback_requires_the_same_model_budget_and_adapter_sources() {
+    let (_tmp, dir) = source();
+    let base = BARE.replace("model_calls = 1", "model_calls = 2");
+    commit(&dir, &base);
+    let v = Versions::open(&dir).unwrap();
+    let initial = v.selection().unwrap();
+    let compatible = commit(&dir, &format!("{base}# behavior change\n"));
+    assert!(v.preserves_policy(&initial, &compatible).unwrap());
+    for change in [
+        base.replace("name = \"x\"", "name = \"new\""),
+        base.replace("[model]", "[model]\nurl = \"https://example.invalid\""),
+        base.replace("model_calls = 2", "model_calls = 1"),
+    ] {
+        let changed = commit(&dir, &change);
+        assert!(!v.preserves_policy(&initial, &changed).unwrap());
+    }
+    fs::create_dir_all(dir.join("plugins")).unwrap();
+    fs::write(dir.join("plugins/m.wasm"), b"changed adapter").unwrap();
+    let changed = commit(&dir, &base);
+    assert!(!v.preserves_policy(&initial, &changed).unwrap());
+}

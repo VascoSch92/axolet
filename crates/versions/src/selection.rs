@@ -144,9 +144,8 @@ impl Versions {
         if old.allow != current.allow
             || old.ask_ms != current.ask_ms
             || old.plugins.policies != current.plugins.policies
-            || old.model.adapter != current.model.adapter
-            || old.model.url != current.model.url
-            || old.model.key != current.model.key
+            || old.model != current.model
+            || old.budget != current.budget
             || old.store != current.store
             || old
                 .plugins

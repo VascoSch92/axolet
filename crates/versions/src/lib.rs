@@ -157,7 +157,7 @@ pub struct Slots {
 }
 
 /// `[model]`: the model the loop calls.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ModelEntry {
     /// One of [`Slots::models`].
@@ -193,7 +193,7 @@ impl KeyEntry {
 }
 
 /// `[budget]`: what one turn may spend. `None` is no limit.
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetEntry {
     pub model_calls: u64,

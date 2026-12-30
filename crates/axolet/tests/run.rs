@@ -1911,11 +1911,12 @@ fn a_new_version_of_the_agent_runs_from_the_next_turn_on() {
         go.next().unwrap().send(()).unwrap();
         landed
     };
-    let new = during(&|| commit(manifest.replace("\"scripted\"", "\"newer\"")));
+    let newer = manifest.replace("\"scripted\"", "\"newer\"");
+    let new = during(&|| commit(newer.clone()));
     let tools = "\"tool-shell\"]";
-    let broken = during(&|| commit(manifest.replace(tools, "\"tool-shell\", \"none\"]")));
-    let twice = during(&|| commit(manifest.replace(tools, "\"tool-shell\", \"tool-shell\"]")));
-    let missing = during(&|| commit(manifest.replace("\"context-basic\"", "\"missing\"")));
+    let broken = during(&|| commit(newer.replace(tools, "\"tool-shell\", \"none\"]")));
+    let twice = during(&|| commit(newer.replace(tools, "\"tool-shell\", \"tool-shell\"]")));
+    let missing = during(&|| commit(newer.replace("\"context-basic\"", "\"missing\"")));
     during(&String::new);
     let at = source.join(".git/HEAD");
     let on = fs::read_to_string(&at).unwrap();
