@@ -87,6 +87,7 @@ impl Asker {
             Arc::new(self.gateway.quiet()),
             config,
         )?;
+        agent.policy_source = self.policy_source.clone();
         agent.within = Some(g.claims().clone());
         agent.heard = self.heard.clone();
         let inbox = Inbox::default();

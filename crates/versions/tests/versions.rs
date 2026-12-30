@@ -1527,3 +1527,92 @@ fn a_setting_is_not_changed_while_an_earlier_version_runs() {
     assert_eq!(versions.resolve("main").unwrap(), second);
     assert_eq!(versions.head().unwrap(), first);
 }
+
+#[test]
+fn selection_keeps_current_policy_and_audits_success_and_refusal_after_restart() {
+    let (_tmp, dir) = source();
+    let removed = commit(&dir, &manifest("old", "\"retired-tool\""));
+    let earlier = commit(
+        &dir,
+        &format!("allow = \"all\"\n{}", manifest("before", "")),
+    );
+    let strict = manifest("now", "").replace("[plugins]", "[plugins]\npolicies = [\"review\"]");
+    let current = commit(&dir, &strict);
+    let versions = Versions::open(&dir).unwrap();
+    assert!(versions.selections().unwrap().is_empty());
+    let initial = versions.selection().unwrap();
+    assert_eq!(versions.rollback(&earlier.0).unwrap(), earlier);
+    let active = versions.selection().unwrap();
+    assert_eq!(active.selected, earlier);
+    assert_eq!(active.policy, current);
+    let effective = versions.selected_manifest(&active).unwrap();
+    assert_eq!(effective.allow, types::Allow::Ask);
+    assert_eq!(effective.plugins.policies, ["review"]);
+    assert_eq!(
+        versions.manifest(&earlier).unwrap().allow,
+        types::Allow::All
+    );
+    let e = versions.rollback(&removed.0).unwrap_err();
+    assert!(e.to_string().contains("retired-tool"));
+    assert_eq!(versions.selection().unwrap(), active);
+    drop(versions);
+
+    let reopened = Versions::open(&dir).unwrap();
+    assert_eq!(reopened.selection().unwrap(), active);
+    let records = reopened.selections().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].before, initial);
+    assert_eq!(records[0].after, active);
+    assert_eq!(records[0].requested, earlier.0);
+    assert!(records[0].error.is_none());
+    assert_eq!(records[1].before, active);
+    assert_eq!(records[1].after, active);
+    assert_eq!(records[1].requested, removed.0);
+    assert_eq!(records[1].error.as_deref(), Some(e.to_string().as_str()));
+    assert_eq!(records[0].actor, records[1].actor);
+    #[cfg(unix)]
+    assert!(records[0].actor.starts_with("uid:"));
+}
+
+#[test]
+fn fallback_requires_the_same_model_budget_and_adapter_sources() {
+    let (_tmp, dir) = source();
+    let base = BARE.replace("model_calls = 1", "model_calls = 2");
+    commit(&dir, &base);
+    let v = Versions::open(&dir).unwrap();
+    let initial = v.selection().unwrap();
+    let compatible = commit(&dir, &format!("{base}# behavior change\n"));
+    assert!(v.preserves_policy(&initial, &compatible).unwrap());
+    for change in [
+        base.replace("name = \"x\"", "name = \"new\""),
+        base.replace("[model]", "[model]\nurl = \"https://example.invalid\""),
+        base.replace("model_calls = 2", "model_calls = 1"),
+    ] {
+        let changed = commit(&dir, &change);
+        assert!(!v.preserves_policy(&initial, &changed).unwrap());
+    }
+    fs::create_dir_all(dir.join("plugins")).unwrap();
+    fs::write(dir.join("plugins/m.wasm"), b"changed adapter").unwrap();
+    let changed = commit(&dir, &base);
+    assert!(!v.preserves_policy(&initial, &changed).unwrap());
+}
+
+#[test]
+fn fallback_rejects_a_policy_superseded_while_loading() {
+    let (_tmp, dir) = source();
+    commit(&dir, BARE);
+    let versions = Versions::open(&dir).unwrap();
+    let running = versions.selection().unwrap();
+    let loading = commit(&dir, &format!("{BARE}# behavior change\n"));
+    assert!(versions.preserves_policy(&running, &loading).unwrap());
+
+    // Another writer changes the provider while the chat tries to reload.
+    let newer = BARE.replace("name = \"x\"", "name = \"new\"");
+    commit(&dir, &newer);
+    assert!(!versions.preserves_policy(&running, &loading).unwrap());
+    assert!(
+        !versions
+            .preserves_policy(&running, &running.policy)
+            .unwrap()
+    );
+}

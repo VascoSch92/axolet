@@ -294,7 +294,7 @@ impl Settings {
     pub fn open(source: &Path) -> Result<Settings, String> {
         let read = || {
             let versions = Versions::open(source)?;
-            versions.manifest(&versions.head()?)
+            versions.selected_manifest(&versions.selection()?)
         };
         let manifest = read().map_err(|e| e.to_string())?;
         let path = harness::default_secrets().ok_or("HOME is not set")?;

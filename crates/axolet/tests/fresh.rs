@@ -487,6 +487,28 @@ fn two_versions_go_their_own_way(w: &World, fresh: &str, requires: &str) {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_fresh_run_keeps_the_current_provider_after_rollback() {
+    let w = World::new();
+    let fresh = w.scripted("all", "scripted", &json!([]));
+    let selected = w.commit(0, &fresh);
+    let (port, server) = serve("200 OK", vec![reply(&[])]);
+    let current = w.commit(port, &fresh);
+    let versions = versions::Versions::open(&w.source).unwrap();
+    versions.rollback(&selected.0).unwrap();
+    let runs = Runs::open(&w.source).unwrap();
+    let agent = runs.agent(None, Arc::new(Vault)).unwrap();
+    let env = environment(&["scripted"], 30);
+    let plan = runs.plan(&env).unwrap();
+    let run = runs.run(&agent, &plan, &task(&[]), &env).unwrap();
+    assert_eq!(run.report.end, RunEnd::Finished);
+    assert_eq!(server.join().unwrap().len(), 1);
+    assert!(w.events(&run.report).iter().any(|e| matches!(&e.body,
+        Body::TurnPinned(pin) if pin.commit == selected && pin.policy_source.as_ref() == Some(&current)
+    )));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn two_versions_go_their_own_way_on_the_fixture() {
     let w = World::new();
     let answers = json!([{"argv": ["sh", "-c", LOOKS],

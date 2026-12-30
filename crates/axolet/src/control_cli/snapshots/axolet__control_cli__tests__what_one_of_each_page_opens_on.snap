@@ -55,9 +55,9 @@ expression: "all.join(\"\\n\")"
 │ │ │                                  ││ the source: /no/source is not a git  │┊
 │ ●─╯ axolet init  live                ││ repo                                 │┊
 │                                      ││                                      │┊
+│                                      ││ Replay with this commit's policy     │┊
 │                                      ││ axolet run --version cccccccc        │┊
 │                                      ││ axolet cand submit 3f9a1c2e          │┊
-│                                      ││                                      │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
@@ -74,10 +74,10 @@ expression: "all.join(\"\\n\")"
 │   │                                  ││ the source: /no/source is not a git  │┊
 │ ◉ │ Add policy-no-rm  main           ││ repo                                 │┊
 │ │ │                                  ││                                      │┊
-│ ●─╯ axolet init  live                ││ axolet run --version bbbbbbbb        │┊
+│ ●─╯ axolet init  live                ││ Replay with this commit's policy     │┊
+│                                      ││ axolet run --version bbbbbbbb        │┊
+│                                      ││ Roll back under current policy       │┊
 │                                      ││ axolet rollback bbbbbbbb             │┊
-│                                      ││                                      │┊
-│                                      ││                                      │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊
 │                                      ││                                      │┊

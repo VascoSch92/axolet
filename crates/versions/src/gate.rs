@@ -358,7 +358,7 @@ impl Versions {
     }
 
     /// Whether `a` is `b` or a commit before it.
-    fn before(&self, a: &Commit, b: &Commit) -> Result<bool, Error> {
+    pub(crate) fn before(&self, a: &Commit, b: &Commit) -> Result<bool, Error> {
         let out = git(&self.git_dir)
             .args(["merge-base", "--is-ancestor", &a.0, &b.0])
             .output()
@@ -1184,6 +1184,7 @@ impl Versions {
     /// the source if they are on `main`. `false` if `main` is no longer
     /// at `base`: then nothing moved.
     pub(crate) fn land(&self, commit: &Commit, base: &Commit) -> Result<bool, Error> {
+        let _lock = self.selection_lock()?;
         let moved = || Ok::<bool, Error>(self.resolve(MAIN)? != *base);
         // On `main`, the files of the source move with it. `main` moves
         // only from `base`, whoever else moves it.
@@ -1194,6 +1195,14 @@ impl Versions {
             merge.args(["merge", "-q", "--ff-only", &commit.0]);
             merge
         } else {
+            // Promotion while pinned must leave a runnable selection.
+            if moved()? {
+                return Ok(false);
+            }
+            self.selected_manifest(&crate::Selection {
+                selected: self.head()?,
+                policy: commit.clone(),
+            })?;
             let mut update = git(&self.git_dir);
             update.args(["update-ref", MAIN, &commit.0, &base.0]);
             update
@@ -1350,26 +1359,6 @@ impl Versions {
         let mut branch = git(&self.git_dir);
         branch.args(["branch", "-q", "-D", &format!("{BRANCH}{}", id.0)]);
         said(branch, "branch").map(drop)
-    }
-
-    /// Makes `rev` the version that runs: a commit that `main` has. `main`
-    /// keeps what came after it, and `rollback("main")` runs that again.
-    /// Returns the commit.
-    pub fn rollback(&self, rev: &str) -> Result<Commit, Error> {
-        let (to, main) = (self.resolve(rev)?, self.resolve(MAIN)?);
-        if !self.before(&to, &main)? {
-            let why = format!("`{rev}` is no commit that main has");
-            return Err(Error::Source(why));
-        }
-        let mut checkout = self.tree();
-        checkout.args(["checkout", "-q"]);
-        if to == main {
-            checkout.arg("main");
-        } else {
-            checkout.args(["--detach", &to.0]);
-        }
-        said(checkout, "checkout")?;
-        Ok(to)
     }
 }
 
