@@ -3,9 +3,12 @@
 use std::collections::{HashMap, VecDeque};
 
 use serde_json::Value;
-use types::{BlobRef, Body, By, CallId, CallState, Claims, Event, Timestamp, Vote};
+use types::{BlobRef, Body, By, CallId, CallState, Claims, Event, Risk, Timestamp, Vote};
 
-use crate::text::{clean, cut};
+use crate::text::{clean, clean_line, cut};
+
+mod action;
+pub(crate) use action::{Action, File};
 
 /// What a line about a call shows of a command or arguments, at most.
 const SUMMARY_CHARS: usize = 100;
@@ -18,12 +21,13 @@ const LINE_CHARS: usize = SUMMARY_CHARS * 2;
 pub(crate) type Calls = HashMap<CallId, Call>;
 
 /// One tool call. `axolet run` doesn't show the votes, your answer or the
-/// times, and `axolet` alone doesn't show the claims.
+/// times.
 #[derive(Default)]
 pub(crate) struct Call {
-    pub tool: String,
+    tool: String,
     /// Its arguments, as JSON: the last ones, if you edited them.
-    pub args: String,
+    args: String,
+    action: Action,
     pub claims: Option<Claims>,
     /// Each policy's vote that said something, with who cast it.
     pub votes: Vec<(String, String)>,
@@ -45,11 +49,7 @@ pub(crate) struct Call {
 pub(crate) fn take(calls: &mut Calls, e: &Event, args: impl Fn(&BlobRef) -> String) {
     let Some(id) = &e.call else { return };
     if let Body::CallProposed(p) = &e.body {
-        let call = Call {
-            tool: p.tool.clone(),
-            args: args(&p.args),
-            ..Call::default()
-        };
+        let call = Call::new(&p.tool, args(&p.args));
         calls.insert(id.clone(), call);
         return;
     }
@@ -59,12 +59,37 @@ pub(crate) fn take(calls: &mut Calls, e: &Event, args: impl Fn(&BlobRef) -> Stri
 }
 
 impl Call {
+    pub fn new(tool: &str, args: String) -> Self {
+        Self {
+            action: Action::parse(tool, &args),
+            tool: tool.into(),
+            args,
+            ..Self::default()
+        }
+    }
+
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    pub fn args(&self) -> &str {
+        &self.args
+    }
+
+    pub fn action(&self) -> &Action {
+        &self.action
+    }
+
     /// Takes an event of the call, after the one that proposed it.
     fn take(&mut self, e: &Event, args: impl Fn(&BlobRef) -> String) {
         match &e.body {
             // Declared again if you edited it.
             Body::CallDeclared(d) => {
-                self.args = args(&d.args);
+                let args = args(&d.args);
+                if args != self.args {
+                    self.action = Action::parse(&self.tool, &args);
+                    self.args = args;
+                }
                 self.claims = Some(d.claims.clone());
             }
             Body::CallVote(v) => {
@@ -129,53 +154,100 @@ impl Call {
             v["exit_code"].as_i64(),
         )
     }
+
+    /// Pretty-print unfamiliar arguments, keeping invalid input verbatim
+    /// (even repeated JSON keys) so the user can see what went wrong.
+    pub fn shown_args(&self) -> String {
+        if !matches!(self.action, Action::Invalid)
+            && let Ok(value) = serde_json::from_str::<Value>(&self.args)
+            && let Ok(pretty) = serde_json::to_string_pretty(&value)
+        {
+            return clean(&pretty);
+        }
+        clean(&self.args)
+    }
+
+    /// The tool and operation, then what they touch. Folds and history
+    /// style the two parts separately.
+    pub fn summary_parts(&self) -> (String, String) {
+        let short = |text: &str| cut(&clean_line(text), SUMMARY_CHARS);
+        match &self.action {
+            Action::File(File::Read { path, .. }) => ("fs read".into(), clean_line(path)),
+            Action::File(File::Edit { path, .. }) => ("fs edit".into(), clean_line(path)),
+            Action::File(File::Write { path, version, .. }) => {
+                let op = if version.is_some() {
+                    "fs replace"
+                } else {
+                    "fs create"
+                };
+                (op.into(), clean_line(path))
+            }
+            Action::File(File::ListDir { path }) => ("fs list".into(), clean_line(path)),
+            Action::File(File::SearchText { path, text }) => (
+                "fs search".into(),
+                format!("{} for {}", clean_line(path), short(text)),
+            ),
+            Action::Fetch(f) => (
+                "fetch".into(),
+                format!("{}: {}", short(&f.url), short(&f.question)),
+            ),
+            Action::Delegate(d) => ("agent".into(), short(&d.task)),
+            Action::Shell(s) => (
+                "shell".into(),
+                format!(
+                    "{} (in {})",
+                    command_line(&s.command, SUMMARY_CHARS),
+                    clean_line(&s.cwd)
+                ),
+            ),
+            Action::Unknown => (clean_line(&self.tool), short(&self.args)),
+            Action::Invalid => (
+                clean_line(&self.tool),
+                format!("invalid arguments: {}", short(&self.args)),
+            ),
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        let (tool, what) = self.summary_parts();
+        format!("{tool} {what}")
+    }
 }
 
-/// One line about a call: the tool and what it touches.
-pub(crate) fn summary(tool: &str, args: &str) -> String {
-    let v: Value = serde_json::from_str(args).unwrap_or(Value::Null);
-    let s = |key: &str| v[key].as_str().map(clean);
-    // A path or a search text stays on this line, whatever is in it.
-    let line = |key: &str| s(key).map(|text| text.replace('\n', "\\n"));
-    match (
-        tool,
-        v["op"].as_str(),
-        line("path"),
-        s("command"),
-        line("cwd"),
-    ) {
-        ("fs", Some("read_file"), Some(path), ..) => format!("fs read {path}"),
-        ("fs", Some("edit_file"), Some(path), ..) => format!("fs edit {path}"),
-        ("fs", Some("write_file"), Some(path), ..) => format!("fs write {path}"),
-        ("fs", Some("list_dir"), Some(path), ..) => format!("fs list {path}"),
-        ("fs", Some("search_text"), Some(path), ..) => {
-            let text = line("text").unwrap_or_default();
-            format!("fs search {path} for {}", cut(&text, SUMMARY_CHARS))
-        }
-        ("fetch", ..) if v["url"].is_string() => {
-            let question = line("question").map(|q| format!(": {}", cut(&q, SUMMARY_CHARS)));
-            let url = line("url").unwrap_or_default();
-            format!(
-                "fetch {}{}",
-                cut(&url, SUMMARY_CHARS),
-                question.unwrap_or_default()
-            )
-        }
-        ("agent", ..) if v["task"].is_string() => {
-            let task = line("task").unwrap_or_default();
-            format!("agent {}", cut(&task, SUMMARY_CHARS))
-        }
-        ("shell", _, _, Some(command), Some(cwd)) => {
-            let first = command.lines().next().unwrap_or("");
-            let more = if first.len() < command.len() {
-                " ..."
-            } else {
-                ""
-            };
-            format!("shell {}{more} (in {cwd})", cut(first, SUMMARY_CHARS))
-        }
-        _ => format!("{} {}", clean(tool), cut(&clean(args), SUMMARY_CHARS)),
+/// The declared effects on one line.
+pub(crate) fn claims(c: &Claims) -> String {
+    let list = |keys: &[String]| {
+        keys.iter()
+            .map(|k| clean_line(k))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    if !c.reads.is_empty() {
+        parts.push(format!("reads {}", list(&c.reads)));
     }
+    if !c.writes.is_empty() {
+        parts.push(format!("writes {}", list(&c.writes)));
+    }
+    let risk = match c.risk {
+        Risk::ReadOnly => "read-only",
+        Risk::Reversible => "reversible",
+        Risk::Destructive => "destructive",
+    };
+    parts.push(risk.into());
+    parts.join("; ")
+}
+
+/// A command on one line, with a mark if other lines follow.
+pub(crate) fn command_line(command: &str, chars: usize) -> String {
+    let command = clean(command);
+    let first = command.lines().next().unwrap_or("");
+    let more = if first.len() < command.len() {
+        " ..."
+    } else {
+        ""
+    };
+    format!("{}{more}", cut(first, chars))
 }
 
 /// What a call gave, as the line of its group opens on it.
@@ -219,12 +291,7 @@ pub(crate) fn read_gave(
 /// what it means.
 pub(crate) fn call_rows(call: &Call, gave: Option<&Gave>) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = Vec::new();
-    // The tool, and for a file its operation, then what it is on.
-    let what = summary(&call.tool, &call.args);
-    let words = if call.tool == "fs" { 2 } else { 1 };
-    let at = what.match_indices(' ').nth(words - 1).map(|(k, _)| k);
-    let (tool, what) = at.map_or((what.as_str(), ""), |k| (&what[..k], &what[k + 1..]));
-    rows.push((tool.into(), what.into()));
+    rows.push(call.summary_parts());
     let mut state = match call.state {
         None if call.running => "running".to_string(),
         None => "waiting".into(),
@@ -353,11 +420,9 @@ mod tests {
     fn what_a_fold_shows_of_each_call() {
         use serde_json::json;
         let call = |tool: &str, args: Value, state: Option<CallState>, reason: Option<&str>| Call {
-            tool: tool.into(),
-            args: args.to_string(),
             state,
             reason: reason.map(Into::into),
-            ..Call::default()
+            ..Call::new(tool, args.to_string())
         };
         let read = json!({"op": "read_file", "path": "a.txt"});
         let write = json!({"op": "write_file", "path": "/etc/hosts", "content": "x"});

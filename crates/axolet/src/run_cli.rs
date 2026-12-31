@@ -55,7 +55,7 @@ use types::{
 use versions::{Selection, Versions};
 
 use crate::ask::{describe, named, question};
-use crate::call::{self, Call, Calls, Gave, call_rows, read_gave, summary};
+use crate::call::{self, Call, Calls, Gave, call_rows, read_gave};
 use crate::ctrl_c;
 use crate::lines::{self, Lines, say};
 use crate::names;
@@ -1233,7 +1233,7 @@ impl Chat {
                     self.view.count_calls(k, fold);
                 } else {
                     let call = &self.log.calls[&id];
-                    let text = summary(&call.tool, &call.args);
+                    let text = call.summary();
                     self.view.item(Kind::Doing, "- ", &text);
                 }
             }
@@ -1254,7 +1254,7 @@ impl Chat {
                 // A command that failed says how; in the box, its line does.
                 if !self.view.folds()
                     && let Some(call) = self.log.calls.get(&id)
-                    && call.tool == "shell"
+                    && call.tool() == "shell"
                     && let Some(code) = call.gave(&self.text(&r.output)).1
                     && code != 0
                 {
@@ -1459,11 +1459,7 @@ impl Chat {
                 "deny" => UserAnswer::Deny,
                 "edit" => {
                     ask.editing = true;
-                    let args = self
-                        .log
-                        .calls
-                        .get(&ask.call)
-                        .map_or("", |c| c.args.as_str());
+                    let args = self.log.calls.get(&ask.call).map_or("", Call::args);
                     // On one line, to copy and change.
                     let args = serde_json::from_str::<Value>(args)
                         .map_or_else(|_| args.to_string(), |v| v.to_string());

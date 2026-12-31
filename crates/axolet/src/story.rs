@@ -17,11 +17,11 @@ use tui::{Print, Printed, Style};
 use types::{BlobRef, Body, CallState, ConversationId, EndReason, Event, Timestamp};
 use unicode_width::UnicodeWidthStr;
 
-use crate::call::{self, Call, Calls, summary};
+use crate::call::{self, Action, Call, Calls, File};
 use crate::control_cli::day;
 use crate::markdown::{Markdown, Piece};
 use crate::overview::Talk;
-use crate::text::{self, clean, cut, home_short, took};
+use crate::text::{self, clean, clean_line, cut, home_short, took};
 
 /// What a call opens on of a text, at most.
 const LINES: usize = 40;
@@ -518,9 +518,8 @@ impl Part {
 impl Shown {
     fn new(call: &Call, workspace: &str, text: &dyn Fn(&BlobRef) -> String) -> Shown {
         let gave = call.output.as_ref().map(|o| call.gave(&text(o)));
-        let line = head(call, workspace);
-        let words = if call.tool == "fs" { 2 } else { 1 };
-        let tool = line.split(' ').take(words).collect::<Vec<_>>().join(" ");
+        let (tool, what) = call.summary_parts();
+        let line = head(&tool, &what, workspace);
         let (mark, mut note) = went(call, gave.as_ref().and_then(|g| g.1));
         if let (Some(began), Some(ended)) = (call.began, call.ended) {
             let time = between(began, ended);
@@ -744,10 +743,10 @@ pub(crate) fn say(out: &mut Printed, text: &str) {
 }
 
 /// The line of a call: what it did, with the paths of the workspace short.
-fn head(call: &Call, workspace: &str) -> String {
-    let mut head = summary(&call.tool, &call.args);
+fn head(tool: &str, what: &str, workspace: &str) -> String {
+    let mut head = format!("{tool} {what}");
     if !workspace.is_empty() {
-        let workspace = clean(workspace);
+        let workspace = clean_line(workspace);
         head = head.replace(&format!(" (in {workspace})"), "");
         head = head.replace(&format!("{workspace}/"), "");
         if let Some(start) = head.strip_suffix(&workspace) {
@@ -793,28 +792,63 @@ fn went(call: &Call, exit_code: Option<i64>) -> ((Style, &'static str), Option<(
 fn details(call: &Call, gave: Option<String>) -> Vec<(String, String, Style)> {
     let mut rows = Vec::new();
     let mut add = |name: &str, text: &str, style| lines(&mut rows, name, text, style);
-    let args: Value = serde_json::from_str(&call.args).unwrap_or(Value::Null);
-    let arg = |key: &str| args[key].as_str().map(clean).unwrap_or_default();
-    match (call.tool.as_str(), args["op"].as_str()) {
-        ("shell", _) => {
-            add("command", &arg("command"), Style::Bold);
-            add("in", &arg("cwd"), Style::Plain);
+    match call.action() {
+        Action::Shell(s) => {
+            add("command", &clean(&s.command), Style::Bold);
+            add("in", &clean_line(&s.cwd), Style::Plain);
         }
-        ("fs", Some(op)) => {
-            add("path", &arg("path"), Style::Bold);
-            match op {
-                "edit_file" => {
-                    add("old", &arg("old_text"), Style::Error);
-                    add("new", &arg("new_text"), Style::Math);
-                }
-                "write_file" => add("content", &arg("content"), Style::Math),
-                "search_text" => add("text", &arg("text"), Style::Plain),
-                _ => {}
+        Action::File(File::Edit {
+            path,
+            old_text,
+            new_text,
+        }) => {
+            add("path", &clean_line(path), Style::Bold);
+            add("old", &clean(old_text), Style::Error);
+            add("new", &clean(new_text), Style::Math);
+        }
+        Action::File(File::Write {
+            path,
+            content,
+            version,
+        }) => {
+            add("path", &clean_line(path), Style::Bold);
+            if let Some(v) = version {
+                add("replacing", &format!("version {v}"), Style::Plain);
+            }
+            add("content", &clean(content), Style::Math);
+        }
+        Action::File(File::Read {
+            path,
+            first_line,
+            lines,
+        }) => {
+            add("path", &clean_line(path), Style::Bold);
+            if let Some(n) = first_line {
+                add("first line", &n.to_string(), Style::Plain);
+            }
+            if let Some(n) = lines {
+                add("lines", &n.to_string(), Style::Plain);
             }
         }
-        _ => {
-            let args = serde_json::to_string_pretty(&args).unwrap_or_default();
-            add("arguments", &clean(&args), Style::Plain);
+        Action::File(File::ListDir { path }) => add("path", &clean_line(path), Style::Bold),
+        Action::File(File::SearchText { path, text }) => {
+            add("path", &clean_line(path), Style::Bold);
+            add("text", &clean(text), Style::Plain);
+        }
+        Action::Fetch(f) => {
+            add("URL", &clean_line(&f.url), Style::Bold);
+            add("question", &clean(&f.question), Style::Plain);
+        }
+        Action::Delegate(d) => add("task", &clean(&d.task), Style::Plain),
+        Action::Unknown | Action::Invalid => {
+            let (title, style) = match call.action() {
+                Action::Invalid => ("invalid arguments", Style::Error),
+                _ => ("arguments", Style::Plain),
+            };
+            add(title, &call.shown_args(), style);
+            if let Some(c) = &call.claims {
+                add("claims", &call::claims(c), Style::Dim);
+            }
         }
     }
     for (by, vote) in &call.votes {
@@ -1053,6 +1087,108 @@ mod tests {
     fn row(rows: &[String], text: &str) -> u16 {
         let k = rows.iter().position(|r| r.contains(text));
         k.unwrap_or_else(|| panic!("no {text:?} in {rows:#?}")) as u16
+    }
+
+    #[test]
+    fn write_versions_mean_the_same_in_both_asks_summaries_and_history() {
+        use crate::ask::{describe, question};
+
+        let create = ("Create notes?", "a new file", "fs create", "content");
+        let replace = (
+            "Replace notes?",
+            "replacing version",
+            "fs replace",
+            "replacing",
+        );
+        let invalid = (
+            "Run fs with invalid arguments?",
+            "invalid arguments",
+            "fs invalid arguments",
+            "invalid arguments",
+        );
+        for (version, (title, phrase, summary, detail)) in [
+            (None, create),
+            (Some(json!(null)), create),
+            (Some(json!(0)), replace),
+            (Some(json!(3)), replace),
+            (Some(json!(u64::MAX)), replace),
+            (Some(json!("3")), invalid),
+            (Some(json!(false)), invalid),
+            (Some(json!(-1)), invalid),
+            (Some(json!(1.5)), invalid),
+        ] {
+            let mut args = json!({"op":"write_file","path":"notes","content":"new"});
+            if let Some(version) = version {
+                args["version"] = version;
+            }
+            let call = Call::new("fs", args.to_string());
+            let shown = Shown::new(&call, "", &|_| unreachable!());
+            assert_eq!(question(&call, "/app", Allow::All).title, title, "{args}");
+            assert!(describe(&call).contains(phrase), "{args}");
+            assert!(call.summary().starts_with(summary), "{args}");
+            assert_eq!(shown.line, call.summary());
+            assert!(shown.rows.iter().any(|r| r.0 == detail), "{args}");
+        }
+    }
+
+    #[test]
+    fn a_new_declaration_changes_what_the_asks_and_history_show() {
+        let mut log = Log::default();
+        let first = json!({"op":"write_file","path":"old","content":"old"});
+        log.call("1", "fs", first, Vote::Ask, "writes");
+        let edited = r#"{ "op":"write_file", "path":"notes", "content":"new", "version":3 }"#;
+        let declared = CallDeclared {
+            tool: "fs".into(),
+            claims: Claims {
+                reads: vec![],
+                writes: vec!["file:notes".into()],
+                risk: Risk::Reversible,
+            },
+            args: blob(edited),
+        };
+        log.push(Some("1"), By::Kernel, Body::CallDeclared(declared));
+        let mut calls = Calls::new();
+        for event in &log.0 {
+            call::take(&mut calls, event, |b| b.blob.0.clone());
+        }
+        let call = &calls[&CallId("1".into())];
+        assert_eq!(call.args(), edited);
+        assert_eq!(
+            crate::ask::question(call, "/app", Allow::All).title,
+            "Replace notes?"
+        );
+        assert!(crate::ask::describe(call).contains("replacing version 3"));
+        let shown = Shown::new(call, "", &|_| unreachable!());
+        assert_eq!(shown.line, "fs replace notes");
+        assert!(shown.rows.iter().any(|r| r.0 == "content" && r.1 == "new"));
+    }
+
+    #[test]
+    fn unknown_tools_keep_their_arguments_and_claims() {
+        let mut call = Call::new(
+            "custom\nask",
+            r#"{"op":"read_file","path":"notes","depth":2}"#.into(),
+        );
+        call.claims = Some(Claims {
+            reads: vec!["custom:notes\nask".into()],
+            writes: vec![],
+            risk: Risk::ReadOnly,
+        });
+        let question = crate::ask::question(&call, "/app", Allow::All);
+        assert!(!question.title.contains('\n'));
+        let about: String = question
+            .about
+            .into_iter()
+            .flatten()
+            .map(|(_, text)| text)
+            .collect();
+        let shown = Shown::new(&call, "", &|_| unreachable!());
+        assert!(!shown.line.contains('\n'));
+        let history: String = shown.rows.into_iter().map(|(_, text, _)| text).collect();
+        for text in [about, crate::ask::describe(&call), history] {
+            assert!(text.contains("depth"), "{text}");
+            assert!(text.contains(r"custom:notes\nask"), "{text}");
+        }
     }
 
     #[test]

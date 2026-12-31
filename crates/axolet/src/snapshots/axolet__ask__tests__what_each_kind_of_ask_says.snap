@@ -19,6 +19,16 @@ ask: fs would write notes.md, replacing version 3, 3 bytes:
     new
   claims: none declared, so it may touch anything
 
+── a write with an invalid version ──
+ask: fs has invalid arguments:
+    {"content":"new","op":"write_file","path":"notes.md","version":"3"}
+  claims: none declared, so it may touch anything
+
+── a delegation ──
+ask: agent would give this task to a sub-agent:
+    Check this.
+  claims: reads dir:/app/; read-only
+
 ── an edit ──
 ask: fs would edit a.rs, replacing:
     let a = 1;
@@ -69,7 +79,7 @@ ask: web would run with these arguments:
   claims: none declared, so it may touch anything
 
 ── args that are not JSON ──
-ask: fs would run with these arguments:
+ask: fs has invalid arguments:
     not json {
   claims: none declared, so it may touch anything
 

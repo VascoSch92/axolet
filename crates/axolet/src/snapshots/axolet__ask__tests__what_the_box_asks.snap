@@ -20,6 +20,16 @@ All of it becomes:    (Some(Dim))
 new    (Some(Plain))
 It does not say what it touches: it may be anything.    (Some(Error))
 
+── a write with an invalid version ──
+Run fs with invalid arguments? · in /app
+{"content":"new","op":"write_file","path":"notes.md","version":"3"}    (Some(Plain))
+It does not say what it touches: it may be anything.    (Some(Error))
+
+── a delegation ──
+Give this task to a sub-agent? · in /app
+Check this.    (Some(Plain))
+reads dir:/app/; read-only    (Some(Dim))
+
 ── an edit ──
 Edit a.rs? · in /app
 - let a = 1;    (Some(Error))
@@ -57,6 +67,7 @@ https://docs.rs/serde?q=a\nYes    (Some(Plain))
 ── a fetch that claims more than its host ──
 Run fetch with these arguments? · in /app
 {    (Some(Plain))
+  "question": "What is here?",    (Some(Plain))
   "url": "https://docs.rs/"    (Some(Plain))
 }    (Some(Plain))
 reads host:docs.rs; writes *; read-only    (Some(Dim))
@@ -70,7 +81,7 @@ Run web with these arguments? · in /app
 It does not say what it touches: it may be anything.    (Some(Error))
 
 ── args that are not JSON ──
-Run fs with these arguments? · in /app
+Run fs with invalid arguments? · in /app
 not json {    (Some(Plain))
 It does not say what it touches: it may be anything.    (Some(Error))
 
