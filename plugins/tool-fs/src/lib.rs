@@ -29,7 +29,7 @@
 
 wit_bindgen::generate!({ path: "../../wit", world: "harness:api/tool" });
 
-use harness::api::gateway::{self, DirListing, EntryKind, GatewayError, TextMatches};
+use harness::api::gateway::{self, DirListing, EntryKind, GatewayError, LineRead, TextMatches};
 use harness::api::types::{Retention, Risk};
 use serde::Deserialize;
 
@@ -119,8 +119,13 @@ fn error(e: GatewayError) -> String {
     }
 }
 
-/// `data` as text, or why it isn't. fs shows and changes text only, so a
-/// file is never mangled into text a model would write back.
+fn not_utf8(path: &str, line: u64) -> String {
+    format!(
+        "{path} is not UTF-8 text: line {line} has a byte that isn't. fs reads and edits only UTF-8 text."
+    )
+}
+
+/// `data` as text, or why it isn't. An edit must not mangle the file.
 fn text<'a>(path: &str, data: &'a [u8]) -> Result<&'a str, String> {
     std::str::from_utf8(data).map_err(|e| {
         let line = data[..e.valid_up_to()]
@@ -128,51 +133,11 @@ fn text<'a>(path: &str, data: &'a [u8]) -> Result<&'a str, String> {
             .filter(|&&b| b == b'\n')
             .count()
             + 1;
-        format!(
-            "{path} is not UTF-8 text: line {line} has a byte that isn't. fs reads and edits only UTF-8 text."
-        )
+        not_utf8(path, line as u64)
     })
 }
 
-struct Lines<'a> {
-    total: usize,
-    crlf: bool,
-    /// Text starting at the requested line.
-    from: &'a str,
-}
-
-/// Count the whole file for the notes, keeping only the start of the range.
-/// A newline is one byte even in UTF-8, so the next byte is a safe boundary.
-fn lines(text: &str, first: u64) -> Lines<'_> {
-    let mut breaks = 0;
-    let mut start = 0;
-    let mut crlf = true;
-    for (i, byte) in text.bytes().enumerate() {
-        if byte == b'\n' {
-            breaks += 1;
-            crlf &= i > 0 && text.as_bytes()[i - 1] == b'\r';
-            if breaks as u64 == first - 1 {
-                start = i + 1;
-            }
-        }
-    }
-    Lines {
-        total: breaks + usize::from(!text.is_empty() && !text.ends_with('\n')),
-        crlf: breaks != 0 && crlf,
-        from: &text[start..],
-    }
-}
-
-/// What a read shows: notes, [`END_OF_NOTES`], then up to [`READ_BYTES`]
-/// of whole lines from line `first`, at most `count` of them.
-fn show(
-    path: &str,
-    data: &[u8],
-    version: u64,
-    first: Option<u64>,
-    count: Option<u64>,
-) -> Result<String, String> {
-    let text = text(path, data)?;
+fn first_line(first: Option<u64>, count: Option<u64>) -> Result<u64, String> {
     let first = first.unwrap_or(1);
     if first == 0 {
         return Err("first_line counts from 1".into());
@@ -180,40 +145,29 @@ fn show(
     if count == Some(0) {
         return Err("lines must be at least 1".into());
     }
-    let lines = lines(text, first);
+    Ok(first)
+}
+
+/// The gateway counted all lines and returned only the requested range.
+fn show(path: &str, first: u64, read: LineRead) -> Result<String, String> {
+    let lines = match read {
+        LineRead::NotUtf8(line) => return Err(not_utf8(path, line)),
+        LineRead::Text(lines) => lines,
+    };
     let n = lines.total;
-    if first > n.max(1) as u64 {
+    if first > n.max(1) {
         return Err(format!(
             "{path} has {n} lines; first_line {first} is past its end"
         ));
     }
-    let start = first as usize - 1;
-    let want = count.map_or(n - start, |c| c.min((n - start) as u64) as usize);
-    let mut bytes = 0;
-    let mut shown = 0;
-    // A line too long to show whole: the bytes shown, and its size.
-    let mut cut = None;
-    for line in lines.from.split_inclusive('\n').take(want) {
-        if bytes + line.len() > READ_BYTES {
-            if shown == 0 {
-                bytes = line.floor_char_boundary(READ_BYTES);
-                shown = 1;
-                cut = Some((bytes, line.len()));
-            }
-            break;
-        }
-        bytes += line.len();
-        shown += 1;
-    }
-    let body = &lines.from[..bytes];
-    let last = start + shown;
-    let whole = start == 0 && last == n && cut.is_none();
+    let body = lines.text;
+    let last = first - 1 + body.lines().count() as u64;
     let mut notes = if n == 0 {
         format!("{path}: empty")
     } else {
         format!("{path}: lines {first}-{last} of {n}")
     };
-    if whole {
+    if let Some(version) = lines.version {
         notes.push_str(&format!(", the whole file, version {version}.\n"));
     } else {
         notes.push('.');
@@ -222,15 +176,16 @@ fn show(
         }
         notes.push('\n');
     }
-    if let Some((kept, size)) = cut {
+    if let Some(size) = lines.cut {
+        let kept = body.len();
         notes.push_str(&format!(
             "Line {first} is cut after {kept} of its {size} bytes; fs can't show the rest of it.\n"
         ));
     }
-    if !whole {
+    if lines.version.is_none() {
         notes.push_str("Not the whole file, so no version: change it with edit_file.\n");
     }
-    if last == n && n > 0 && cut.is_none() && !text.ends_with('\n') {
+    if last == n && n > 0 && lines.cut.is_none() && !body.ends_with('\n') {
         notes.push_str("The file does not end with a newline.\n");
     }
     if lines.crlf {
@@ -247,7 +202,8 @@ fn edit(path: &str, data: &[u8], old: &str, new: &str) -> Result<(Vec<u8>, usize
     if old.is_empty() {
         return Err("old_text is empty: give text that appears once in the file".into());
     }
-    let (old, new) = if lines(text, 1).crlf {
+    let lf = text.matches('\n').count();
+    let (old, new) = if lf > 0 && lf == text.matches("\r\n").count() {
         let to_crlf = |s: &str| s.replace("\r\n", "\n").replace('\n', "\r\n");
         (to_crlf(old), to_crlf(new))
     } else {
@@ -413,12 +369,13 @@ impl Guest for ToolFs {
         match parse(&args)? {
             Op::Read {
                 path,
-                first_line,
+                first_line: first,
                 lines,
             } => {
-                let (data, version) = gateway::read_file(g, &path).map_err(error)?;
+                let first = first_line(first, lines)?;
+                let read = gateway::read_lines(g, &path, first, lines).map_err(error)?;
                 Ok(ToolOutput {
-                    content: show(&path, &data, version, first_line, lines)?,
+                    content: show(&path, first, read)?,
                     retention: Retention::Refetchable,
                 })
             }
@@ -500,7 +457,7 @@ export!(ToolFs);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use harness::api::gateway::{DirEntry, TextMatch};
+    use harness::api::gateway::{DirEntry, FileLines, TextMatch};
 
     #[test]
     fn bad_arguments_get_serdes_message() {
@@ -711,96 +668,89 @@ mod tests {
 
     const PARTIAL: &str = "Not the whole file, so no version: change it with edit_file.";
 
+    fn lines(text: &str, total: u64, version: Option<u64>) -> FileLines {
+        FileLines {
+            text: text.into(),
+            total,
+            version,
+            cut: None,
+            crlf: false,
+        }
+    }
+
     #[test]
     fn a_small_file_is_read_whole_with_its_version() {
-        let shown = show("/w/a", b"one\ntwo\n", 7, None, None).unwrap();
+        let read = LineRead::Text(lines("one\ntwo\n", 2, Some(7)));
         assert_eq!(
-            shown,
+            show("/w/a", 1, read).unwrap(),
             "/w/a: lines 1-2 of 2, the whole file, version 7.\n-----\none\ntwo\n"
         );
-        // A range that covers all of it reads the whole file too.
-        assert_eq!(show("/w/a", b"one\ntwo\n", 7, Some(1), Some(9)), Ok(shown));
         assert_eq!(
-            show("/w/a", b"", 7, None, None).unwrap(),
+            show("/w/a", 1, LineRead::Text(lines("", 0, Some(7)))).unwrap(),
             "/w/a: empty, the whole file, version 7.\n-----\n"
         );
     }
 
     #[test]
     fn a_range_shows_its_lines_and_how_to_read_on() {
-        let data = b"1\n2\n3\n4\n";
+        let read = LineRead::Text(lines("2\n3\n", 4, None));
         assert_eq!(
-            show("/w/a", data, 7, Some(2), Some(2)).unwrap(),
+            show("/w/a", 2, read).unwrap(),
             format!(
                 "/w/a: lines 2-3 of 4. To read on, use first_line 4.\n{PARTIAL}\n-----\n2\n3\n"
             )
         );
-        let shown = show("/w/a", data, 7, Some(4), None).unwrap();
+        let shown = show("/w/a", 4, LineRead::Text(lines("4\n", 4, None))).unwrap();
         assert_eq!(
             split(&shown),
             (&*format!("/w/a: lines 4-4 of 4.\n{PARTIAL}"), "4\n")
         );
-        for (first, lines, e) in [
-            (
-                Some(5),
-                None,
-                "/w/a has 4 lines; first_line 5 is past its end",
-            ),
-            (Some(0), None, "first_line counts from 1"),
-            (None, Some(0), "lines must be at least 1"),
-        ] {
-            assert_eq!(show("/w/a", data, 7, first, lines), Err(e.into()));
-        }
+        assert_eq!(first_line(None, None), Ok(1));
         assert_eq!(
-            show("/w/a", b"", 7, Some(2), None),
-            Err("/w/a has 0 lines; first_line 2 is past its end".into())
+            first_line(Some(0), None),
+            Err("first_line counts from 1".into())
         );
+        assert_eq!(
+            first_line(None, Some(0)),
+            Err("lines must be at least 1".into())
+        );
+        for (first, total) in [(5, 4), (2, 0), (u64::MAX, 3)] {
+            assert_eq!(
+                show("/w/a", first, LineRead::Text(lines("", total, None))),
+                Err(format!(
+                    "/w/a has {total} lines; first_line {first} is past its end"
+                ))
+            );
+        }
     }
 
     #[test]
     fn a_range_keeps_the_line_endings_and_counts_unshown_lines() {
-        let data = "é\r\n\r\n終".as_bytes();
-        let shown = show("/w/a", data, 7, Some(2), Some(u64::MAX)).unwrap();
+        let mut read = lines("\r\n終", 3, None);
+        read.crlf = true;
         assert_eq!(
-            shown,
+            show("/w/a", 2, LineRead::Text(read)).unwrap(),
             format!(
                 "/w/a: lines 2-3 of 3.\n{PARTIAL}\n\
                  The file does not end with a newline.\nLines end with CRLF.\n-----\n\r\n終"
             )
         );
         // A line outside the range can still change the notes.
-        let shown = show("/w/a", b"one\r\ntwo\n", 7, Some(1), Some(1)).unwrap();
+        let shown = show("/w/a", 1, LineRead::Text(lines("one\r\n", 2, None))).unwrap();
         assert_eq!(
             shown,
             format!(
                 "/w/a: lines 1-1 of 2. To read on, use first_line 2.\n{PARTIAL}\n-----\none\r\n"
             )
         );
-        assert!(show("/w/a", data, 7, Some(u64::MAX), None).is_err());
-    }
-
-    #[test]
-    fn a_read_stops_at_the_limit_after_a_whole_line() {
-        let line = format!("{}\n", "x".repeat(99));
-        let shown = show("/w/a", line.repeat(200).as_bytes(), 7, None, None).unwrap();
-        let (notes, text) = split(&shown);
-        let fit = READ_BYTES / 100;
-        assert_eq!(text, line.repeat(fit));
-        assert_eq!(
-            notes,
-            format!(
-                "/w/a: lines 1-{fit} of 200. To read on, use first_line {}.\n{PARTIAL}",
-                fit + 1
-            )
-        );
     }
 
     #[test]
     fn a_line_too_long_is_cut_and_said_so() {
-        let data = format!("{}é\nnext\n", "x".repeat(READ_BYTES - 1));
-        let shown = show("/w/a", data.as_bytes(), 7, None, None).unwrap();
+        let mut read = lines(&"x".repeat(READ_BYTES - 1), 2, None);
+        read.cut = Some(READ_BYTES as u64 + 2);
+        let shown = show("/w/a", 1, LineRead::Text(read)).unwrap();
         let (notes, text) = split(&shown);
-        // Cut before the character that doesn't fit whole.
         assert_eq!(text, "x".repeat(READ_BYTES - 1));
         assert_eq!(
             notes,
@@ -815,20 +765,16 @@ mod tests {
 
     #[test]
     fn a_read_says_what_a_copy_needs_to_match() {
-        let shown = show("/w/a", b"a\r\nb", 7, None, None).unwrap();
+        let mut read = lines("a\r\nb", 2, Some(7));
+        read.crlf = true;
+        let shown = show("/w/a", 1, LineRead::Text(read)).unwrap();
         assert_eq!(
             split(&shown),
             (
                 "/w/a: lines 1-2 of 2, the whole file, version 7.\n\
-                 The file does not end with a newline.\n\
-                 Lines end with CRLF.",
+                 The file does not end with a newline.\nLines end with CRLF.",
                 "a\r\nb"
             )
-        );
-        let shown = show("/w/a", b"a\nb\r\n", 7, None, None).unwrap();
-        assert_eq!(
-            split(&shown).0,
-            "/w/a: lines 1-2 of 2, the whole file, version 7."
         );
     }
 
@@ -836,7 +782,7 @@ mod tests {
     fn text_that_is_not_utf8_is_neither_shown_nor_edited() {
         let data = b"ok\nnot \xff ok\n";
         let e = "/w/a is not UTF-8 text: line 2 has a byte that isn't. fs reads and edits only UTF-8 text.";
-        assert_eq!(show("/w/a", data, 7, None, None), Err(e.into()));
+        assert_eq!(show("/w/a", 1, LineRead::NotUtf8(2)), Err(e.into()));
         assert_eq!(edit("/w/a", data, "ok", "OK"), Err(e.into()));
     }
 

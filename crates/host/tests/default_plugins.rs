@@ -665,6 +665,37 @@ fn tool_fs_reads_one_line_of_many_under_the_harness_memory_limit() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn tool_fs_can_read_the_end_of_a_file_larger_than_its_wasm_memory() {
+    let (_d, _s, host) = host();
+    let t = host.tool(&wasm("tool_fs")).unwrap();
+    let (_w, dir) = work();
+    let path = dir.join("long.txt");
+    // The host grants 16 MiB of Wasm memory. A sparse file's zero bytes
+    // are valid UTF-8, all in the first line.
+    let file = fs::File::create(&path).unwrap();
+    file.set_len(32 << 20).unwrap();
+    let mut append = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    append.write_all(b"\ntail").unwrap();
+    let args = json!({"op":"read_file", "path": path, "first_line": 2, "lines": 1});
+    let shown = run(&t, &args).unwrap();
+    let (notes, text) = notes_and_text(&shown);
+    assert_eq!(text, "tail");
+    assert!(notes.contains("lines 2-2 of 2."));
+    assert!(notes.contains(PARTIAL));
+    assert!(notes.ends_with("The file does not end with a newline."));
+
+    let args = json!({"op":"read_file", "path": path});
+    let shown = run(&t, &args).unwrap();
+    let (notes, text) = notes_and_text(&shown);
+    assert_eq!(text.len(), 16 << 10);
+    assert!(notes.contains("Line 1 is cut after 16384 of its 33554433 bytes;"));
+    assert!(notes.ends_with(PARTIAL));
+    append.write_all(&[0xff]).unwrap();
+    assert!(run(&t, &args).unwrap_err().contains("line 2 has a byte"));
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn tool_fs_reads_a_50_kb_file_in_parts_and_changes_one_line() {
     let (_d, _s, host) = host();
     let t = host.tool(&wasm("tool_fs")).unwrap();

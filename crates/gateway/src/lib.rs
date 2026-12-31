@@ -7,7 +7,7 @@
 //!
 //! | Effect | Key | Claim |
 //! |---|---|---|
-//! | `read_file(path)` | `file:<path>` | read |
+//! | `read_file(path)`, `read_lines(path, first, count)` | `file:<path>` | read |
 //! | `write_file(path)` | `file:<path>` | write |
 //! | `list_dir(path)`, `search_text(path)` | `dir:<path>/` | read |
 //! | `exec` | `workspace:*` | write |
@@ -35,7 +35,7 @@
 //!
 //! A claim to a directory reads what is below it, but no name
 //! that often holds secrets, such as `.env`: a listing and a search leave
-//! it out, and `read_file` refuses it. Only a claim that names it reads it:
+//! it out, and file reads refuse it. Only a claim that names it reads it:
 //! the file itself, or a directory at or below it. What these effects
 //! return goes to the model's provider, so a policy can allow a directory
 //! read without asking and still ask about each such file.
@@ -63,6 +63,7 @@ mod external;
 mod fixture;
 #[cfg(unix)]
 mod ignore;
+mod lines;
 #[cfg(unix)]
 mod provider;
 #[cfg(unix)]
@@ -76,6 +77,7 @@ pub use container::{Container, Engine};
 pub use external::{External, clear_left, digest, workspaces};
 #[cfg(unix)]
 pub use fixture::Fixture;
+pub use lines::{FileLines, LineRead};
 #[cfg(unix)]
 pub use provider::{File, Provider, Workspace, WorkspaceSpec, remove_all};
 #[cfg(unix)]
@@ -869,11 +871,15 @@ impl Gateway {
         self
     }
 
-    /// The file at `path` and its version.
-    pub fn read_file(&self, live: &dyn Live, g: &Grant, path: &str) -> Result<(Vec<u8>, u64)> {
+    fn check_read(&self, live: &dyn Live, g: &Grant, path: &str) -> Result<()> {
         alive(live, g)?;
         self.in_bounds(path)?;
-        reads(g, &file_key(path)?, path)?;
+        reads(g, &file_key(path)?, path)
+    }
+
+    /// The file at `path` and its version.
+    pub fn read_file(&self, live: &dyn Live, g: &Grant, path: &str) -> Result<(Vec<u8>, u64)> {
+        self.check_read(live, g, path)?;
         #[cfg(unix)]
         let data =
             target::Target::new(Path::new(path), self.bounds.is_some())?.read(|| alive(live, g))?;
@@ -881,6 +887,45 @@ impl Gateway {
         let data = fs::read(path).map_err(failed)?;
         let v = version(&data);
         Ok((data, v))
+    }
+
+    /// At most 16 KiB of whole lines from `first` (1-based), cutting a first
+    /// line that cannot fit. The grant must stay live for the entire scan.
+    pub fn read_lines(
+        &self,
+        live: &dyn Live,
+        g: &Grant,
+        path: &str,
+        first: u64,
+        count: Option<u64>,
+    ) -> Result<LineRead> {
+        self.check_read(live, g, path)?;
+        if first == 0 || count == Some(0) {
+            return Err(failed("line numbers and counts start at 1"));
+        }
+        let live = || alive(live, g);
+        let bounded = self.bounds.is_some();
+        #[cfg(unix)]
+        let target = target::Target::new(Path::new(path), bounded)?;
+        #[cfg(unix)]
+        let file = target.reader(live)?;
+        #[cfg(not(unix))]
+        let file = fs::File::open(path).map_err(failed)?;
+        let before = file.metadata().map_err(failed)?;
+        let result = lines::read(&file, first, count, bounded, live)?;
+        live()?;
+        #[cfg(unix)]
+        target.check_read(&file, &before)?;
+        #[cfg(not(unix))]
+        {
+            let after = fs::metadata(path).map_err(failed)?;
+            if after.len() != before.len()
+                || after.modified().map_err(failed)? != before.modified().map_err(failed)?
+            {
+                return Err(GatewayError::NotGranted("the file changed".into()));
+            }
+        }
+        Ok(result)
     }
 
     /// The first `limit` bytes of the file at `path` in `workspace`, an

@@ -1243,7 +1243,7 @@ fn a_changed_parent_or_leaf_stops_file_effects() {
     // At the second liveness check the gateway already holds the parent
     // and any old file. Change one name before the effect is committed.
     for parent in [false, true] {
-        for effect in ["read", "replace", "create"] {
+        for effect in ["read", "lines", "replace", "create"] {
             let (_d, root) = dir();
             let (_o, outside) = dir();
             let work = root.join("work");
@@ -1275,6 +1275,8 @@ fn a_changed_parent_or_leaf_stops_file_effects() {
             };
             if effect == "read" {
                 assert!(not_granted(gw.read_file(&live, &g, s(&note))));
+            } else if effect == "lines" {
+                assert!(not_granted(gw.read_lines(&live, &g, s(&note), 1, Some(1))));
             } else {
                 assert!(not_granted(gw.write_file(
                     &live,
@@ -1303,6 +1305,67 @@ fn a_changed_parent_or_leaf_stops_file_effects() {
                     .all(|e| e.unwrap().file_name() == "note")
             );
         }
+    }
+}
+
+#[test]
+fn line_reads_obey_the_same_scope_and_size_limits_as_file_reads() {
+    let (_d, work) = dir();
+    let (_o, outside) = dir();
+    let path = work.join("read");
+    let secret = work.join(".env");
+    let other = outside.join("other");
+    for file in [&path, &secret, &other] {
+        fs::write(file, b"one\ntwo").unwrap();
+    }
+    let gw = gateway().with_bounds(s(&work), &[]);
+    let (turn, g) = grant(claims(&[&file(&path), &file(&other)], &[]));
+    let read = |path: &Path| gw.read_lines(&turn, &g, s(path), 1, Some(1));
+    assert!(not_granted(read(&other)));
+    assert!(not_granted(read(&secret)));
+    assert!(read(&path).is_ok());
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(gateway::FILE_LIMIT + 1)
+        .unwrap();
+    assert!(not_granted(read(&path)));
+    let (turn, g) = grant(claims(&[&dir_key(&work)], &[]));
+    assert!(not_granted(gw.read_lines(&turn, &g, s(&secret), 1, None)));
+}
+
+#[test]
+fn a_partial_read_is_discarded_if_the_file_changes_or_the_grant_ends_between_chunks() {
+    struct Ends(AtomicUsize);
+    impl Live for Ends {
+        fn live(&self, _: &Grant) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst) < 3
+        }
+    }
+    let (_d, work) = dir();
+    let note = work.join("note");
+    let gw = gateway();
+    let (_, g) = grant(claims(&[&file(&note)], &[]));
+    let read = |live: &dyn Live| gw.read_lines(live, &g, s(&note), 1, Some(1));
+    let data = format!("one\n{}", "a".repeat(128 << 10));
+    fs::write(&note, &data).unwrap();
+    assert!(not_granted(read(&Ends(AtomicUsize::new(0)))));
+
+    // Entry, open and the first read precede this check. Even a change
+    // outside the requested range can change the line count.
+    for replace in [false, true] {
+        let live = Meanwhile {
+            at: 4,
+            made: AtomicUsize::new(0),
+            act: || {
+                if replace {
+                    fs::rename(&note, work.join("old")).unwrap();
+                } else {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                fs::write(&note, data.replace('a', "b")).unwrap();
+            },
+        };
+        assert!(not_granted(read(&live)));
     }
 }
 
