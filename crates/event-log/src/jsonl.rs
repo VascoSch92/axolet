@@ -620,8 +620,10 @@ impl JsonlStore {
         w.segment_len += line.len() as u64;
         w.last_seq = seq;
         w.last_hash = Some(hash);
-        lock(&self.appended).insert(conversation.clone(), seq);
         w.head_behind = write_head(&w.dir, seq, w.last_hash.as_ref(), false).is_err();
+        // Only now does a reader in this process see the event: it may exit
+        // once it has seen the last one of a turn.
+        lock(&self.appended).insert(conversation.clone(), seq);
         Ok(event)
     }
 }
@@ -1309,6 +1311,28 @@ mod tests {
         one.release(&id, fence).unwrap();
         assert!(!two.held(&id).unwrap());
         two.acquire(&id).unwrap();
+    }
+
+    #[test]
+    fn a_reader_sees_no_event_before_the_head_file_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, conv) = (JsonlStore::new(dir.path()), ConversationId("c".into()));
+        let fence = store.acquire(&conv).unwrap();
+        const EVENTS: Seq = 300;
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for k in 0..EVENTS {
+                    store.append(&conv, ev(k as u32), fence).unwrap();
+                }
+            });
+            // One that exits once it has seen the last event leaves it so.
+            let mut seen = 0;
+            while seen < EVENTS {
+                seen = store.head(&conv).unwrap();
+                let named = read_head(&dir.path().join("conversations/c")).map_or(0, |h| h.seq);
+                assert!(named >= seen, "the head file names {named}, not {seen}");
+            }
+        });
     }
 
     #[test]
