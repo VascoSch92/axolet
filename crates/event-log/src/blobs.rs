@@ -6,6 +6,7 @@
 //! <root>/blobs/tmp/                          files that are being written
 //! <root>/delete.lock                         serializes conversation deletions
 //! <root>/blobs.lock                          empty: see [`Hold`]
+//! <root>/blobs.swept                         empty: no older axolet left files in `sha256/`
 //! ```
 //!
 //! Blobs are shared by every conversation that stores the same bytes, so a
@@ -70,6 +71,8 @@ pub trait BlobStore {
     /// gone. The next lease on the conversation finishes the job, or its
     /// deletion. An error after that line ends the lease, as one of `append`
     /// does, so nothing is appended before it is finished.
+    ///
+    /// It waits until nobody has a [`Hold`] of this store, so have none.
     fn redact(
         &self,
         log: &dyn LogStore,
@@ -137,7 +140,7 @@ impl Drop for Hold {
 /// The local [`BlobStore`]: one file per blob under `<root>/blobs/sha256/`.
 pub struct LocalBlobStore {
     root: PathBuf,
-    /// Tests set this to run after the look for a redaction of a `put` or a read.
+    /// Tests set this to run after the look for a redaction of a read.
     #[cfg(test)]
     after_look: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -211,6 +214,12 @@ impl LocalBlobStore {
         reason: &str,
     ) -> Result<()> {
         let path = self.path(blob)?;
+        if !self.unfinished(blob) {
+            return Ok(());
+        }
+        // A `put` that has not seen the marker is over then: it has written the
+        // bytes, and they are removed here, or it died.
+        let _alone = Hold::alone(&self.root)?;
         let marker = marker_path(&path);
         if !marker.exists() {
             let marker_bytes = serde_json::to_vec(&Marker {
@@ -219,8 +228,6 @@ impl LocalBlobStore {
                 seq,
             })
             .expect("a marker serializes");
-            // Else `sweep` could take the file that this writes.
-            let _hold = self.hold()?;
             self.write_file(&marker, &marker_bytes)?;
         }
         stop("marked");
@@ -234,24 +241,40 @@ impl LocalBlobStore {
             .is_ok_and(|path| path.exists() || !marker_path(&path).exists())
     }
 
-    /// Removes what writers that died have left in `blobs/tmp`. It does not
-    /// wait: while somebody holds the blobs, it leaves all as it is.
+    /// Removes what writers that died have left. It does not wait: while
+    /// somebody holds the blobs, it leaves all as it is.
     pub(crate) fn sweep(&self) -> Result<()> {
-        let dir = self.tmp();
-        let files = || match fs::read_dir(&dir) {
-            Ok(files) => files.map(|f| Ok(f?.path())).collect(),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e),
+        // An older axolet wrote its files next to the blobs. To look there
+        // takes a while in a large store, so it is done once.
+        let blobs = self.root.join("blobs");
+        let swept = self.root.join("blobs.swept");
+        let once = blobs.exists() && !swept.exists();
+        let left = || -> io::Result<Vec<PathBuf>> {
+            let mut left = entries(&self.tmp())?;
+            if once {
+                for dir in entries(&blobs.join("sha256"))? {
+                    for dir in entries(&dir)? {
+                        left.extend(entries(&dir)?.into_iter().filter(|file| {
+                            let name = file.file_name().unwrap_or_default();
+                            name.as_encoded_bytes().starts_with(b".tmp-")
+                        }));
+                    }
+                }
+            }
+            Ok(left)
         };
-        if files()?.is_empty() {
-            return Ok(());
+        if !left()?.is_empty() {
+            let Some(_alone) = Hold::alone_now(&self.root)? else {
+                return Ok(());
+            };
+            // Those of before may have been of writers that were still at it.
+            for file in left()? {
+                remove(&file)?;
+            }
         }
-        let Some(_alone) = Hold::alone_now(&self.root)? else {
-            return Ok(());
-        };
-        // Those of before may have been of writers that were still at it.
-        for file in files()? {
-            remove(&file)?;
+        if once {
+            // Without it the next start looks again.
+            let _ = File::create(swept);
         }
         Ok(())
     }
@@ -288,7 +311,7 @@ impl LocalBlobStore {
         Ok(())
     }
 
-    /// Where tests make a redaction race a `put` or a read.
+    /// Where tests make a redaction race a read.
     fn race_point(&self) {
         #[cfg(test)]
         {
@@ -312,19 +335,12 @@ impl BlobStore for LocalBlobStore {
         };
         let path = self.path(&blob.blob)?;
         if marker_path(&path).exists() {
-            // One that died before it looked again may have left them.
+            // One of an older axolet may have left them.
             remove(&path)?;
             return Err(Error::Redacted(blob.blob));
         }
         if !fs::read(&path).is_ok_and(|had| had == bytes) {
-            self.race_point();
             self.write_file(&path, bytes)?;
-        }
-        // A redaction that ran since the check above may have deleted the
-        // bytes before they were written: take them back.
-        if marker_path(&path).exists() {
-            remove(&path)?;
-            return Err(Error::Redacted(blob.blob));
         }
         stop("after a put");
         Ok(blob)
@@ -419,6 +435,22 @@ fn read_marker(blob_path: &Path) -> Result<Option<Marker>> {
             .map_err(|e| Error::Corrupt(format!("{}: {e}", path.display()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
+    }
+}
+
+/// What is in a directory, or nothing if it is none.
+fn entries(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries.map(|entry| Ok(entry?.path())).collect(),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(Vec::new())
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -686,13 +718,48 @@ mod tests {
         assert!(is_gone(&blobs, "four", "leaked"));
 
         assert_eq!(log.read(&id("a"), 1, 9).unwrap().len(), 1);
+    }
 
-        // With nothing left to do it recovers no log.
-        let heads = ["a", "b", "c", "d", "e", &agent]
-            .map(|id| dir.path().join("conversations").join(id).join("head"));
-        heads.iter().for_each(|head| fs::remove_file(head).unwrap());
+    #[test]
+    fn tidy_finishes_a_redaction_in_a_broken_log() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (log, blobs) = (JsonlStore::new(dir.path()), LocalBlobStore::new(dir.path()));
+        logs(
+            &log,
+            "a",
+            vec![says(&blobs, "a key"), redacted("a key", "leaked")],
+        );
+        // As if lines had been cut off its end.
+        let head = dir.path().join("conversations/a/head");
+        let digest = "0".repeat(64);
+        fs::write(head, format!(r#"{{"seq":9,"hash":"sha256:{digest}"}}"#)).unwrap();
+        assert!(matches!(log.acquire(&id("a")), Err(Error::Corrupt(_))));
         log.tidy().unwrap();
-        assert!(!heads.iter().any(|head| head.exists()));
+        assert!(is_gone(&blobs, "a key", "leaked"));
+        // It is still broken, and says so.
+        assert!(matches!(log.acquire(&id("a")), Err(Error::Corrupt(_))));
+    }
+
+    #[test]
+    fn tidy_looks_once_for_the_files_of_an_older_axolet() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (log, blobs) = (JsonlStore::new(dir.path()), LocalBlobStore::new(dir.path()));
+        says(&blobs, "a key");
+        let blob = blobs.path(&line_digest(b"a key")).unwrap();
+        let old = blob.with_file_name(".tmp-9-0");
+        fs::write(&old, "a key").unwrap();
+        // A file where a directory belongs is passed over.
+        fs::write(dir.path().join("blobs/sha256/.DS_Store"), "").unwrap();
+        // Not while somebody writes, and then it looks again.
+        let hold = blobs.hold().unwrap();
+        log.tidy().unwrap();
+        assert!(old.exists());
+        drop(hold);
+        log.tidy().unwrap();
+        assert!(!old.exists() && blob.exists());
+        fs::write(&old, "a key").unwrap();
+        log.tidy().unwrap();
+        assert!(old.exists());
     }
 
     #[test]
@@ -867,22 +934,37 @@ mod tests {
     }
 
     #[test]
-    fn a_put_racing_a_redaction_does_not_bring_the_bytes_back() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let blobs = LocalBlobStore::new(dir.path());
-        let blob = line_digest(b"a key");
-        // `put` finds no marker, then this redaction runs before it writes.
-        redact_meanwhile(&blobs, b"a key");
-        assert!(
-            matches!(blobs.put(&blobs.hold().unwrap(), b"a key"), Err(Error::Redacted(d)) if d == blob)
-        );
-        assert!(!blobs.path(&blob).unwrap().exists());
-        assert_eq!(
-            blobs.get(&blob).unwrap(),
-            Content::Redacted {
-                reason: "leaked".into()
-            }
-        );
+    fn a_redaction_waits_for_a_put_and_takes_what_it_wrote() {
+        let test = "blobs::tests::a_redaction_waits_for_a_put_and_takes_what_it_wrote";
+        if let Some(root) = stops::root() {
+            says(&LocalBlobStore::new(root), "a key");
+            return;
+        }
+        for (at, dies) in [
+            ("written aside", false),
+            ("written aside", true),
+            ("after a put", false),
+            ("after a put", true),
+        ] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let blobs = LocalBlobStore::new(dir.path());
+            // The event is there, and the next lease writes the marker.
+            let log = JsonlStore::new(dir.path());
+            logs(&log, "c", vec![redacted("a key", "leaked")]);
+            // It has seen no marker.
+            let puts = Child::stopped(test, dir.path(), at);
+            std::thread::scope(|s| {
+                let redacts = s.spawn(|| logs(&log, "c", vec![]));
+                // Long enough for one that does not wait to be over.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                assert!(!redacts.is_finished(), "{at}, dies: {dies}");
+                match dies {
+                    true => puts.dies(),
+                    false => puts.goes_on(),
+                }
+            });
+            assert!(is_gone(&blobs, "a key", "leaked"), "{at}, dies: {dies}");
+        }
     }
 
     #[test]

@@ -290,6 +290,19 @@ pub fn bump(
     Ok(versions.bump(&upstream, &host, &kept, &shipped::built(), agrees)?)
 }
 
+/// Finishes what a crash cut short in the store at `root`, and in those of its
+/// fresh runs: see [`JsonlStore::tidy`]. The first error is returned, once all
+/// else is done.
+pub fn tidy(root: &Path) -> Result<(), Error> {
+    let mut result = JsonlStore::new(root).tidy();
+    let runs = fs::read_dir(train::run_stores(root));
+    let runs = runs.into_iter().flatten().flatten().map(|run| run.path());
+    for run in runs.filter(|run| run.is_dir()) {
+        result = result.and(JsonlStore::new(run).tidy());
+    }
+    Ok(result?)
+}
+
 /// Deletes the conversation `id` of the store at `root` for good: its log and
 /// those of its sub-agents,
 /// the messages, outputs and files that no other conversation has too, and
@@ -625,6 +638,21 @@ mod tests {
     use super::*;
 
     use event_log::{BlobStore, Content};
+
+    #[test]
+    fn tidy_reaches_the_stores_of_fresh_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = train::run_stores(dir.path());
+        let left = |id: &str| runs.join(id).join("blobs/tmp/1-0");
+        for id in ["run_1", "run_2"] {
+            fs::create_dir_all(left(id).parent().unwrap()).unwrap();
+            fs::write(left(id), "a key").unwrap();
+        }
+        // No store.
+        fs::write(runs.join(".DS_Store"), "").unwrap();
+        tidy(dir.path()).unwrap();
+        assert!(!left("run_1").exists() && !left("run_2").exists());
+    }
 
     #[test]
     fn a_deleted_conversation_takes_what_was_made_from_it_with_it() {

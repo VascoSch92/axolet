@@ -396,9 +396,7 @@ impl JsonlStore {
     /// A redaction that is not finished is the last event of its log, so this
     /// reads only the last line of each, and takes no lease on the others.
     ///
-    /// It leaves a redaction in a log that is broken, bytes that a `put` which
-    /// died brought back after the redaction was finished, and the stores of
-    /// fresh runs, which are deleted whole.
+    /// Fresh runs have stores of their own, which this does not reach.
     pub fn tidy(&self) -> Result<()> {
         let blobs = LocalBlobStore::new(&self.root);
         let mut result = Ok(());
@@ -424,9 +422,14 @@ impl JsonlStore {
             Err(e) => return Err(e),
         };
         let log_dir = dir.join("log");
-        // The lease is in `_writer`, and held until they are finished.
-        let (_writer, redacted) = recover(lease, dir, &log_dir)?;
-        self.finish(conversation, redacted)
+        // Not with `recover`, which refuses a log that is broken. As there, the
+        // last line may be of a writer that died before its fsync.
+        if let Some((_, path)) = segments(&log_dir)?.last() {
+            File::open(path)?.sync_all()?;
+        }
+        let finished = self.finish(conversation, redactions(&log_dir)?);
+        drop(lease);
+        finished
     }
 
     /// The blob that the last event of `conversation` redacts, if it does.

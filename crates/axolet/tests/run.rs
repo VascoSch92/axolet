@@ -4768,6 +4768,41 @@ fn control() -> (Home, Session) {
 }
 
 #[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_start_says_that_a_redaction_can_not_be_finished_and_goes_on() {
+    let h = home();
+    let (port, _, server) = serve(vec![now(reply("Hello.", &[]))]);
+    source(&h, port, 60_000);
+    let _ = cut_short(&h);
+    // A directory in the place of the text can't be removed as a file.
+    let hash = event_log::line_digest(b"a key").0.split_off(7);
+    let text = h.home.join(".axolet/store/blobs/sha256").join(format!(
+        "{}/{}/{hash}",
+        &hash[..2],
+        &hash[2..4]
+    ));
+    fs::remove_file(&text).unwrap();
+    fs::create_dir(&text).unwrap();
+    let says = "the store could not be cleaned, and may still have a text that was redacted: ";
+
+    let out = piped(axolet(&h, &["-p", "Hello."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains(&format!("warning: {says}")), "{stderr}");
+    server.join().unwrap();
+
+    // The screen says it too, and opens.
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
+    cmd.env("HOME", &h.home)
+        .arg("--store")
+        .arg(h.home.join(".axolet/store"));
+    let mut s = Session::spawn(cmd, Some((20, 90)), false);
+    s.shows("the store could not be cleaned");
+    s.send("\x03");
+    s.end();
+}
+
+#[test]
 fn the_screen_finishes_the_redactions_when_it_opens() {
     let h = home();
     let gone = cut_short(&h);

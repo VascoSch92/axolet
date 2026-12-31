@@ -35,6 +35,13 @@ pub(crate) fn clean_line(text: &str) -> String {
     clean(text).replace('\n', "\\n").replace('\t', "\\t")
 }
 
+/// Why the store could not be cleaned at a start: see [`harness::tidy`].
+pub(crate) fn untidy(why: &harness::Error) -> String {
+    clean_line(&format!(
+        "the store could not be cleaned, and may still have a text that was redacted: {why}"
+    ))
+}
+
 /// `path` with `~` for the home directory.
 pub(crate) fn home_short(path: &str) -> String {
     let home = std::env::var_os("HOME").map(PathBuf::from);

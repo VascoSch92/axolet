@@ -103,7 +103,7 @@ pub use fresh::{
 pub use gateway::Pipe;
 pub use harness::{
     ASK_MS, ConversationSpec, Harness, Vault, agent_store, answer, bump, default_source, delete,
-    ledger, review, submit, unmatched_params, windows,
+    ledger, review, submit, tidy, unmatched_params, windows,
 };
 #[cfg(unix)]
 pub use index::{Index, Sampler};
