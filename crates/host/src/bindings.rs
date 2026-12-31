@@ -58,6 +58,14 @@ pub mod legacy_model_adapter {
     });
 }
 
+pub mod model_adapter_v2 {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "harness:api/model-adapter-v2",
+        with: { "harness:api/wire-types": super::tool::harness::api::wire_types },
+    });
+}
+
 pub mod metered_model_adapter {
     wasmtime::component::bindgen!({
         path: "../../wit",

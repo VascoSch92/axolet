@@ -31,6 +31,8 @@ world projection { include harness:api/projection@0.1.0; }
 world policy { include harness:api/policy@0.1.0; }
 world tool { include harness:api/tool@0.1.0; }
 world model-adapter { include harness:api/model-adapter@0.1.0; }
+world metered-model-adapter { include harness:api/metered-model-adapter@0.1.0; }
+world model-adapter-v2 { include harness:api/model-adapter-v2@0.1.0; }
 world legacy-model-adapter { include harness:api/legacy-model-adapter@0.1.0; }
 world validator { include harness:api/validator@0.1.0; }
 world validator-with-log {
@@ -232,8 +234,27 @@ fn model_adapter(world: &str, looping: bool) -> Vec<u8> {
         "(i32.store (i32.const 212) (local.get 0))
          (i32.store (i32.const 216) (i32.const 5))
          (i32.const 192)"
+    } else if world == "metered-model-adapter" {
+        // Err("no", some(usage)), including two output tokens.
+        "(i32.store (i32.const 76) (i32.const 1))
+         (i32.store (i32.const 84) (i32.const 2))
+         (i32.store (i32.const 92) (i32.const 1))
+         (i32.const 64)"
+    } else if world == "model-adapter-v2" {
+        // Interrupted(Some(502)), using the response body as the diagnostic.
+        "(i32.store (i32.const 192) (i32.const 1))
+         (i32.store (i32.const 196) (i32.const 1))
+         (i32.store (i32.const 200) (i32.const 1))
+         (i32.store16 (i32.const 202) (i32.const 502))
+         (i32.store (i32.const 216) (local.get 3))
+         (i32.store (i32.const 220) (local.get 4))
+         (i32.const 192)"
     } else {
-        "(i32.const 64)"
+        // An older adapter returning its error as a string.
+        "(if (local.get 4) (then
+             (i32.store (i32.const 68) (local.get 3))
+             (i32.store (i32.const 72) (local.get 4))))
+         (i32.const 64)"
     };
     let import = if world == "model-adapter-with-log" {
         r#"(import "harness:api/log-read@0.1.0" "head" (func (result i64)))"#
@@ -576,6 +597,40 @@ fn plugins_of_each_kind_load_and_run() {
     // An error the adapter returns is its answer, not a crash.
     assert_eq!(a.decode(&resp).unwrap().unwrap_err(), "no");
     assert_eq!(a.piece(&["an event".into()]).unwrap().unwrap_err(), "no");
+}
+
+#[test]
+fn only_old_adapters_use_error_text_to_signal_an_interruption() {
+    use host::DecodeKind::*;
+    let (_d, _s, host) = fuel_bound();
+    let load = |name| host.model_adapter(&model_adapter(name, false)).unwrap();
+    let (old, typed) = (load("model-adapter"), load("model-adapter-v2"));
+    let decode = |adapter: &host::ModelAdapter, message: &str| {
+        let resp = host::HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: message.as_bytes().to_vec(),
+        };
+        adapter.decode_typed(&resp).unwrap().unwrap_err()
+    };
+    let old_message = "the reply broke off with status 502: unavailable";
+    for message in [old_message, "unavailable", "the reply was cut"] {
+        let e = decode(&typed, message);
+        assert!(matches!(e.kind, Interrupted(Some(502))));
+        assert_eq!(e.message, message);
+    }
+    assert!(matches!(
+        decode(&old, old_message).kind,
+        Interrupted(Some(502))
+    ));
+    assert!(matches!(decode(&old, "unavailable").kind, Provider));
+    assert!(matches!(
+        decode(&old, "the reply broke off halfway").kind,
+        Interrupted(None)
+    ));
+    assert!(matches!(decode(&old, "the reply was cut").kind, Cutoff(u) if !u.complete));
+    let metered = load("metered-model-adapter");
+    assert!(matches!(decode(&metered, "").kind, Cutoff(u) if u.complete && u.output_tokens == 2));
 }
 
 #[test]

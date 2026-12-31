@@ -1332,6 +1332,38 @@ fn tool_mcp_has_the_servers_that_you_set_and_claims_the_host_of_the_one_it_asks(
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn both_model_adapters_distinguish_missing_ends_from_explicit_errors() {
+    use host::DecodeKind::*;
+    let (_d, _s, host) = host();
+    for (name, error) in [
+        ("model_http", json!({"error":{"code":502}})),
+        ("model_responses", json!({"type":"error","code":502})),
+    ] {
+        let adapter = host.model_adapter(&wasm(name)).unwrap();
+        let kind = |status, stream, body: &str| {
+            let mut headers = Vec::new();
+            if stream {
+                headers.push(("content-type".into(), "text/event-stream".into()));
+            }
+            let resp = HttpResponse {
+                status,
+                headers,
+                body: body.as_bytes().to_vec(),
+            };
+            adapter.decode_typed(&resp).unwrap().unwrap_err().kind
+        };
+        assert!(matches!(kind(200, true, ""), Interrupted(None)));
+        assert!(matches!(
+            kind(200, true, &error.to_string()),
+            Interrupted(Some(502))
+        ));
+        assert!(matches!(kind(200, false, "{"), InvalidResponse));
+        assert!(matches!(kind(401, false, "the reply was cut"), Provider));
+    }
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn a_missing_token_count_is_distinct_from_zero_in_both_adapters() {
     let (_d, _s, host) = host();
     for (name, mut body, input, output) in [

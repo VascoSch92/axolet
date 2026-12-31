@@ -43,7 +43,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use event_log::{BlobStore, EventDraft, Fence, Hold, LogStore};
 use gateway::{Gateway, GatewayError, HttpRequest, Live, Piece, SecretHeader};
 use host::{
-    Messages, ModelAdapter, ModelRequest, ModelResponse, Policy, Projection, SideModel, Tool,
+    DecodeFailure, DecodeKind, Messages, ModelAdapter, ModelRequest, ModelResponse, Policy,
+    Projection, SideModel, Tool,
 };
 use kernel::{
     Action, Answer, Budget, Failure, Grant, Next, Proposal, RetrySettings, State, ToolOutput, Turn,
@@ -1453,18 +1454,25 @@ impl AgentLoop {
                     failure.retry_after_ms = retry_after_ms(&resp.headers, SystemTime::now());
                     run.failure = Some((failure, None));
                 }
-                let reply = match adapter.decode_with_usage(&resp.into()) {
+                let reply = match adapter.decode_typed(&resp.into()) {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(e)) => {
-                        if let Some(usage) = e.cut {
-                            let body = cutoff(&self.config.model.name, usage, &self.heard);
-                            self.log(run.c, &mut run.open, None, self.adapter().by(), body)?;
-                            *lock(&self.unanswered) = None;
-                            run.failure = None;
-                        } else if let Some(status) = broke_off(&e.message) {
-                            failure.status = status;
-                            *lock(&self.unanswered) = Some(failure);
-                            run.failure = Some((failure, took()));
+                        match rejected(&e, failure, &self.config.model.name, &self.heard) {
+                            Rejection::Cut(cut) => {
+                                self.log(
+                                    run.c,
+                                    &mut run.open,
+                                    None,
+                                    self.adapter().by(),
+                                    Body::ModelCut(cut),
+                                )?;
+                                *lock(&self.unanswered) = None;
+                            }
+                            Rejection::Interrupted(failure) => {
+                                *lock(&self.unanswered) = Some(failure);
+                                run.failure = Some((failure, took()));
+                            }
+                            Rejection::Http(_) => {}
                         }
                         return Ok(Err(e.message));
                     }
@@ -1653,15 +1661,9 @@ impl Asker {
         };
         let cut = || lock(&self.heard).cut |= max_tokens < m.max_tokens;
         // The tool has no answer, whatever it makes of that.
-        let failed = |status| {
-            let failure = Failure {
-                status,
-                retry_after_ms: None,
-            };
-            match kernel::outage(&failure) {
-                true => lock(&self.heard).outage = Some(failure),
-                false => cut(),
-            }
+        let failed = |failure: Failure| match kernel::outage(&failure) {
+            true => lock(&self.heard).outage = Some(failure),
+            false => cut(),
         };
         let key = m.key.as_ref();
         let resp = match self
@@ -1671,26 +1673,32 @@ impl Asker {
             Ok(resp) => resp,
             Err(e) => {
                 if self.live.live(g) || waiting.silent() {
-                    failed(None);
+                    failed(Failure {
+                        status: None,
+                        retry_after_ms: None,
+                    });
                 }
                 return Ok(Err(e.to_string()));
             }
         };
-        let status = Some(resp.status);
-        let reply = match adapter.plugin.decode_with_usage(&resp.into()) {
+        let http = Failure {
+            status: Some(resp.status),
+            retry_after_ms: None,
+        };
+        let reply = match adapter.plugin.decode_typed(&resp.into()) {
             Ok(Ok(reply)) => reply,
             Ok(Err(e)) => {
-                if let Some(usage) = e.cut {
-                    let body = cutoff(&m.name, usage, &self.heard);
-                    self.append(open, g, adapter.by(), body)?;
-                    cut();
-                } else {
-                    failed(broke_off(&e.message).unwrap_or(status));
+                match rejected(&e, http, &m.name, &self.heard) {
+                    Rejection::Cut(event) => {
+                        self.append(open, g, adapter.by(), Body::ModelCut(event))?;
+                        cut();
+                    }
+                    Rejection::Interrupted(failure) | Rejection::Http(failure) => failed(failure),
                 }
                 return Ok(Err(e.message));
             }
             Err(crash) => {
-                failed(status);
+                failed(http);
                 return Ok(Err(format!("the model adapter crashed: {crash}")));
             }
         };
@@ -1754,30 +1762,38 @@ fn encode(
     Ok(http)
 }
 
-/// Record usage without a reply, so neither text nor calls can be replayed.
-fn cutoff(model: &str, usage: host::ModelUsage, heard: &Mutex<Heard>) -> Body {
-    lock(heard).unmetered_cut |= !usage.complete;
-    Body::ModelCut(types::ModelCut {
-        model: model.into(),
-        tokens: Tokens {
-            complete: usage.complete,
-            input: usage.input_tokens.into(),
-            output: usage.output_tokens.into(),
-            reasoning: usage.reasoning_tokens.into(),
-        },
-    })
+/// Both the agent and a tool account for the same failures. Only the
+/// agent retries, charging for the part it saw on an interruption.
+enum Rejection {
+    Cut(types::ModelCut),
+    Interrupted(Failure),
+    Http(Failure),
 }
 
-/// Whether `error`, of an adapter's `decode`, says that only a part of the
-/// reply came, in the words that the WIT gives, and the status it names.
-fn broke_off(error: &str) -> Option<Option<u16>> {
-    let how = error.strip_prefix("the reply broke off ")?;
-    if how.starts_with("halfway") {
-        return Some(None);
+fn rejected(error: &DecodeFailure, http: Failure, model: &str, heard: &Mutex<Heard>) -> Rejection {
+    // A refusal of the HTTP request keeps its status and Retry-After.
+    if !matches!(http.status, Some(200..=299)) {
+        return Rejection::Http(http);
     }
-    let status = how.strip_prefix("with status ")?;
-    let status = status.split(|c: char| !c.is_ascii_digit()).next()?;
-    status.parse().ok().map(Some)
+    match error.kind {
+        DecodeKind::Cutoff(usage) => {
+            lock(heard).unmetered_cut |= !usage.complete;
+            Rejection::Cut(types::ModelCut {
+                model: model.into(),
+                tokens: Tokens {
+                    complete: usage.complete,
+                    input: usage.input_tokens.into(),
+                    output: usage.output_tokens.into(),
+                    reasoning: usage.reasoning_tokens.into(),
+                },
+            })
+        }
+        DecodeKind::Interrupted(status) => Rejection::Interrupted(Failure {
+            status,
+            retry_after_ms: None,
+        }),
+        DecodeKind::InvalidResponse | DecodeKind::Provider => Rejection::Http(http),
+    }
 }
 
 /// What the adapter makes of some events of a streamed reply.
@@ -1869,7 +1885,72 @@ fn parse_calls(tool_calls: &str) -> Result<(Value, Vec<(String, String)>), Strin
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{is_text, parse_calls, retry_after_ms};
+    use host::{DecodeFailure, DecodeKind, ModelUsage};
+    use kernel::Failure;
+
+    use super::{Rejection, is_text, parse_calls, rejected, retry_after_ms};
+
+    fn cutoff(complete: bool) -> DecodeKind {
+        DecodeKind::Cutoff(ModelUsage {
+            input_tokens: 8,
+            output_tokens: 5,
+            reasoning_tokens: 3,
+            complete,
+        })
+    }
+
+    #[test]
+    fn an_http_refusal_keeps_its_status_and_wait_even_if_the_adapter_disagrees() {
+        let heard = Default::default();
+        let http = Failure {
+            status: Some(429),
+            retry_after_ms: Some(5000),
+        };
+        for kind in [cutoff(false), DecodeKind::Interrupted(Some(502))] {
+            let e = DecodeFailure {
+                kind,
+                message: "unavailable".into(),
+            };
+            assert!(matches!(rejected(&e, http, "test", &heard), Rejection::Http(f) if f == http));
+        }
+        assert!(!heard.into_inner().unwrap().unmetered_cut);
+    }
+
+    #[test]
+    fn the_diagnostic_cannot_change_an_outage_into_a_cutoff_or_the_reverse() {
+        let heard = Default::default();
+        let http = Failure {
+            status: Some(200),
+            retry_after_ms: None,
+        };
+        for message in [
+            "the reply broke off with status 502: gone",
+            "the reply was cut",
+            "unavailable",
+        ] {
+            let classify = |kind| {
+                let e = DecodeFailure {
+                    kind,
+                    message: message.into(),
+                };
+                rejected(&e, http, "test", &heard)
+            };
+            let Rejection::Interrupted(f) = classify(DecodeKind::Interrupted(Some(502))) else {
+                panic!("{message}")
+            };
+            assert_eq!(f.status, Some(502));
+            assert!(kernel::outage(&f));
+            let Rejection::Cut(cut) = classify(cutoff(true)) else {
+                panic!("{message}")
+            };
+            let t = cut.tokens;
+            assert_eq!(
+                (t.input, t.output, t.reasoning, t.complete),
+                (8, 5, 3, true)
+            );
+        }
+        assert!(!heard.into_inner().unwrap().unmetered_cut);
+    }
 
     #[test]
     fn a_text_may_be_cut_in_a_character_but_holds_no_other_bytes() {
