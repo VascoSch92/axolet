@@ -1280,7 +1280,11 @@ impl Registry {
         // if this is cut short, they still say what is to be deleted.
         drop.sort_by_key(|(at, _)| (at.is_some(), Reverse(*at)));
         for (_, path) in drop {
-            fs::remove_file(path)?;
+            match fs::remove_file(path) {
+                // `JsonlStore::tidy` removes what a writer that died left.
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
         Ok(())
     }

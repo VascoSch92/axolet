@@ -388,6 +388,62 @@ impl JsonlStore {
         sync_dir(&self.root.join("conversations")).map_err(Error::from)
     }
 
+    /// Finishes what a crash cut short, for when axolet starts: the redactions
+    /// of conversations that nobody may open again, and files that were being
+    /// written. What somebody else is at stays as it is. An error of one
+    /// conversation does not keep the others from it. The first is returned.
+    ///
+    /// A redaction that is not finished is the last event of its log, so this
+    /// reads only the last line of each, and takes no lease on the others.
+    ///
+    /// It leaves a redaction in a log that is broken, bytes that a `put` which
+    /// died brought back after the redaction was finished, and the stores of
+    /// fresh runs, which are deleted whole.
+    pub fn tidy(&self) -> Result<()> {
+        let blobs = LocalBlobStore::new(&self.root);
+        let mut result = Ok(());
+        for id in self.all()? {
+            let done = self.last_redacts(&id).and_then(|blob| match blob {
+                Some(blob) if blobs.unfinished(&blob) => self.finish_there(&id),
+                _ => Ok(()),
+            });
+            result = result.and(done);
+        }
+        let kept = LocalBlobStore::new(self.root.join(REGISTRY));
+        result.and(blobs.sweep()).and(kept.sweep())
+    }
+
+    /// Finishes the redactions of `conversation`, if nobody has the lease. Not
+    /// with `acquire`: that would bring one back that was deleted just now.
+    fn finish_there(&self, conversation: &ConversationId) -> Result<()> {
+        let dir = self.conversation_dir(conversation)?;
+        stop("before it finishes");
+        let lease = match lease_there(&dir) {
+            Ok(Some(lease)) => lease,
+            Ok(None) | Err(Error::Leased) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let log_dir = dir.join("log");
+        // The lease is in `_writer`, and held until they are finished.
+        let (_writer, redacted) = recover(lease, dir, &log_dir)?;
+        self.finish(conversation, redacted)
+    }
+
+    /// The blob that the last event of `conversation` redacts, if it does.
+    fn last_redacts(&self, conversation: &ConversationId) -> Result<Option<Digest>> {
+        let log_dir = self.conversation_dir(conversation)?.join("log");
+        for (_, path) in segments(&log_dir)?.iter().rev() {
+            if let Some(line) = last_line(path)? {
+                let event = serde_json::from_slice::<Event>(&line);
+                return Ok(match event.map(|e| e.body) {
+                    Ok(Body::Redacted(r)) => Some(r.blob),
+                    _ => None,
+                });
+            }
+        }
+        Ok(None)
+    }
+
     /// Finishes the redactions of `conversation` that were cut short. An event
     /// that names no blob has nothing to finish.
     fn finish(&self, conversation: &ConversationId, redacted: Vec<(Seq, Redacted)>) -> Result<()> {

@@ -202,6 +202,8 @@ struct Setup {
     tools: Vec<&'static str>,
     /// Bytes the loop's blob store refuses to keep.
     refused_blob: Option<&'static str>,
+    /// The call whose `granted` event the loop's log refuses to keep.
+    refused_grant: Option<&'static str>,
     /// If set, tools may use only file effects in this workspace.
     file_tools: Option<PathBuf>,
     /// What sees a reply as it is streamed.
@@ -231,6 +233,7 @@ impl Default for Setup {
             adapter: "model-http",
             tools: vec!["tool-fs", "tool-shell"],
             refused_blob: None,
+            refused_grant: None,
             file_tools: None,
             tap: None,
         }
@@ -274,6 +277,48 @@ impl BlobStore for Refusing {
     ) -> event_log::Result<Seq> {
         self.inner
             .redact(log, conversation, fence, ts, blob, reason)
+    }
+}
+
+/// A log that refuses to keep that one call was granted, as a full disk would.
+struct Ungranted {
+    inner: Held,
+    refused: Option<&'static str>,
+}
+
+impl LogStore for Ungranted {
+    fn acquire(&self, conversation: &ConversationId) -> event_log::Result<Fence> {
+        self.inner.acquire(conversation)
+    }
+
+    fn release(&self, conversation: &ConversationId, fence: Fence) -> event_log::Result<()> {
+        self.inner.release(conversation, fence)
+    }
+
+    fn append(
+        &self,
+        conversation: &ConversationId,
+        ev: EventDraft,
+        fence: Fence,
+    ) -> event_log::Result<Event> {
+        let granted = matches!(&ev.body, Body::CallState(s) if s.state == CallState::Granted);
+        if granted && self.refused.is_some_and(|r| ev.call == Some(id(r))) {
+            return Err(event_log::Error::Io(std::io::Error::other("refused")));
+        }
+        self.inner.append(conversation, ev, fence)
+    }
+
+    fn read(
+        &self,
+        conversation: &ConversationId,
+        start: Seq,
+        limit: u32,
+    ) -> event_log::Result<Vec<Event>> {
+        self.inner.read(conversation, start, limit)
+    }
+
+    fn head(&self, conversation: &ConversationId) -> event_log::Result<Seq> {
+        self.inner.head(conversation)
     }
 }
 
@@ -379,7 +424,10 @@ fn try_agent(root: &Path, port: u16, s: Setup) -> Result<Agent, Error> {
     });
     let agent = AgentLoop::new(
         plugins,
-        Arc::new(Held::new(store.clone())),
+        Arc::new(Ungranted {
+            inner: Held::new(store.clone()),
+            refused: s.refused_grant,
+        }),
         refusing,
         gateway,
         config,
@@ -1178,6 +1226,60 @@ fn a_denied_call_never_runs() {
     assert!(!log.iter().any(|e| is_state(e, &call, CallState::Granted)));
     assert_eq!(final_states(&log)[&call], CallState::Refused);
     verifies(&store);
+}
+
+/// Log first (L2): what is not in the log as granted does not run.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_call_whose_grant_can_not_be_logged_never_runs() {
+    // The call, the requests that the model gets, and the calls you allow.
+    let cases: [(_, _, &[&str]); 3] = [
+        ("1.1.model", 0, &[]),
+        ("1.1.1", 1, &["1.1.1"]),
+        ("1.1.2", 1, &["1.1.1", "1.1.2"]),
+    ];
+    for (call, requests, allowed) in cases {
+        let d = dirs();
+        let (a, b) = (d.work.join("a.txt"), d.work.join("b.txt"));
+        let calls = [
+            (
+                "fs",
+                json!({"op": "write_file", "path": a.to_str().unwrap(), "content": "x"}),
+            ),
+            (
+                "shell",
+                json!({"command": "echo x > b.txt", "cwd": d.work.to_str().unwrap()}),
+            ),
+        ];
+        // It would answer one more than the test expects, so it is not joined.
+        let seen = Arc::new(Mutex::new(0));
+        let count = seen.clone();
+        let server = serve(
+            vec![reply("", &calls); requests + 1],
+            Box::new(move |_, _| *count.lock().unwrap() += 1),
+        );
+        let setup = Setup {
+            refused_grant: Some(call),
+            ..Setup::default()
+        };
+        let (mut agent, store, _) = agent(&d.root, server.port, setup);
+        let inbox = Inbox::default();
+        inbox.send(InboxItem::Message("Write both.".into()));
+        let allowed: Vec<_> = allowed.iter().map(|c| (id(c), UserAnswer::Allow)).collect();
+        let answers = answers::respond(&d.root, &inbox, allowed);
+        let turn = agent.turn(&conv(), &inbox);
+        answers.join().unwrap();
+        assert!(matches!(turn, Err(Error::Log(_))), "{call}: {turn:?}");
+        assert_eq!(*seen.lock().unwrap(), requests, "{call}");
+        let log = events(&*store);
+        assert!(
+            !log.iter()
+                .any(|e| is_state(e, &id(call), CallState::Granted))
+        );
+        // The call that failed did not run, nor did one after it.
+        assert_eq!(a.exists(), call == "1.1.2", "{call}");
+        assert!(!b.exists(), "{call}");
+    }
 }
 
 #[test]

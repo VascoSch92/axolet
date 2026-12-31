@@ -3,6 +3,7 @@
 //! ```text
 //! <root>/blobs/sha256/ab/cd/abcd…            raw bytes, named by the SHA-256 of the bytes
 //! <root>/blobs/sha256/ab/cd/abcd….redacted   left in their place by a redaction
+//! <root>/blobs/tmp/                          files that are being written
 //! <root>/delete.lock                         serializes conversation deletions
 //! <root>/blobs.lock                          empty: see [`Hold`]
 //! ```
@@ -115,6 +116,15 @@ impl Hold {
     pub(crate) fn alone(root: &Path) -> Result<Hold> {
         Hold::new(root, "blobs.lock", File::lock)
     }
+
+    /// Like [`alone`](Hold::alone), but `None` if somebody holds them now.
+    fn alone_now(root: &Path) -> Result<Option<Hold>> {
+        match Hold::new(root, "blobs.lock", |file| Ok(file.try_lock()?)) {
+            Ok(hold) => Ok(Some(hold)),
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 impl Drop for Hold {
@@ -209,10 +219,73 @@ impl LocalBlobStore {
                 seq,
             })
             .expect("a marker serializes");
-            write_file(&marker, &marker_bytes)?;
+            // Else `sweep` could take the file that this writes.
+            let _hold = self.hold()?;
+            self.write_file(&marker, &marker_bytes)?;
         }
         stop("marked");
         remove(&path)
+    }
+
+    /// Whether there is something left to do of a redaction of `blob`. Nothing
+    /// is if that names no blob.
+    pub(crate) fn unfinished(&self, blob: &Digest) -> bool {
+        self.path(blob)
+            .is_ok_and(|path| path.exists() || !marker_path(&path).exists())
+    }
+
+    /// Removes what writers that died have left in `blobs/tmp`. It does not
+    /// wait: while somebody holds the blobs, it leaves all as it is.
+    pub(crate) fn sweep(&self) -> Result<()> {
+        let dir = self.tmp();
+        let files = || match fs::read_dir(&dir) {
+            Ok(files) => files.map(|f| Ok(f?.path())).collect(),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(e),
+        };
+        if files()?.is_empty() {
+            return Ok(());
+        }
+        let Some(_alone) = Hold::alone_now(&self.root)? else {
+            return Ok(());
+        };
+        // Those of before may have been of writers that were still at it.
+        for file in files()? {
+            remove(&file)?;
+        }
+        Ok(())
+    }
+
+    fn tmp(&self) -> PathBuf {
+        self.root.join("blobs/tmp")
+    }
+
+    /// Write aside, fsync and rename, so the file is either whole or absent.
+    /// Only for one who holds the blobs: see [`sweep`](Self::sweep).
+    fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        let dir = path.parent().expect("a blob path has a parent");
+        fs::create_dir_all(dir)?;
+        fs::create_dir_all(self.tmp())?;
+        let (tmp, file) = loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let tmp = self.tmp().join(format!("{}-{n}", std::process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+                Ok(file) => break (tmp, file),
+                // Of one that died, or of another machine's or container's
+                // process with this id. It is not ours to remove.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let result = write_durably(file, bytes)
+            .inspect(|()| stop("written aside"))
+            .and_then(|()| fs::rename(&tmp, path));
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result?;
+        sync_dir(dir)?;
+        Ok(())
     }
 
     /// Where tests make a redaction race a `put` or a read.
@@ -245,7 +318,7 @@ impl BlobStore for LocalBlobStore {
         }
         if !fs::read(&path).is_ok_and(|had| had == bytes) {
             self.race_point();
-            write_file(&path, bytes)?;
+            self.write_file(&path, bytes)?;
         }
         // A redaction that ran since the check above may have deleted the
         // bytes before they were written: take them back.
@@ -359,28 +432,10 @@ pub(crate) fn remove(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Write aside, fsync and rename, so the file is either whole or absent.
-fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    let dir = path.parent().expect("a blob path has a parent");
-    fs::create_dir_all(dir)?;
-    let tmp = temp_path(dir);
-    let result = write_durably(&tmp, bytes).and_then(|()| fs::rename(&tmp, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result?;
-    sync_dir(dir)?;
-    Ok(())
-}
+/// The number of the next file in `blobs/tmp` that this process writes.
+static NEXT: AtomicU64 = AtomicU64::new(0);
 
-fn temp_path(dir: &Path) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    dir.join(format!(".tmp-{}-{n}", std::process::id()))
-}
-
-fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file: File = OpenOptions::new().write(true).create_new(true).open(path)?;
+fn write_durably(mut file: File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -589,6 +644,137 @@ mod tests {
         log.delete(&id("a")).unwrap();
         assert!(!log.exists(&id("a")).unwrap());
         assert!(is_gone(&blobs, "one", "leaked") && is_gone(&blobs, "two", "leaked"));
+    }
+
+    #[test]
+    fn tidy_finishes_a_redaction_that_was_cut_short() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (log, blobs) = (JsonlStore::new(dir.path()), LocalBlobStore::new(dir.path()));
+        for text in ["one", "two", "three"] {
+            logs(&log, "b", vec![says(&blobs, text)]);
+        }
+        logs(&log, "a", vec![redacted("one", "leaked")]);
+        logs(&log, "c", vec![redacted("two", "leaked")]);
+        logs(&log, "d", vec![names_no_blob()]);
+        // Also of a sub-agent.
+        let agent = format!("b{}1", crate::AGENT);
+        logs(&log, &agent, vec![redacted("three", "leaked")]);
+        // The last event may be in a later segment than the first.
+        let small = JsonlStore::new(dir.path()).with_segment_bytes(1);
+        logs(
+            &small,
+            "f",
+            vec![says(&blobs, "five"), redacted("five", "leaked")],
+        );
+        // One that can't be finished holds up no other, nor the files.
+        let path = stuck(&blobs, "one");
+        fs::write(blobs.tmp().join("1-0"), "a key").unwrap();
+        assert!(matches!(log.tidy(), Err(Error::Io(_))));
+        assert_eq!(fs::read_dir(blobs.tmp()).unwrap().count(), 0);
+        assert!(is_gone(&blobs, "five", "leaked"));
+        assert!(is_gone(&blobs, "two", "leaked") && is_gone(&blobs, "three", "leaked"));
+        free(&path, "one");
+        // Nor does one of a conversation that somebody has: that one does it.
+        let other = JsonlStore::new(dir.path());
+        logs(&log, "e", vec![redacted("four", "leaked")]);
+        let lease = File::open(dir.path().join("conversations/e/lease")).unwrap();
+        lease.lock().unwrap();
+        other.tidy().unwrap();
+        assert!(is_gone(&blobs, "one", "leaked") && !is_gone(&blobs, "four", "leaked"));
+        lease.unlock().unwrap();
+        log.tidy().unwrap();
+        assert!(is_gone(&blobs, "four", "leaked"));
+
+        assert_eq!(log.read(&id("a"), 1, 9).unwrap().len(), 1);
+
+        // With nothing left to do it recovers no log.
+        let heads = ["a", "b", "c", "d", "e", &agent]
+            .map(|id| dir.path().join("conversations").join(id).join("head"));
+        heads.iter().for_each(|head| fs::remove_file(head).unwrap());
+        log.tidy().unwrap();
+        assert!(!heads.iter().any(|head| head.exists()));
+    }
+
+    #[test]
+    fn tidy_does_not_bring_back_a_conversation_that_is_deleted_meanwhile() {
+        let test =
+            "blobs::tests::tidy_does_not_bring_back_a_conversation_that_is_deleted_meanwhile";
+        if let Some(root) = stops::root() {
+            return JsonlStore::new(root).tidy().unwrap();
+        }
+        let dir = tempfile::TempDir::new().unwrap();
+        let log = JsonlStore::new(dir.path());
+        logs(&log, "a", vec![redacted("a key", "leaked")]);
+        let tidies = Child::stopped(test, dir.path(), "before it finishes");
+        log.delete(&id("a")).unwrap();
+        tidies.goes_on();
+        assert!(!log.exists(&id("a")).unwrap());
+    }
+
+    #[test]
+    fn tidy_removes_what_a_dead_writer_left_and_nothing_of_a_live_one() {
+        let test = "blobs::tests::tidy_removes_what_a_dead_writer_left_and_nothing_of_a_live_one";
+        if let Some(root) = stops::root() {
+            // Which of both is in a file of the parent, next to the store.
+            let (log, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
+            match root.join("redacts").exists() {
+                true => logs(&log, "a", vec![]),
+                false => drop(says(&blobs, "a key")),
+            }
+            return;
+        }
+        for redacts in [false, true] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let (log, blobs) = (JsonlStore::new(dir.path()), LocalBlobStore::new(dir.path()));
+            // A store that has no such directory yet.
+            log.tidy().unwrap();
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+            if redacts {
+                fs::write(dir.path().join("redacts"), "").unwrap();
+                logs(&log, "a", vec![redacted("a key", "leaked")]);
+            }
+            let left = || fs::read_dir(blobs.tmp()).unwrap().count();
+
+            Child::stopped(test, dir.path(), "written aside").dies();
+            assert_eq!(left(), 1);
+            let live = Child::stopped(test, dir.path(), "written aside");
+            log.tidy().unwrap();
+            assert_eq!(left(), 2, "redacts: {redacts}");
+            live.goes_on();
+            assert_eq!(left(), 1);
+            log.tidy().unwrap();
+            assert_eq!(left(), 0);
+            match redacts {
+                true => assert!(is_gone(&blobs, "a key", "leaked")),
+                false => {
+                    let there = blobs.get(&line_digest(b"a key")).unwrap();
+                    assert_eq!(there, Content::Present(b"a key".into()));
+                }
+            }
+        }
+        // The registry of the store has blobs of its own.
+        let dir = tempfile::TempDir::new().unwrap();
+        let kept = LocalBlobStore::new(dir.path().join(crate::REGISTRY));
+        fs::create_dir_all(kept.tmp()).unwrap();
+        fs::write(kept.tmp().join("1-0"), "a key").unwrap();
+        JsonlStore::new(dir.path()).tidy().unwrap();
+        assert_eq!(fs::read_dir(kept.tmp()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_put_passes_over_the_files_of_another_writer() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let blobs = LocalBlobStore::new(dir.path());
+        fs::create_dir_all(blobs.tmp()).unwrap();
+        // As one with the same process id left them.
+        let next = NEXT.load(Ordering::Relaxed);
+        let theirs: Vec<_> = (next..next + 100)
+            .map(|n| blobs.tmp().join(format!("{}-{n}", std::process::id())))
+            .collect();
+        theirs.iter().for_each(|file| fs::write(file, "").unwrap());
+        says(&blobs, "a key");
+        assert!(theirs.iter().all(|file| file.exists()));
+        assert_eq!(fs::read_dir(blobs.tmp()).unwrap().count(), 100);
     }
 
     #[test]

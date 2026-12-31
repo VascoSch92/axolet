@@ -1571,6 +1571,52 @@ fn a_prompt_whose_turn_cannot_run_ends_with_the_error() {
     assert!(out.stdout.is_empty());
 }
 
+/// A redaction in the store of `h` as a crash left it: the event is there, and
+/// so is the text. Gives whether it is finished.
+fn cut_short(h: &Home) -> impl Fn() -> bool + use<> {
+    use event_log::{BlobStore, Content, EventDraft, JsonlStore, LocalBlobStore, LogStore};
+    use types::{Body, By, ConversationId, Redacted};
+
+    let root = h.home.join(".axolet/store");
+    let (store, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
+    let other = ConversationId("conv_other".into());
+    let blob = blobs.put(&blobs.hold().unwrap(), b"a key").unwrap().blob;
+    let fence = store.acquire(&other).unwrap();
+    let event = EventDraft {
+        ts: "2026-12-03T10:15:02.123Z".parse().unwrap(),
+        call: None,
+        cand: None,
+        by: By::Kernel,
+        body: Body::Redacted(Redacted {
+            blob: blob.clone(),
+            reason: "leaked".into(),
+        }),
+    };
+    store.append(&other, event, fence).unwrap();
+    let gone = move || {
+        let reason = "leaked".into();
+        blobs.get(&blob).unwrap() == Content::Redacted { reason }
+            && !blobs.path(&blob).unwrap().exists()
+    };
+    assert!(!gone());
+    gone
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_start_finishes_the_redactions_of_other_conversations() {
+    let h = home();
+    let (port, _, server) = serve(vec![now(reply("Hello.", &[]))]);
+    source(&h, port, 60_000);
+    let gone = cut_short(&h);
+
+    let out = piped(axolet(&h, &["-p", "Hello."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(gone());
+    server.join().unwrap();
+}
+
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_closed_stdout_does_not_end_a_prompt_before_its_turn_ends() {
@@ -4719,6 +4765,21 @@ fn control() -> (Home, Session) {
         .env_remove("SSH_CONNECTION");
     let s = Session::spawn(cmd, Some((20, 90)), false);
     (h, s)
+}
+
+#[test]
+fn the_screen_finishes_the_redactions_when_it_opens() {
+    let h = home();
+    let gone = cut_short(&h);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
+    cmd.env("HOME", &h.home)
+        .arg("--store")
+        .arg(h.home.join(".axolet/store"));
+    let mut s = Session::spawn(cmd, Some((20, 90)), false);
+    s.shows("enter start");
+    assert!(gone());
+    s.send("\x03");
+    s.end();
 }
 
 #[test]

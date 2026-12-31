@@ -22,6 +22,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use event_log::JsonlStore;
 use tui::buffer::look;
 use tui::keys::Key;
 use tui::ratatui::buffer::Buffer;
@@ -88,6 +89,9 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err("this needs a terminal; `axolet list` does not".into());
     }
+    // An error does not keep you from the screen: a store that can't be written
+    // is still shown. The next start tries again.
+    let _ = JsonlStore::new(&store).tidy();
     let source = harness::default_source();
     let read = || Overview::read(&store, source.as_deref());
     let here = std::env::current_dir().map_err(|e| format!("the current directory: {e}"))?;

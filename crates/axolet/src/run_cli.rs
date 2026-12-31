@@ -42,7 +42,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use event_log::{Subscription, SubscriptionItem};
+use event_log::{JsonlStore, Subscription, SubscriptionItem};
 use gateway::Secrets;
 use harness::{Conversation, ConversationSpec, FileSecrets, Harness, UserAnswer};
 use serde_json::Value;
@@ -197,6 +197,8 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
     let harness =
         Harness::load(&source, version.as_ref(), secrets.clone()).map_err(|e| e.to_string())?;
     keyed(&harness, &secrets)?;
+    // An error does not keep you from the chat. The next start tries again.
+    let _ = JsonlStore::new(harness.store()).tidy();
     let (conv, how) = match &args.resume {
         Some(id) => (harness.resume(&ConversationId(id.clone())), "resumed"),
         None => {
