@@ -40,6 +40,10 @@ You can also go back to the screen with `←` and do something else. The turn go
 on, and the lists there say whether it works or asks you something. `Enter` opens
 it again. If you leave axolet, it asks first, and then stops what still works.
 
+Some terminals, such as Rex, show on the tab whether axolet works, asks you
+something or is done. They are told with the
+[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status).
+
 A turn also ends when it has spent its [budget](settings.md#limits).
 
 ## When it asks

@@ -13,8 +13,12 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 
+use tui::Activity;
+
 use super::{Chat, Control, Over};
+use crate::overview::Talk;
 use crate::run_cli::LEAVE_ALL;
+use crate::view::activity;
 
 /// How you left a chat.
 #[derive(Debug, PartialEq, Eq)]
@@ -138,8 +142,11 @@ impl Control {
         let mut failed = None;
         self.running.retain_mut(|r| {
             let ended = !matches!(r.child.try_wait(), Ok(None));
-            if ended && let Err(why) = r.end() {
-                failed = Some(why);
+            if ended {
+                self.ended.push(r.id.clone());
+                if let Err(why) = r.end() {
+                    failed = Some(why);
+                }
             }
             !ended
         });
@@ -150,6 +157,19 @@ impl Control {
             // Nothing is left to ask about.
             self.over = None;
         }
+    }
+
+    /// What the terminal is told: what matters most of what the chats without
+    /// the screen do, as last read.
+    pub(super) fn activity(&self) -> Activity {
+        let ours = |t: &&Talk| self.runs(&t.id) || self.ended.contains(&t.id);
+        let talks = self.seen.conversations.iter().filter(ours);
+        let each = talks.map(|t| match activity(&t.state) {
+            // It broke off.
+            Activity::Working | Activity::Asking if !t.live => Activity::Idle,
+            activity => activity,
+        });
+        each.max().unwrap_or(Activity::Idle)
     }
 
     /// Whether to leave now. While chats run it asks first: leaving stops

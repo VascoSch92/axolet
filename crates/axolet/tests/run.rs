@@ -4638,7 +4638,12 @@ fn escape_sequences_in_the_box_come_out_escaped() {
     assert_eq!(s.end().0, 0);
     // Nothing axolet wrote could take over the terminal: not on its own
     // screen, nor in the conversation printed on the way out.
-    let bytes = s.shown();
+    let mut bytes = s.shown();
+    // But for what axolet says it does.
+    for state in ["idle", "working", "blocked:kind=permission", "done"] {
+        bytes = bytes.replace(&told(state), "");
+    }
+    bytes = bytes.replace(TOLD_NO_MORE, "");
     for raw in ["\x1b[2J", "\x1b]", "\x07", "\u{202e}", "\x1b[31m", "\r X"] {
         assert!(!bytes.contains(raw), "{raw:?} reached the terminal");
     }
@@ -5269,6 +5274,66 @@ fn exit_in_a_chat_leaves_control_too() {
     assert_eq!(code, 0);
     assert_eq!(s.mode(), s.before);
     assert!(s.history().is_empty(), "{:?}", s.history());
+    server.join().unwrap();
+}
+
+/// What tells the terminal that axolet is in `state`.
+fn told(state: &str) -> String {
+    format!("\x1b]7501;state={state}:app=axolet\x07")
+}
+
+/// What tells it that axolet does nothing any more.
+const TOLD_NO_MORE: &str = "\x1b]7501;state=clear\x07";
+
+/// The terminal is told what the turn does, in the chat and, once you left it,
+/// in `axolet` alone.
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn the_terminal_is_told_what_axolet_does() {
+    let h = home();
+    let (last, release) = held(reply("All done.", &[]));
+    let (port, arrivals, server) = serve(vec![
+        now(reply("", &[shell(&h.work, "echo made > out.txt")])),
+        last,
+        now("{}".into()),
+    ]);
+    let mut s = control_of(&h, port);
+    s.expect(&told("idle"));
+    s.send("Make it\r");
+    s.expect(&told("working"));
+    s.expect(&told("blocked:kind=permission"));
+    s.shows("enter confirm");
+    // Left, it is told by the other.
+    s.send("\x1b[D");
+    s.expect(&told("blocked:kind=permission"));
+    s.shows("enter start");
+    s.send("\x1b[B");
+    s.shows("p pin");
+    s.send("\r");
+    s.expect(&told("blocked:kind=permission"));
+    s.shows("enter confirm");
+    s.send("y");
+    s.expect(&told("working"));
+    for _ in 0..2 {
+        arrivals.recv_timeout(WAIT).unwrap();
+    }
+    s.shows("running");
+    s.send("\x1b[D");
+    s.expect(&told("working"));
+    drop(release);
+    s.expect(&told("done"));
+    // You are here again, and saw it.
+    s.send("\x1b[B");
+    s.expect(&told("idle"));
+    s.shows("p pin");
+    s.send("\r");
+    s.shows("❯ Make it");
+    s.send("And now?\r");
+    s.expect(&told("working"));
+    s.expect(&told("error"));
+    s.send("/exit\r");
+    s.expect(TOLD_NO_MORE);
+    assert_eq!(s.end().0, 0);
     server.join().unwrap();
 }
 

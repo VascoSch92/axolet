@@ -47,7 +47,7 @@ use gateway::Secrets;
 use harness::{Conversation, ConversationSpec, FileSecrets, Harness, UserAnswer};
 use serde_json::Value;
 use tui::signal::{drain, pipe, ring};
-use tui::{Colors, Tui};
+use tui::{Activity, Colors, Tui};
 use types::{
     Allow, BlobRef, Body, CallId, CallState, Commit, ConversationId, ConversationState, EndReason,
     Event, Seq, Timestamp,
@@ -61,7 +61,7 @@ use crate::lines::{self, Lines, say};
 use crate::names;
 use crate::stream::{Stream, end_stream, print_stream};
 use crate::text::{self, clean, cut, home_short, local, took};
-use crate::view::{Boxed, Kind, View};
+use crate::view::{Boxed, Kind, View, activity};
 
 mod commands;
 
@@ -784,6 +784,7 @@ impl Chat {
     /// at any time, and a resize or a return from Ctrl-Z draws it again.
     fn wait(&mut self) -> Result<(), String> {
         self.time_left();
+        self.view.tell(self.activity());
         self.view.draw();
         let answers = self.asking.is_some() && self.tty;
         let typing = !self.eof && !self.away && (self.view.always_reads() || answers);
@@ -836,6 +837,15 @@ impl Chat {
             }
         }
         Ok(())
+    }
+
+    /// What the terminal is told that the chat does.
+    fn activity(&self) -> Activity {
+        match &self.log.state {
+            // What you allowed at another ask answers this one.
+            ConversationState::AwaitingAnswer if self.asking.is_none() => Activity::Working,
+            state => activity(state),
+        }
     }
 
     /// Goes back to `axolet` alone: at once, and a turn that runs goes on

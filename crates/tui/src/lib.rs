@@ -31,6 +31,7 @@
 //! width to rows ([`draw`]). [`Tui`] is the thin part that owns the
 //! terminal: it sets its mode, and gives it back however the program ends.
 
+mod activity;
 mod ask;
 pub mod buffer;
 pub mod draw;
@@ -44,6 +45,7 @@ pub mod signal;
 mod term;
 mod transcript;
 
+pub use activity::Activity;
 pub use ask::Question;
 pub use draw::{Align, Colors, Grid, Spans, Style};
 pub use input::Command;

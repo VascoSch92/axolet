@@ -4,12 +4,27 @@
 use std::io;
 use std::os::fd::RawFd;
 
-use tui::{Fold, Print, Question, Style, Tui};
+use tui::{Activity, Fold, Print, Question, Style, Tui};
+use types::{ConversationState, EndReason};
 
 use crate::markdown::{Markdown, Piece};
 
 /// What the box starts with, and a line you type after.
 pub const PROMPT: &str = "❯ ";
+
+/// What a conversation in `state` does, for the terminal to show.
+pub fn activity(state: &ConversationState) -> Activity {
+    match state {
+        ConversationState::Idle => Activity::Idle,
+        ConversationState::Running { .. } | ConversationState::Recovering => Activity::Working,
+        ConversationState::AwaitingAnswer => Activity::Asking,
+        ConversationState::Ended { reason } => match reason {
+            EndReason::Completed => Activity::Done,
+            EndReason::StoppedByYou => Activity::Idle,
+            EndReason::BudgetExhausted | EndReason::Failed => Activity::Failed,
+        },
+    }
+}
 
 /// What a piece of text is: in the box, each looks its own way, and an
 /// empty line sets apart what is of another kind.
@@ -151,6 +166,9 @@ pub trait View: Show {
 
     /// Says what goes on, under the box.
     fn status(&mut self, _text: &str) {}
+
+    /// Tells the terminal what the chat does.
+    fn tell(&mut self, _activity: Activity) {}
 
     /// An ask is about to be shown as lines: nothing typed before may
     /// answer it.
@@ -367,6 +385,10 @@ impl View for Boxed {
 
     fn status(&mut self, text: &str) {
         self.tui.set_status(text);
+    }
+
+    fn tell(&mut self, activity: Activity) {
+        self.tui.tell(activity);
     }
 
     /// In place of the box, where what you were typing waits.
