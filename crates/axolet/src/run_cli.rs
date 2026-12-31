@@ -42,7 +42,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use event_log::{JsonlStore, Subscription, SubscriptionItem};
+use event_log::{Subscription, SubscriptionItem};
 use gateway::Secrets;
 use harness::{Conversation, ConversationSpec, FileSecrets, Harness, UserAnswer};
 use serde_json::Value;
@@ -198,7 +198,7 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
         Harness::load(&source, version.as_ref(), secrets.clone()).map_err(|e| e.to_string())?;
     keyed(&harness, &secrets)?;
     // An error does not keep you from the chat. The next start tries again.
-    let _ = JsonlStore::new(harness.store()).tidy();
+    let untidy = harness::tidy(harness.store()).err();
     let (conv, how) = match &args.resume {
         Some(id) => (harness.resume(&ConversationId(id.clone())), "resumed"),
         None => {
@@ -228,16 +228,18 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
             source.display()
         )
     });
+    let untidy = untidy.map(|e| format!("warning: {}\n", text::untidy(&e)));
+    let warnings: Vec<_> = warning.into_iter().chain(untidy).collect();
     if !args.plain && args.prompt.is_none() && chat.tty && (chat.axolet.is_some() || boxable()) {
-        chat.open_box(past, warning)?;
+        chat.open_box(past, &warnings)?;
     } else {
         say(&format!(
             "conversation  {id} ({how})\nworkspace     {}\nmodel         {}\n",
             clean(&chat.workspace),
             clean(&chat.harness.model().name)
         ));
-        if let Some(warning) = warning {
-            say(&warning);
+        for warning in &warnings {
+            say(warning);
         }
         if args.prompt.is_none() {
             say("Ctrl-D leaves. Ctrl-C stops a turn.\n");
@@ -439,8 +441,8 @@ impl Chat {
         })
     }
 
-    /// Draws the box, with the turns of `past` above it, then `warning`.
-    fn open_box(&mut self, past: Vec<Event>, warning: Option<String>) -> Result<(), String> {
+    /// Draws the box, with the turns of `past` above it, then `warnings`.
+    fn open_box(&mut self, past: Vec<Event>, warnings: &[String]) -> Result<(), String> {
         let start = match self.axolet {
             Some(_) => Tui::start_within,
             None => Tui::start,
@@ -452,7 +454,7 @@ impl Chat {
         self.view = Box::new(view);
         self.header();
         self.show_past(past);
-        if let Some(warning) = warning {
+        for warning in warnings {
             self.view.say_line(Kind::Error, warning.trim_end());
         }
         self.status();
