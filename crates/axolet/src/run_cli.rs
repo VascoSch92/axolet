@@ -197,7 +197,7 @@ fn chat(args: RunArgs) -> Result<ExitCode, String> {
     let harness =
         Harness::load(&source, version.as_ref(), secrets.clone()).map_err(|e| e.to_string())?;
     keyed(&harness, &secrets)?;
-    // What can't be done now is tried again at the next start.
+    // An error does not keep you from the chat. The next start tries again.
     let _ = JsonlStore::new(harness.store()).tidy();
     let (conv, how) = match &args.resume {
         Some(id) => (harness.resume(&ConversationId(id.clone())), "resumed"),

@@ -263,13 +263,21 @@ impl LocalBlobStore {
     /// Write aside, fsync and rename, so the file is either whole or absent.
     /// Only for one who holds the blobs: see [`sweep`](Self::sweep).
     fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = path.parent().expect("a blob path has a parent");
         fs::create_dir_all(dir)?;
         fs::create_dir_all(self.tmp())?;
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let tmp = self.tmp().join(format!("{}-{n}", std::process::id()));
-        let result = write_durably(&tmp, bytes)
+        let (tmp, file) = loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let tmp = self.tmp().join(format!("{}-{n}", std::process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+                Ok(file) => break (tmp, file),
+                // Of one that died, or of another machine's or container's
+                // process with this id. It is not ours to remove.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let result = write_durably(file, bytes)
             .inspect(|()| stop("written aside"))
             .and_then(|()| fs::rename(&tmp, path));
         if result.is_err() {
@@ -424,8 +432,10 @@ pub(crate) fn remove(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file: File = OpenOptions::new().write(true).create_new(true).open(path)?;
+/// The number of the next file in `blobs/tmp` that this process writes.
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+fn write_durably(mut file: File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -649,9 +659,19 @@ mod tests {
         // Also of a sub-agent.
         let agent = format!("b{}1", crate::AGENT);
         logs(&log, &agent, vec![redacted("three", "leaked")]);
-        // One that can't be finished holds up no other.
+        // The last event may be in a later segment than the first.
+        let small = JsonlStore::new(dir.path()).with_segment_bytes(1);
+        logs(
+            &small,
+            "f",
+            vec![says(&blobs, "five"), redacted("five", "leaked")],
+        );
+        // One that can't be finished holds up no other, nor the files.
         let path = stuck(&blobs, "one");
+        fs::write(blobs.tmp().join("1-0"), "a key").unwrap();
         assert!(matches!(log.tidy(), Err(Error::Io(_))));
+        assert_eq!(fs::read_dir(blobs.tmp()).unwrap().count(), 0);
+        assert!(is_gone(&blobs, "five", "leaked"));
         assert!(is_gone(&blobs, "two", "leaked") && is_gone(&blobs, "three", "leaked"));
         free(&path, "one");
         // Nor does one of a conversation that somebody has: that one does it.
@@ -739,6 +759,22 @@ mod tests {
         fs::write(kept.tmp().join("1-0"), "a key").unwrap();
         JsonlStore::new(dir.path()).tidy().unwrap();
         assert_eq!(fs::read_dir(kept.tmp()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_put_passes_over_the_files_of_another_writer() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let blobs = LocalBlobStore::new(dir.path());
+        fs::create_dir_all(blobs.tmp()).unwrap();
+        // As one with the same process id left them.
+        let next = NEXT.load(Ordering::Relaxed);
+        let theirs: Vec<_> = (next..next + 100)
+            .map(|n| blobs.tmp().join(format!("{}-{n}", std::process::id())))
+            .collect();
+        theirs.iter().for_each(|file| fs::write(file, "").unwrap());
+        says(&blobs, "a key");
+        assert!(theirs.iter().all(|file| file.exists()));
+        assert_eq!(fs::read_dir(blobs.tmp()).unwrap().count(), 100);
     }
 
     #[test]

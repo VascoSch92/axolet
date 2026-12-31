@@ -89,8 +89,8 @@ fn control(store: Option<PathBuf>) -> Result<(), String> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err("this needs a terminal; `axolet list` does not".into());
     }
-    // What can't be done now is tried again at the next start. A store that
-    // can't be written is still shown.
+    // An error does not keep you from the screen: a store that can't be written
+    // is still shown. The next start tries again.
     let _ = JsonlStore::new(&store).tidy();
     let source = harness::default_source();
     let read = || Overview::read(&store, source.as_deref());

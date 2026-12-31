@@ -1251,8 +1251,13 @@ fn a_call_whose_grant_can_not_be_logged_never_runs() {
                 json!({"command": "echo x > b.txt", "cwd": d.work.to_str().unwrap()}),
             ),
         ];
-        // It serves no more than the test expects: another request fails.
-        let server = serve(vec![reply("", &calls); requests], Box::new(|_, _| {}));
+        // It would answer one more than the test expects, so it is not joined.
+        let seen = Arc::new(Mutex::new(0));
+        let count = seen.clone();
+        let server = serve(
+            vec![reply("", &calls); requests + 1],
+            Box::new(move |_, _| *count.lock().unwrap() += 1),
+        );
         let setup = Setup {
             refused_grant: Some(call),
             ..Setup::default()
@@ -1265,7 +1270,7 @@ fn a_call_whose_grant_can_not_be_logged_never_runs() {
         let turn = agent.turn(&conv(), &inbox);
         answers.join().unwrap();
         assert!(matches!(turn, Err(Error::Log(_))), "{call}: {turn:?}");
-        assert_eq!(server.bodies.join().unwrap().len(), requests, "{call}");
+        assert_eq!(*seen.lock().unwrap(), requests, "{call}");
         let log = events(&*store);
         assert!(
             !log.iter()

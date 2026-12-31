@@ -1571,16 +1571,12 @@ fn a_prompt_whose_turn_cannot_run_ends_with_the_error() {
     assert!(out.stdout.is_empty());
 }
 
-#[test]
-#[ignore = "needs the components from plugins/build.sh"]
-fn a_start_finishes_the_redactions_of_other_conversations() {
+/// A redaction in the store of `h` as a crash left it: the event is there, and
+/// so is the text. Gives whether it is finished.
+fn cut_short(h: &Home) -> impl Fn() -> bool + use<> {
     use event_log::{BlobStore, Content, EventDraft, JsonlStore, LocalBlobStore, LogStore};
     use types::{Body, By, ConversationId, Redacted};
 
-    let h = home();
-    let (port, _, server) = serve(vec![now(reply("Hello.", &[]))]);
-    source(&h, port, 60_000);
-    // As a crash left it: the event is there, and so is the text.
     let root = h.home.join(".axolet/store");
     let (store, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
     let other = ConversationId("conv_other".into());
@@ -1597,15 +1593,27 @@ fn a_start_finishes_the_redactions_of_other_conversations() {
         }),
     };
     store.append(&other, event, fence).unwrap();
-    drop(store);
-    assert_eq!(blobs.get(&blob).unwrap(), Content::Present(b"a key".into()));
+    let gone = move || {
+        let reason = "leaked".into();
+        blobs.get(&blob).unwrap() == Content::Redacted { reason }
+            && !blobs.path(&blob).unwrap().exists()
+    };
+    assert!(!gone());
+    gone
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
+fn a_start_finishes_the_redactions_of_other_conversations() {
+    let h = home();
+    let (port, _, server) = serve(vec![now(reply("Hello.", &[]))]);
+    source(&h, port, 60_000);
+    let gone = cut_short(&h);
 
     let out = piped(axolet(&h, &["-p", "Hello."]), "");
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(out.status.code(), Some(0), "{stderr}");
-    let reason = "leaked".into();
-    assert_eq!(blobs.get(&blob).unwrap(), Content::Redacted { reason });
-    assert!(!blobs.path(&blob).unwrap().exists());
+    assert!(gone());
     server.join().unwrap();
 }
 
@@ -4757,6 +4765,21 @@ fn control() -> (Home, Session) {
         .env_remove("SSH_CONNECTION");
     let s = Session::spawn(cmd, Some((20, 90)), false);
     (h, s)
+}
+
+#[test]
+fn the_screen_finishes_the_redactions_when_it_opens() {
+    let h = home();
+    let gone = cut_short(&h);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_axolet"));
+    cmd.env("HOME", &h.home)
+        .arg("--store")
+        .arg(h.home.join(".axolet/store"));
+    let mut s = Session::spawn(cmd, Some((20, 90)), false);
+    s.shows("enter start");
+    assert!(gone());
+    s.send("\x03");
+    s.end();
 }
 
 #[test]

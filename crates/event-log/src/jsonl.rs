@@ -395,6 +395,10 @@ impl JsonlStore {
     ///
     /// A redaction that is not finished is the last event of its log, so this
     /// reads only the last line of each, and takes no lease on the others.
+    ///
+    /// It leaves a redaction in a log that is broken, bytes that a `put` which
+    /// died brought back after the redaction was finished, and the stores of
+    /// fresh runs, which are deleted whole.
     pub fn tidy(&self) -> Result<()> {
         let blobs = LocalBlobStore::new(&self.root);
         let mut result = Ok(());
