@@ -30,6 +30,7 @@ use bindings::legacy_model_adapter::LegacyModelAdapterPre;
 use bindings::messages::{Messages as MessagesWorld, MessagesPre};
 use bindings::metered_model_adapter::MeteredModelAdapterPre;
 use bindings::model_adapter::{ModelAdapter as AdapterWorld, ModelAdapterPre};
+use bindings::model_adapter_v2::ModelAdapterV2Pre;
 use bindings::policy::{Policy as PolicyWorld, PolicyPre};
 use bindings::projection::{Projection as ProjectionWorld, ProjectionPre};
 use bindings::resolver::{Resolver as ResolverWorld, ResolverPre};
@@ -52,7 +53,8 @@ pub use bindings::resolver::{ProviderOffer, RuntimeOffer};
 pub use bindings::task_verifier::{CommandReport, GradingCommand};
 pub use bindings::tool::harness::api::plugin_types::ToolSpec;
 pub use bindings::tool::harness::api::wire_types::{
-    DecodeError, HttpRequest, HttpResponse, ModelPiece, ModelRequest, ModelResponse, ModelUsage,
+    DecodeError, DecodeFailure, DecodeKind, HttpRequest, HttpResponse, ModelPiece, ModelRequest,
+    ModelResponse, ModelUsage,
 };
 pub use examples::{Evaluation, Examples, RequestError, RunEnd, RunReport, Version};
 pub use making::{ArtifactDraft, FileEntry, Generator, Making, NewFile, Reading, Transformer};
@@ -433,8 +435,9 @@ impl Host {
             &["encode", "decode", "piece"],
             |l| AdapterWorld::add_to_linker::<_, HasSelf<_>>(l, |c| c),
             |pre| {
-                MeteredModelAdapterPre::new(pre.clone())
-                    .map(Adapter::Metered)
+                ModelAdapterV2Pre::new(pre.clone())
+                    .map(Adapter::V2)
+                    .or_else(|_| MeteredModelAdapterPre::new(pre.clone()).map(Adapter::Metered))
                     .or_else(|_| ModelAdapterPre::new(pre.clone()).map(Adapter::Current))
                     .or_else(|_| LegacyModelAdapterPre::new(pre).map(Adapter::Legacy))
             },
@@ -869,9 +872,41 @@ pub type ModelAdapter = Plugin<Adapter>;
 
 #[derive(Clone)]
 pub enum Adapter {
+    V2(ModelAdapterV2Pre<Ctx>),
     Metered(MeteredModelAdapterPre<Ctx>),
     Current(ModelAdapterPre<Ctx>),
     Legacy(LegacyModelAdapterPre<Ctx>),
+}
+
+/// Only the pre-v2 adapter worlds communicate interruptions through text.
+/// An explicit provider error with no numeric status is not a dropped stream.
+fn old_failure(message: String, cut: Option<ModelUsage>) -> DecodeFailure {
+    let kind = if let Some(usage) = cut {
+        DecodeKind::Cutoff(usage)
+    } else if message.starts_with("the reply broke off halfway") {
+        DecodeKind::Interrupted(None)
+    } else if let Some(status) = message
+        .strip_prefix("the reply broke off with status ")
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|s| s.parse().ok())
+    {
+        DecodeKind::Interrupted(Some(status))
+    } else {
+        DecodeKind::Provider
+    };
+    DecodeFailure { message, kind }
+}
+
+fn unmetered(message: String) -> DecodeFailure {
+    let cut = message
+        .starts_with("the reply was cut")
+        .then_some(ModelUsage {
+            input_tokens: 0,
+            output_tokens: 0,
+            reasoning_tokens: 0,
+            complete: false,
+        });
+    old_failure(message, cut)
 }
 
 impl ModelAdapter {
@@ -880,6 +915,7 @@ impl ModelAdapter {
     pub fn encode(&self, req: &ModelRequest) -> Result<Result<HttpRequest, String>, Crash> {
         self.shared
             .run(&self.limits, None, |store| match &self.pre {
+                Adapter::V2(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
                 Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
                 Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
                 Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_encode(store, req),
@@ -890,7 +926,7 @@ impl ModelAdapter {
     /// loop can retry. `Ok(Err(..))` is an error the adapter returned; `Err`
     /// is a crash.
     pub fn decode(&self, resp: &HttpResponse) -> Result<Result<ModelResponse, String>, Crash> {
-        Ok(self.decode_with_usage(resp)?.map_err(|e| e.message))
+        Ok(self.decode_typed(resp)?.map_err(|e| e.message))
     }
 
     /// Keeps the provider's counts when a reply was cut before completion.
@@ -898,21 +934,27 @@ impl ModelAdapter {
         &self,
         resp: &HttpResponse,
     ) -> Result<Result<ModelResponse, DecodeError>, Crash> {
-        // Older adapters signal cutoffs only through the message.
-        let unmetered = |message: String| {
-            let cut = message
-                .starts_with("the reply was cut")
-                .then_some(ModelUsage {
-                    input_tokens: 0,
-                    output_tokens: 0,
-                    reasoning_tokens: 0,
-                    complete: false,
-                });
-            DecodeError { message, cut }
-        };
+        Ok(self.decode_typed(resp)?.map_err(|e| DecodeError {
+            message: e.message,
+            cut: match e.kind {
+                DecodeKind::Cutoff(usage) => Some(usage),
+                _ => None,
+            },
+        }))
+    }
+
+    /// The provider's reply or a classified error, separate from a Wasm crash.
+    pub fn decode_typed(
+        &self,
+        resp: &HttpResponse,
+    ) -> Result<Result<ModelResponse, DecodeFailure>, Crash> {
         self.shared.run(&self.limits, None, |store| {
             match &self.pre {
-                Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_decode(store, resp),
+                Adapter::V2(pre) => pre.instantiate(&mut *store)?.call_decode(store, resp),
+                Adapter::Metered(pre) => Ok(pre
+                    .instantiate(&mut *store)?
+                    .call_decode(store, resp)?
+                    .map_err(|e| old_failure(e.message, e.cut))),
                 Adapter::Current(pre) => Ok(pre
                     .instantiate(&mut *store)?
                     .call_decode(store, resp)?
@@ -944,6 +986,7 @@ impl ModelAdapter {
     pub fn piece(&self, events: &[String]) -> Result<Result<ModelPiece, String>, Crash> {
         self.shared
             .run(&self.limits, None, |store| match &self.pre {
+                Adapter::V2(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
                 Adapter::Metered(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
                 Adapter::Current(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),
                 Adapter::Legacy(pre) => pre.instantiate(&mut *store)?.call_piece(store, events),

@@ -14,7 +14,7 @@ goes through one from start to end.
 | `tool` | `spec()`, `declare(args) -> claims`, `invoke(args, grant) -> output` | the log, the gateway, the model, a sub-agent and the settings |
 | `projection` | `files() -> paths`, `view(at, budget_tokens) -> text` | the log |
 | `messages` | `build(at, budget_tokens, system) -> messages` | the log |
-| `model-adapter` or `metered-model-adapter` | `encode(request)`, `decode(response)`, `piece(events)` | nothing |
+| `model-adapter-v2` | `encode(request)`, `decode(response)`, `piece(events)` | nothing |
 
 `wit/agent.wit` has more worlds, such as `driver` and `verifier`. axolet does not
 load those yet. The worlds of training are in
@@ -79,12 +79,24 @@ cover it:
 | Function | What it does |
 |---|---|
 | `read_file` | reads a file, and gives its version |
+| `read_lines` | reads a range of UTF-8 text under the same file grant |
 | `write_file` | writes one, and fails if it changed since the version you read |
 | `list_dir` | lists a folder |
 | `search_text` | finds a text in the files below a folder |
 | `exec` | runs a command, with your secrets as variables if you name them |
 | `fetch` | sends an HTTP request |
 | `fetch_with_secrets` | the same, with your secrets as headers |
+
+`read_lines(grant, path, first, count)` starts at line 1 or later. An absent
+`count` asks for all remaining lines. Only 16 KiB of text can be returned,
+ending at a line break unless the first requested line alone is longer. In
+that case `cut` gives the line's full byte length. Only a complete copy of
+the file has a replacement version.
+
+The gateway scans the file in fixed-size chunks to count all lines and check
+UTF-8, including the text it leaves out. It reports the first invalid line
+even when it falls outside the requested range. The built-in `fs` tool uses
+this call for reads. Edits and older tools can still use `read_file`.
 
 ### The model
 
@@ -105,14 +117,33 @@ other table yet.
 
 ## Model adapters
 
-Both adapter worlds use `kind = "model-adapter"` in `plugin.toml` and import
-nothing. With `metered-model-adapter`, return a `decode-error` with `cut` set
-when the provider stops at its output limit. Include the counts the provider
-reported and set `complete` only when both input and output are known.
-The loop records usage in `model.cut` and discards the unfinished reply.
+Use `kind = "model-adapter"` in `plugin.toml`. Adapters import nothing. When
+loading a component the host checks the signatures of its exports, starting
+with `model-adapter-v2`, then `metered-model-adapter`, `model-adapter` and
+`legacy-model-adapter`. It picks a world once, before the first call. A
+WebAssembly trap remains a crash.
 
-Older adapters that signal a cutoff with `the reply was cut` supply no counts
-for that reply. Rebuild with the updated adapter source to record them.
+To migrate, use the current `wit/agent.wit`, generate bindings for
+`harness:api/model-adapter-v2` and rebuild. Keep `encode` and `piece` as
+they are. Change the return type of `decode` to
+`Result<ModelResponse, DecodeFailure>`. Put the diagnostic in `message`.
+Only `kind` and the HTTP response affect how axolet handles the error.
+
+| Kind | When to return it | What happens |
+|---|---|---|
+| `Cutoff(usage)` | The provider ended the reply early, such as at the token cap. | The loop records `model.cut`, discards all calls and counts no outage. Set `complete` only if both token counts are known. |
+| `Interrupted(status)` | A stream lacks its end marker, or the stream itself reports a numeric status. | Pass `None` for a missing end or `Some(502)` for a reported 502. The kernel decides whether to retry. A retry counts the estimated tokens of the interrupted call. |
+| `InvalidResponse` | The reply is malformed. | A successful HTTP response with unusable content fails without a retry. |
+| `Provider` | A refusal or explicit error without a numeric stream status. | The HTTP status and any retry delay govern the failure. |
+
+An HTTP refusal keeps its own status and retry delay. A tool's question uses
+the same classification for cutoffs and outages. Only the agent retries.
+Existing logs keep their formats.
+
+Older components can continue to run. The host recognizes their
+`the reply broke off halfway` and `the reply broke off with status 502`
+prefixes. A metered adapter supplies cutoff usage in `decode-error.cut`.
+For string-only adapters `the reply was cut` records incomplete usage.
 
 ## The log
 

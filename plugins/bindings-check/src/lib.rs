@@ -129,7 +129,7 @@ pub mod driver {
 }
 
 pub mod model_adapter {
-    wit_bindgen::generate!({ path: "../../wit", world: "harness:api/model-adapter" });
+    wit_bindgen::generate!({ path: "../../wit", world: "harness:api/model-adapter-v2" });
 
     struct Stub;
 
@@ -138,8 +138,11 @@ pub mod model_adapter {
             Err(String::new())
         }
 
-        fn decode(_resp: HttpResponse) -> Result<ModelResponse, String> {
-            Err(String::new())
+        fn decode(_resp: HttpResponse) -> Result<ModelResponse, DecodeFailure> {
+            Err(DecodeFailure {
+                kind: DecodeKind::InvalidResponse,
+                message: String::new(),
+            })
         }
 
         fn piece(_events: Vec<String>) -> Result<ModelPiece, String> {
