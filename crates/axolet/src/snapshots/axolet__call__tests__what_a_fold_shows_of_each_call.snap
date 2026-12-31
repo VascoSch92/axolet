@@ -9,11 +9,11 @@ fs read  │ a.txt
          │ world
 
 ── refused, with a reason that says so ──
-fs write │ /etc/hosts
+fs create │ /etc/hosts
          │ refused: you said no
 
 ── refused, with a reason that does not ──
-fs write │ /etc/hosts
+fs create │ /etc/hosts
          │ refused: it writes outside the workspace
 
 ── failed ──

@@ -886,7 +886,7 @@ fn a_file_is_read_then_written_after_you_allow_it() {
     s.expect("❯ ");
     s.send("Copy a.txt to b.txt, in capitals.\n");
     s.expect(&format!("- fs read {}\n", a.display()));
-    s.expect(&format!("- fs write {}\n", b.display()));
+    s.expect(&format!("- fs create {}\n", b.display()));
     s.expect(&format!(
         "ask: fs would write {}, a new file, 6 bytes:\n    HELLO\n",
         b.display()

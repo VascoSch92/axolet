@@ -160,6 +160,7 @@ dependencies = [
  "insta",
  "kernel",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "toml",

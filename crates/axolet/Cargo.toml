@@ -17,6 +17,7 @@ event-log = { path = "../event-log" }
 gateway = { path = "../gateway" }
 harness = { path = "../harness" }
 kernel = { path = "../kernel" }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
 train = { path = "../train" }

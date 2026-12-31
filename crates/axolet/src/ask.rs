@@ -2,12 +2,11 @@
 
 use std::path::{Component, Path};
 
-use serde_json::Value;
 use tui::{Question, Spans, Style};
-use types::{Allow, Claims, Risk};
+use types::Allow;
 
-use crate::call::{Call, summary};
-use crate::text::{clean, cut, home_short};
+use crate::call::{Action, Call, File, claims, command_line};
+use crate::text::{clean, clean_line, home_short};
 
 /// What an ask shows of a file's new content, at most.
 const SHOWN_LINES: usize = 40;
@@ -28,26 +27,38 @@ const REMOVED: Style = Style::Error;
 /// What the box asks about `call`, of a conversation in `workspace`:
 /// yes, yes to this and more from now on as `more` says, or no.
 pub(crate) fn question(call: &Call, workspace: &str, more: Allow) -> Question {
-    let v: Value = serde_json::from_str(&call.args).unwrap_or(Value::Null);
-    let s = |key: &str| v[key].as_str().map(clean);
-    // A line end in a path adds no line that looks like the question's.
-    let one_line = |text: String| text.replace('\n', "\\n");
-    let path = v["path"]
-        .as_str()
-        .map(|path| one_line(clean(&short(path, workspace))));
+    let short_path = |path: &str| clean_line(&short(path, workspace));
     let plain = |text: &str| lines(text, "", Style::Plain);
-    let mut place = workspace;
-    let (title, mut about) = match (call.tool.as_str(), v["op"].as_str(), path) {
-        ("shell", ..) if v["command"].is_string() && v["cwd"].is_string() => {
-            place = v["cwd"].as_str().unwrap_or_default();
-            let command = s("command").unwrap_or_default();
-            ("Run this command?".into(), plain(&command))
+    let with_claims = |text: &str| {
+        let mut about = plain(text);
+        if let Some(c) = &call.claims {
+            about.push(said(&claims(c)));
         }
-        ("fs", Some("write_file"), Some(path)) => {
-            let content = s("content").unwrap_or_default();
-            let (what, mut about) = match v["version"].is_null() {
-                true => ("Create", lines(&content, "+ ", ADDED)),
-                false => {
+        about
+    };
+    let fallback = || {
+        let tool = clean_line(call.tool());
+        let title = match call.action() {
+            Action::Invalid => format!("Run {tool} with invalid arguments?"),
+            _ => format!("Run {tool} with these arguments?"),
+        };
+        (title, with_claims(&call.shown_args()))
+    };
+    let mut place = workspace;
+    let (title, mut about) = match call.action() {
+        Action::Shell(s) => {
+            place = &s.cwd;
+            ("Run this command?".into(), plain(&clean(&s.command)))
+        }
+        Action::File(File::Write {
+            path,
+            content,
+            version,
+        }) => {
+            let content = clean(content);
+            let (what, mut about) = match version {
+                None => ("Create", lines(&content, "+ ", ADDED)),
+                Some(_) => {
                     let mut about = vec![said("All of it becomes:")];
                     about.extend(plain(&content));
                     ("Replace", about)
@@ -56,39 +67,38 @@ pub(crate) fn question(call: &Call, workspace: &str, more: Allow) -> Question {
             if content.is_empty() {
                 about = vec![said("An empty file.")];
             }
-            (format!("{what} {path}?"), about)
+            (format!("{what} {}?", short_path(path)), about)
         }
-        ("fs", Some("edit_file"), Some(path)) => {
-            let text = |key: &str| s(key).unwrap_or_default();
-            let about = diff(&text("old_text"), &text("new_text"));
-            (format!("Edit {path}?"), about)
+        Action::File(File::Edit {
+            path,
+            old_text,
+            new_text,
+        }) => {
+            let about = diff(&clean(old_text), &clean(new_text));
+            (format!("Edit {}?", short_path(path)), about)
         }
-        ("fs", Some("read_file"), Some(path)) => (format!("Read {path}?"), Vec::new()),
-        ("fs", Some("list_dir"), Some(path)) => (format!("List {path}?"), Vec::new()),
-        ("fs", Some("search_text"), Some(path)) => {
-            let text = one_line(s("text").unwrap_or_default());
-            (format!("Search {path} for this text?"), plain(&text))
+        Action::File(File::Read { path, .. }) => {
+            (format!("Read {}?", short_path(path)), Vec::new())
         }
+        Action::File(File::ListDir { path }) => (format!("List {}?", short_path(path)), Vec::new()),
+        Action::File(File::SearchText { path, text }) => (
+            format!("Search {} for this text?", short_path(path)),
+            plain(&clean_line(text)),
+        ),
         // The whole URL: what it carries goes to that host. The host is the
         // one claimed, which the gateway holds the call to.
-        ("fetch", ..) if v["url"].is_string() && host(call).is_some() => {
-            let host = one_line(clean(host(call).unwrap_or_default()));
-            let url = one_line(s("url").unwrap_or_default());
-            (format!("Fetch this from {host}?"), plain(&url))
-        }
-        _ => {
-            let args = match &v {
-                Value::Null => call.args.clone(),
-                v => serde_json::to_string_pretty(v).unwrap_or_default(),
-            };
-            let mut about = plain(&clean(&args));
-            // Nothing else tells what a tool that axolet doesn't know does.
-            if let Some(c) = &call.claims {
-                about.push(said(&one_line(claims(c))));
-            }
-            let tool = one_line(clean(&call.tool));
-            (format!("Run {tool} with these arguments?"), about)
-        }
+        Action::Fetch(f) => match host(call) {
+            Some(host) => (
+                format!("Fetch this from {}?", clean_line(host)),
+                plain(&clean_line(&f.url)),
+            ),
+            None => fallback(),
+        },
+        Action::Delegate(d) => (
+            "Give this task to a sub-agent?".into(),
+            with_claims(&clean(&d.task)),
+        ),
+        Action::Unknown | Action::Invalid => fallback(),
     };
     if call.claims.is_none() {
         let text = "It does not say what it touches: it may be anything.";
@@ -101,7 +111,7 @@ pub(crate) fn question(call: &Call, workspace: &str, more: Allow) -> Question {
     Question {
         title,
         about,
-        place: one_line(clean(&home_short(place))),
+        place: clean_line(&home_short(place)),
         choices: vec![
             (Some('y'), "Yes".into()),
             (None, all.into()),
@@ -121,19 +131,9 @@ fn host(call: &Call) -> Option<&str> {
 
 /// `call` in a few words, once its question is gone.
 pub(crate) fn named(call: &Call) -> String {
-    let v: Value = serde_json::from_str(&call.args).unwrap_or(Value::Null);
-    match v["command"].as_str().filter(|_| call.tool == "shell") {
-        Some(command) => {
-            let command = clean(command);
-            let first = command.lines().next().unwrap_or("");
-            let more = if first.len() < command.len() {
-                " ..."
-            } else {
-                ""
-            };
-            format!("{}{more}", cut(first, NAMED_CHARS))
-        }
-        None => summary(&call.tool, &call.args),
+    match call.action() {
+        Action::Shell(s) => command_line(&s.command, NAMED_CHARS),
+        _ => call.summary(),
     }
 }
 
@@ -215,96 +215,79 @@ fn diff(old: &str, new: &str) -> Vec<Spans> {
 /// decide.
 pub(crate) fn describe(call: &Call) -> String {
     let shorten = |text: &str| shorten(text, SHOWN_LINES, SHOWN_CHARS);
-    let v: Value = serde_json::from_str(&call.args).unwrap_or(Value::Null);
-    let s = |key: &str| v[key].as_str().map(clean);
-    // A path, a search text or a key stays on its line, whatever is in
-    // it: a line end in one can't add a line that looks like the ask's.
-    let one_line = |text: String| text.replace('\n', "\\n");
-    let line = |key: &str| s(key).map(one_line);
-    let tool = clean(&call.tool);
-    let mut text = match (
-        call.tool.as_str(),
-        v["op"].as_str(),
-        line("path"),
-        s("command"),
-        line("cwd"),
-    ) {
-        ("shell", _, _, Some(command), Some(cwd)) => {
+    let tool = clean_line(call.tool());
+    let mut text = match call.action() {
+        Action::Shell(s) => {
             format!(
-                "ask: {tool} would run this command, in {cwd}:\n{}",
-                indent(&command)
+                "ask: {tool} would run this command, in {}:\n{}",
+                clean_line(&s.cwd),
+                indent(&clean(&s.command))
             )
         }
-        ("fs", Some("write_file"), Some(path), ..) => {
-            let content = s("content").unwrap_or_default();
-            let over = match v["version"].as_u64() {
+        Action::File(File::Write {
+            path,
+            content,
+            version,
+        }) => {
+            let over = match version {
                 Some(version) => format!("replacing version {version}"),
                 None => "a new file".into(),
             };
             format!(
-                "ask: {tool} would write {path}, {over}, {} bytes:\n{}",
-                v["content"].as_str().map_or(0, str::len),
-                indent(&shorten(&content))
+                "ask: {tool} would write {}, {over}, {} bytes:\n{}",
+                clean_line(path),
+                content.len(),
+                indent(&shorten(&clean(content)))
             )
         }
-        ("fs", Some("edit_file"), Some(path), ..) => {
-            let text = |key: &str, what: &str| match s(key).unwrap_or_default() {
-                t if t.is_empty() => format!("{what} nothing\n"),
-                t => format!("{what}:\n{}", indent(&shorten(&t))),
+        Action::File(File::Edit {
+            path,
+            old_text,
+            new_text,
+        }) => {
+            let text = |t: &str, what: &str| match t {
+                "" => format!("{what} nothing\n"),
+                t => format!("{what}:\n{}", indent(&shorten(&clean(t)))),
             };
             format!(
-                "ask: {tool} would edit {path}, {}{}",
-                text("old_text", "replacing"),
-                text("new_text", "  with")
+                "ask: {tool} would edit {}, {}{}",
+                clean_line(path),
+                text(old_text, "replacing"),
+                text(new_text, "  with")
             )
         }
-        ("fs", Some("read_file"), Some(path), ..) => format!("ask: {tool} would read {path}\n"),
-        ("fs", Some("list_dir"), Some(path), ..) => format!("ask: {tool} would list {path}\n"),
-        ("fs", Some("search_text"), Some(path), ..) => {
-            let text = line("text").unwrap_or_default();
+        Action::File(File::Read { path, .. }) => {
+            format!("ask: {tool} would read {}\n", clean_line(path))
+        }
+        Action::File(File::ListDir { path }) => {
+            format!("ask: {tool} would list {}\n", clean_line(path))
+        }
+        Action::File(File::SearchText { path, text }) => {
             format!(
-                "ask: {tool} would search {path} for this text:\n{}",
-                indent(&shorten(&text))
+                "ask: {tool} would search {} for this text:\n{}",
+                clean_line(path),
+                indent(&shorten(&clean_line(text)))
             )
         }
-        ("fetch", ..) if v["url"].is_string() => {
-            let url = line("url").unwrap_or_default();
-            format!("ask: {tool} would fetch {url}\n")
-        }
-        _ => {
-            let args = match v {
-                Value::Null => call.args.clone(),
-                v => serde_json::to_string_pretty(&v).unwrap_or_default(),
-            };
-            format!(
-                "ask: {tool} would run with these arguments:\n{}",
-                indent(&shorten(&clean(&args)))
-            )
-        }
+        Action::Fetch(f) => format!("ask: {tool} would fetch {}\n", clean_line(&f.url)),
+        Action::Delegate(d) => format!(
+            "ask: {tool} would give this task to a sub-agent:\n{}",
+            indent(&shorten(&clean(&d.task)))
+        ),
+        Action::Unknown => format!(
+            "ask: {tool} would run with these arguments:\n{}",
+            indent(&shorten(&call.shown_args()))
+        ),
+        Action::Invalid => format!(
+            "ask: {tool} has invalid arguments:\n{}",
+            indent(&shorten(&call.shown_args()))
+        ),
     };
     text.push_str(&match &call.claims {
-        Some(c) => format!("  claims: {}\n", one_line(claims(c))),
+        Some(c) => format!("  claims: {}\n", claims(c)),
         None => "  claims: none declared, so it may touch anything\n".into(),
     });
     text
-}
-
-fn claims(c: &Claims) -> String {
-    let list = |keys: &[String]| keys.iter().map(|k| clean(k)).collect::<Vec<_>>().join(", ");
-    let mut parts = Vec::new();
-    if !c.reads.is_empty() {
-        parts.push(format!("reads {}", list(&c.reads)));
-    }
-    if !c.writes.is_empty() {
-        parts.push(format!("writes {}", list(&c.writes)));
-    }
-    let risk = match c.risk {
-        Risk::ReadOnly => "read-only",
-        Risk::Reversible => "reversible",
-        Risk::Destructive => "destructive",
-    };
-    parts.push(risk.into());
-    parts.join("; ")
 }
 
 /// Each line of `text`, indented, as untrusted text is shown.
@@ -348,12 +331,12 @@ mod tests {
 
     #[test]
     fn what_each_kind_of_ask_says() {
-        use serde_json::json;
-        let call = |tool: &str, args: String, claims: Option<Claims>| Call {
-            tool: tool.into(),
-            args,
-            claims,
-            ..Call::default()
+        use serde_json::{Value, json};
+        use types::{Claims, Risk};
+        let call = |tool: &str, args: String, claims: Option<Claims>| {
+            let mut call = Call::new(tool, args);
+            call.claims = claims;
+            call
         };
         let fs = |args: Value| call("fs", args.to_string(), None);
         let long: String = (0..60).map(|k| format!("line {k}\n")).collect();
@@ -378,6 +361,18 @@ mod tests {
             (
                 "a write replacing a version",
                 fs(json!({"op": "write_file", "path": "notes.md", "content": "new", "version": 3})),
+            ),
+            (
+                "a write with an invalid version",
+                fs(json!({"op":"write_file", "path":"notes.md", "content":"new", "version":"3"})),
+            ),
+            (
+                "a delegation",
+                call("agent", json!({"task":"Check this."}).to_string(), Some(Claims {
+                    reads: vec!["dir:/app/".into()],
+                    writes: vec![],
+                    risk: Risk::ReadOnly,
+                })),
             ),
             (
                 "an edit",
@@ -413,7 +408,7 @@ mod tests {
                 "a fetch that claims more than its host",
                 call(
                     "fetch",
-                    json!({"url": "https://docs.rs/"}).to_string(),
+                    json!({"url": "https://docs.rs/", "question": "What is here?"}).to_string(),
                     Some(Claims {
                         reads: vec!["host:docs.rs".into()],
                         writes: vec!["*".into()],
