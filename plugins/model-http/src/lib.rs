@@ -31,7 +31,7 @@
 //!   arguments as a JSON string. A call without a string `id`, `name` or
 //!   `arguments`, or content that is not a string, is an error.
 
-wit_bindgen::generate!({ path: "../../wit", world: "harness:api/metered-model-adapter" });
+wit_bindgen::generate!({ path: "../../wit", world: "harness:api/model-adapter-v2" });
 
 use std::collections::BTreeMap;
 
@@ -45,7 +45,7 @@ const REASONING: [&str; 3] = ["reasoning_content", "reasoning", "reasoning_detai
 /// The event that ends a stream. It is no chunk: of it `join` keeps `done`.
 const DONE: &str = "[DONE]";
 
-/// The loop reads the start of it, and then asks the model again.
+/// Help when the server never marks the end of the stream.
 const NOT_WHOLE: &str = "the reply broke off halfway: its stream ended before it was whole. If this \
     server never marks the end of a stream, set `stream = false` in [model]";
 
@@ -231,13 +231,16 @@ fn join(chunks: impl IntoIterator<Item = Result<Value, String>>) -> Result<Value
 
 struct ModelHttp;
 
-impl From<String> for DecodeError {
+impl From<String> for DecodeFailure {
     fn from(message: String) -> Self {
-        Self { message, cut: None }
+        Self {
+            message,
+            kind: DecodeKind::InvalidResponse,
+        }
     }
 }
 
-impl From<&str> for DecodeError {
+impl From<&str> for DecodeFailure {
     fn from(message: &str) -> Self {
         message.to_owned().into()
     }
@@ -274,10 +277,13 @@ impl Guest for ModelHttp {
         })
     }
 
-    fn decode(resp: HttpResponse) -> Result<ModelResponse, DecodeError> {
+    fn decode(resp: HttpResponse) -> Result<ModelResponse, DecodeFailure> {
         let text = String::from_utf8_lossy(&resp.body);
         if !(200..300).contains(&resp.status) {
-            return Err(format!("status {}: {text}", resp.status).into());
+            return Err(DecodeFailure {
+                kind: DecodeKind::Provider,
+                message: format!("status {}: {text}", resp.status),
+            });
         }
         let v = if streamed(&resp) {
             let whole = json!({"done": true}).to_string();
@@ -286,12 +292,23 @@ impl Guest for ModelHttp {
             }
             let mut sum = join(text.lines().map(|line| parse("response", line)))?;
             if !sum["error"].is_null() {
-                let status = sum["error"]["code"].as_u64();
-                let status = status.map_or(String::new(), |s| format!(" with status {s}"));
-                return Err(format!("the reply broke off{status}: {}", sum["error"]).into());
+                let code = sum["error"]["code"]
+                    .as_u64()
+                    .and_then(|n| u16::try_from(n).ok());
+                let status = code.map_or(String::new(), |s| format!(" with status {s}"));
+                return Err(DecodeFailure {
+                    kind: match code {
+                        Some(n) => DecodeKind::Interrupted(Some(n)),
+                        None => DecodeKind::Provider,
+                    },
+                    message: format!("the reply broke off{status}: {}", sum["error"]),
+                });
             }
             if sum["done"] != true {
-                return Err(NOT_WHOLE.into());
+                return Err(DecodeFailure {
+                    kind: DecodeKind::Interrupted(None),
+                    message: NOT_WHOLE.into(),
+                });
             }
             let choice = &mut sum["choices"][0];
             choice["message"] = choice["delta"].take();
@@ -299,6 +316,12 @@ impl Guest for ModelHttp {
         } else {
             parse("response", &text)?
         };
+        if !v["error"].is_null() {
+            return Err(DecodeFailure {
+                kind: DecodeKind::Provider,
+                message: format!("response: {}", v["error"]),
+            });
+        }
         let usage = ModelUsage {
             complete: ["prompt_tokens", "completion_tokens"].iter().all(|key| {
                 v["usage"][*key]
@@ -310,9 +333,9 @@ impl Guest for ModelHttp {
             reasoning_tokens: tokens(&v["usage"]["completion_tokens_details"]["reasoning_tokens"]),
         };
         if v["choices"][0]["finish_reason"] == "length" {
-            return Err(DecodeError {
+            return Err(DecodeFailure {
                 message: "the reply was cut at the output token limit".into(),
-                cut: Some(usage),
+                kind: DecodeKind::Cutoff(usage),
             });
         }
         let message = &v["choices"][0]["message"];
@@ -416,7 +439,7 @@ mod tests {
     fn streamed(
         events: &[String],
         cuts: &[usize],
-    ) -> (Result<ModelResponse, DecodeError>, String, String) {
+    ) -> (Result<ModelResponse, DecodeFailure>, String, String) {
         let (mut body, mut content, mut reasoning) = (String::new(), String::new(), String::new());
         let ends = cuts.iter().copied().chain([events.len()]);
         let mut start = 0;
@@ -586,7 +609,10 @@ mod tests {
             let cut = "the reply was cut at the output token limit";
             let err = reply.unwrap_err();
             assert_eq!(err.message, cut);
-            assert!(!err.cut.unwrap().complete);
+            let DecodeKind::Cutoff(usage) = err.kind else {
+                panic!("{err:?}")
+            };
+            assert!(!usage.complete);
 
             let events = [
                 json!({"choices":[{"delta":message}]}).to_string(),
@@ -597,7 +623,9 @@ mod tests {
             for cuts in [&[][..], &[1], &[1, 2, 3]] {
                 let err = streamed(&events, cuts).0.unwrap_err();
                 assert_eq!(err.message, cut);
-                let usage = err.cut.unwrap();
+                let DecodeKind::Cutoff(usage) = err.kind else {
+                    panic!("{err:?}")
+                };
                 assert_eq!(usage.output_tokens, 12);
                 assert!(!usage.complete);
             }

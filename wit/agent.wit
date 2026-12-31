@@ -64,10 +64,28 @@ interface wire-types {
     complete: bool,
   }
 
+  /// For older adapters that attach usage but signal interruption by message.
   record decode-error {
     message: string,
     /// Present on a provider cutoff, even if counts are missing.
     cut: option<model-usage>,
+  }
+
+  variant decode-kind {
+    /// The provider stopped early. Report even incomplete usage.
+    cutoff(model-usage),
+    /// An unfinished stream, with the status the stream gave, if any.
+    interrupted(option<u16>),
+    /// A complete reply that does not have the required form.
+    invalid-response,
+    /// A provider refusal or another explicit error.
+    provider,
+  }
+
+  record decode-failure {
+    kind: decode-kind,
+    /// For display only. The host makes decisions from the kind and HTTP status.
+    message: string,
   }
 
   /// For loading existing components whose zeroes can also mean missing.
@@ -435,6 +453,16 @@ world metered-model-adapter {
   use wire-types.{http-request, http-response, model-request, model-response, model-piece, decode-error, model-usage};
   export encode: func(req: model-request) -> result<http-request, string>;
   export decode: func(resp: http-response) -> result<model-response, decode-error>;
+  export piece: func(events: list<string>) -> result<model-piece, string>;
+}
+
+/// Like model-adapter, with structured failures. An HTTP refusal keeps
+/// its status and retry headers. A stream that simply ended early uses
+/// interrupted(none), an explicit error with no status uses provider.
+world model-adapter-v2 {
+  use wire-types.{http-request, http-response, model-request, model-response, model-piece, decode-failure, decode-kind, model-usage};
+  export encode: func(req: model-request) -> result<http-request, string>;
+  export decode: func(resp: http-response) -> result<model-response, decode-failure>;
   export piece: func(events: list<string>) -> result<model-piece, string>;
 }
 

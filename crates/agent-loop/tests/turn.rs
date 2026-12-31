@@ -2088,6 +2088,16 @@ fn a_reply_that_broke_off_is_asked_for_again_and_nothing_of_it_runs() {
             Some(502),
             4,
         ),
+        // The Responses adapter reports the same status in different words.
+        (
+            "model-responses",
+            (
+                STREAM.into(),
+                "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":502}}}\n\n".into(),
+            ),
+            Some(502),
+            0,
+        ),
         ("model-http", (page.into(), "ff\r\n{".into()), None, 0),
         // Its reasoning counts as its text does.
         (
@@ -3041,6 +3051,15 @@ fn an_outage_that_a_tools_question_meets_stays_with_the_turn() {
     let ok = |text: &str, calls: &[(&str, Value)]| ("200 X".to_string(), reply(text, calls));
     // Each reply is 15 tokens. (the reply, tokens, an outage, cut)
     for (answer, tokens, outage, cut) in [
+        (
+            (
+                STREAM.into(),
+                "data: {\"error\": {\"code\": 502, \"message\": \"gone\"}}\n\n".into(),
+            ),
+            1_000,
+            Some(502),
+            false,
+        ),
         (head("503 X"), 1_000, Some(503), false),
         (
             ("200 X".into(), "<html>Back soon</html>".into()),
@@ -3091,7 +3110,11 @@ fn an_outage_that_a_tools_question_meets_stays_with_the_turn() {
 #[ignore = "needs the components from plugins/build.sh"]
 fn a_question_whose_reply_was_cut_met_no_outage() {
     // Within its own limit of 256, and with less than that left.
-    for (tokens, cut) in [(1_000, false), (100, true)] {
+    for (tokens, cut, reason) in [
+        (1_000, false, "max_output_tokens"),
+        (1_000, false, "content_filter"),
+        (100, true, "max_output_tokens"),
+    ] {
         let d = dirs();
         let (url, page) = serve_page();
         let asks = json!({"url": url, "question": "Which number?"}).to_string();
@@ -3099,7 +3122,7 @@ fn a_question_whose_reply_was_cut_met_no_outage() {
             json!({"status": "completed", "output": [
                 {"type": "function_call", "call_id": "x", "name": "fetch", "arguments": asks}]}),
             json!({"status": "incomplete", "usage": {"input_tokens": 8, "output_tokens": 5, "output_tokens_details": {"reasoning_tokens": 3}},
-                   "incomplete_details": {"reason": "max_output_tokens"}}),
+                   "incomplete_details": {"reason": reason}}),
             json!({"status": "completed", "output": [
                 {"type": "message", "content": [{"type": "output_text", "text": "done"}]}]}),
         ];

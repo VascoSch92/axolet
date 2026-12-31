@@ -21,7 +21,7 @@
 //! - The proposed calls come back as `[{"id", "tool", "args"}]`, with the
 //!   arguments as a JSON string.
 
-wit_bindgen::generate!({ path: "../../wit", world: "harness:api/metered-model-adapter" });
+wit_bindgen::generate!({ path: "../../wit", world: "harness:api/model-adapter-v2" });
 
 use serde_json::{Value, json};
 
@@ -125,15 +125,26 @@ fn tokens(v: &Value) -> u32 {
     v.as_u64().map_or(0, |n| n.min(u32::MAX as u64) as u32)
 }
 
+fn stream_error(code: &Value, message: String) -> DecodeFailure {
+    let kind = match code.as_u64().and_then(|n| u16::try_from(n).ok()) {
+        Some(n) => DecodeKind::Interrupted(Some(n)),
+        None => DecodeKind::Provider,
+    };
+    DecodeFailure { kind, message }
+}
+
 struct ModelResponses;
 
-impl From<String> for DecodeError {
+impl From<String> for DecodeFailure {
     fn from(message: String) -> Self {
-        Self { message, cut: None }
+        Self {
+            message,
+            kind: DecodeKind::InvalidResponse,
+        }
     }
 }
 
-impl From<&str> for DecodeError {
+impl From<&str> for DecodeFailure {
     fn from(message: &str) -> Self {
         message.to_owned().into()
     }
@@ -169,19 +180,32 @@ impl Guest for ModelResponses {
         })
     }
 
-    fn decode(resp: HttpResponse) -> Result<ModelResponse, DecodeError> {
+    fn decode(resp: HttpResponse) -> Result<ModelResponse, DecodeFailure> {
         let body = String::from_utf8_lossy(&resp.body);
         if !(200..300).contains(&resp.status) {
-            return Err(format!("status {}: {body}", resp.status).into());
+            return Err(DecodeFailure {
+                kind: DecodeKind::Provider,
+                message: format!("status {}: {body}", resp.status),
+            });
         }
         let mut v = if streamed(&resp) {
-            let last = body
-                .lines()
-                .last()
-                .ok_or("the reply broke off halfway: its stream ended before it was whole")?;
+            let last = body.lines().last().ok_or_else(|| DecodeFailure {
+                kind: DecodeKind::Interrupted(None),
+                message: "the reply broke off halfway: its stream ended before it was whole".into(),
+            })?;
             let mut event = parse("response", last)?;
             if event["type"] == "error" {
-                return Err(format!("the reply broke off: {event}").into());
+                return Err(stream_error(
+                    &event["code"],
+                    format!("the reply broke off: {event}"),
+                ));
+            }
+            if event["type"] == "response.failed" {
+                let v = &event["response"];
+                return Err(stream_error(
+                    &v["error"]["code"],
+                    format!("response: {} {}", v["status"], v["error"]),
+                ));
             }
             event["response"].take()
         } else {
@@ -207,9 +231,15 @@ impl Guest for ModelResponses {
                         .into(),
                     _ => format!("the reply was cut: {reason}"),
                 };
-                return Err(DecodeError {
+                return Err(DecodeFailure {
                     message,
-                    cut: Some(usage),
+                    kind: DecodeKind::Cutoff(usage),
+                });
+            }
+            status if matches!(status, Some("failed" | "cancelled")) || !v["error"].is_null() => {
+                return Err(DecodeFailure {
+                    kind: DecodeKind::Provider,
+                    message: format!("response: {} {}", v["status"], v["error"]),
                 });
             }
             _ => return Err(format!("response: {} {}", v["status"], v["error"]).into()),
