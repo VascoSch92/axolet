@@ -1573,6 +1573,44 @@ fn a_prompt_whose_turn_cannot_run_ends_with_the_error() {
 
 #[test]
 #[ignore = "needs the components from plugins/build.sh"]
+fn a_start_finishes_the_redactions_of_other_conversations() {
+    use event_log::{BlobStore, Content, EventDraft, JsonlStore, LocalBlobStore, LogStore};
+    use types::{Body, By, ConversationId, Redacted};
+
+    let h = home();
+    let (port, _, server) = serve(vec![now(reply("Hello.", &[]))]);
+    source(&h, port, 60_000);
+    // As a crash left it: the event is there, and so is the text.
+    let root = h.home.join(".axolet/store");
+    let (store, blobs) = (JsonlStore::new(&root), LocalBlobStore::new(&root));
+    let other = ConversationId("conv_other".into());
+    let blob = blobs.put(&blobs.hold().unwrap(), b"a key").unwrap().blob;
+    let fence = store.acquire(&other).unwrap();
+    let event = EventDraft {
+        ts: "2026-12-03T10:15:02.123Z".parse().unwrap(),
+        call: None,
+        cand: None,
+        by: By::Kernel,
+        body: Body::Redacted(Redacted {
+            blob: blob.clone(),
+            reason: "leaked".into(),
+        }),
+    };
+    store.append(&other, event, fence).unwrap();
+    drop(store);
+    assert_eq!(blobs.get(&blob).unwrap(), Content::Present(b"a key".into()));
+
+    let out = piped(axolet(&h, &["-p", "Hello."]), "");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    let reason = "leaked".into();
+    assert_eq!(blobs.get(&blob).unwrap(), Content::Redacted { reason });
+    assert!(!blobs.path(&blob).unwrap().exists());
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "needs the components from plugins/build.sh"]
 fn a_closed_stdout_does_not_end_a_prompt_before_its_turn_ends() {
     use std::io::{BufRead, BufReader};
 
