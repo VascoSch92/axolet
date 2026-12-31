@@ -190,6 +190,27 @@ interface gateway {
     hidden: u32,
   }
 
+  record file-lines {
+    text: string,
+    /// Line count of the entire file.
+    total: u64,
+    /// At least one line ending, all CRLF.
+    crlf: bool,
+    /// Length in bytes of the first requested line if it had to be cut.
+    cut: option<u64>,
+    /// Present only if text is the entire file.
+    version: option<u64>,
+  }
+
+  variant line-read {
+    text(file-lines),
+    /// First line with invalid UTF-8, even outside the requested range.
+    not-utf8(u64),
+  }
+
+  /// Same claim as read-file. From line first (1-based), up to count
+  /// lines and 16 KiB. Only a first line too long to fit may be cut.
+  read-lines: func(g: borrow<grant>, path: string, first: u64, count: option<u64>) -> result<line-read, gateway-error>;
   read-file: func(g: borrow<grant>, path: string) -> result<tuple<list<u8>, u64>, gateway-error>;
   write-file: func(g: borrow<grant>, path: string, data: list<u8>, read-version: option<u64>) -> result<u64, gateway-error>;
   /// The entries of the directory `path`, not of those below it. Needs a

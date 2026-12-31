@@ -127,11 +127,29 @@ impl<'a> Target<'a> {
     }
 
     pub(super) fn read(&self, live: impl Fn() -> Result<()>) -> Result<Vec<u8>> {
+        self.contents(&self.reader(live)?)
+    }
+
+    pub(super) fn reader(&self, live: impl Fn() -> Result<()>) -> Result<File> {
         let file = self.open()?.ok_or_else(|| failed(Errno::NOENT))?;
         live()?;
         self.check_parent()?;
         self.check_name(self.name, &file)?;
-        self.contents(&file)
+        Ok(file)
+    }
+
+    /// Only return the scanned range if the name still refers to this file,
+    /// and the file was not edited while its lines were being counted.
+    pub(super) fn check_read(&self, file: &File, before: &std::fs::Metadata) -> Result<()> {
+        self.check_parent()?;
+        self.check_name(self.name, file)?;
+        let after = file.metadata().map_err(failed)?;
+        if (before.ctime(), before.ctime_nsec(), before.len())
+            != (after.ctime(), after.ctime_nsec(), after.len())
+        {
+            return Err(changed());
+        }
+        Ok(())
     }
 
     /// A displaced temporary must neither be installed nor removed.

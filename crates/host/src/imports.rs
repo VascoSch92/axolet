@@ -241,6 +241,33 @@ impl wit_gateway::Host for Ctx {
         Ok(gateway.read_file(live, grant, &path).map_err(wit_error))
     }
 
+    fn read_lines(
+        &mut self,
+        g: Resource<Grant>,
+        path: String,
+        first: u64,
+        count: Option<u64>,
+    ) -> wasmtime::Result<Result<wit_gateway::LineRead, wit_gateway::GatewayError>> {
+        let Some((gateway, live, grant)) = self.effect(&g)? else {
+            return Ok(Err(outside_invoke()));
+        };
+        Ok(gateway
+            .read_lines(live, grant, &path, first, count)
+            .map(|read| match read {
+                gateway::LineRead::NotUtf8(n) => wit_gateway::LineRead::NotUtf8(n),
+                gateway::LineRead::Text(lines) => {
+                    wit_gateway::LineRead::Text(wit_gateway::FileLines {
+                        text: lines.text,
+                        total: lines.total,
+                        crlf: lines.crlf,
+                        cut: lines.cut,
+                        version: lines.version,
+                    })
+                }
+            })
+            .map_err(wit_error))
+    }
+
     fn write_file(
         &mut self,
         g: Resource<Grant>,

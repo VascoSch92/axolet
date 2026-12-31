@@ -79,12 +79,24 @@ cover it:
 | Function | What it does |
 |---|---|
 | `read_file` | reads a file, and gives its version |
+| `read_lines` | reads a range of UTF-8 text under the same file grant |
 | `write_file` | writes one, and fails if it changed since the version you read |
 | `list_dir` | lists a folder |
 | `search_text` | finds a text in the files below a folder |
 | `exec` | runs a command, with your secrets as variables if you name them |
 | `fetch` | sends an HTTP request |
 | `fetch_with_secrets` | the same, with your secrets as headers |
+
+`read_lines(grant, path, first, count)` starts at line 1 or later. An absent
+`count` asks for all remaining lines. Only 16 KiB of text can be returned,
+ending at a line break unless the first requested line alone is longer. In
+that case `cut` gives the line's full byte length. Only a complete copy of
+the file has a replacement version.
+
+The gateway scans the file in fixed-size chunks to count all lines and check
+UTF-8, including the text it leaves out. It reports the first invalid line
+even when it falls outside the requested range. The built-in `fs` tool uses
+this call for reads. Edits and older tools can still use `read_file`.
 
 ### The model
 
